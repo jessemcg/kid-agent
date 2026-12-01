@@ -13,11 +13,22 @@ FLAGS = ['--offline', '--no-session', '--no-extensions', '--no-mcp', '--no-built
          '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-themes', '--no-approve']
 
 
+class PiError(ValueError):
+    """Safe to display without exposing provider configuration or subprocess output."""
+
+
+def managed_bin():
+    return Path.home() / '.local/share/pi-node/current/bin'
+
+
 def executable():
     program = shutil.which('pi')
+    if not program and shutil.which('node', path=str(managed_bin())):
+        # A GNOME launcher does not source shell startup files.
+        program = shutil.which('pi', path=str(managed_bin()))
     if not program:
-        raise ValueError('Pi is not installed. Offline Play is still available.')
-    return program
+        raise PiError('Could not find Pi. Install Pi or make it available on PATH.')
+    return os.path.abspath(program)
 
 
 def verify_version(program, env, cwd):
@@ -25,18 +36,21 @@ def verify_version(program, env, cwd):
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
     version = re.fullmatch(rb'1\.(\d+)\.(\d+)\s*', result.stdout)
     if result.returncode or not version or int(version[1]) < 7:
-        raise ValueError('Kid Agent needs Pi 1.7 or a compatible later Pi 1.x release.')
+        raise PiError('Kid Agent needs Pi 1.7 or a compatible later Pi 1.x release.')
 
 
 def trusted_agent():
     return Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi/agent').absolute()
 
 
-def agent_env(directory):
+def agent_env(directory, program):
     # Strip harness control flags, add only parameters owned by Kid Agent.
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(('PI_', 'KID_AGENT_', 'TAVILY_', 'NODE_', 'npm_config_'))
            and k not in ('BASH_ENV', 'ENV', 'PYTHONPATH', 'PYTHONHOME')}
+    if Path(program).parent == managed_bin():
+        # The managed Pi script uses /usr/bin/env node; use its matching Node.
+        env['PATH'] = os.pathsep.join((str(managed_bin()), env.get('PATH') or os.defpath))
     env['PI_CODING_AGENT_DIR'] = str(directory)
     env['PI_OFFLINE'] = '1'  # catalog maintenance off; explicit model use still allowed
     return env
@@ -81,21 +95,33 @@ def prepare(root, model=None, source=None):
     return directory, neutral
 
 
+def parse_models(output):
+    """Read Pi's model table as model IDs mapped to advertised reasoning support."""
+    choices = {}
+    thinking = None
+    for line in output.splitlines():
+        fields = line.split()
+        if fields[:2] == ['provider', 'model'] and 'thinking' in fields:
+            thinking = fields.index('thinking')
+        elif thinking is not None and len(fields) > thinking and fields[thinking] in ('yes', 'no'):
+            selection = '/'.join(fields[:2])
+            if len(selection) <= 240 and MODEL.fullmatch(selection):
+                choices[selection] = fields[thinking] == 'yes'
+        elif line.startswith('No models available.'):
+            return {}
+    if thinking is None:
+        raise PiError('Pi returned an unrecognized model list.')
+    return dict(sorted(choices.items(), key=lambda item: item[0].casefold()))
+
+
 def models():
+    program = executable()
     with run_dir('models') as home:
         directory, neutral = prepare(Path(home))
-        env = agent_env(directory)
-        program = executable()
+        env = agent_env(directory, program)
         verify_version(program, env, neutral)
         p = subprocess.run([program, '--agent-dir', str(directory), *FLAGS, '--list-models'],
                            cwd=neutral, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
         if p.returncode or len(p.stdout) > 2 * 1024 * 1024:
-            raise ValueError('Pi could not list available models.')
-        choices = set()
-        for line in p.stdout.decode().splitlines():
-            fields = line.split()
-            if len(fields) >= 3 and fields[0] != 'provider':
-                selection = '/'.join(fields[:2])
-                if MODEL.fullmatch(selection):
-                    choices.add(selection)
-        return sorted(choices, key=str.casefold)
+            raise PiError('Pi could not list available models.')
+        return parse_models(p.stdout.decode())

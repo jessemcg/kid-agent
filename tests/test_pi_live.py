@@ -29,8 +29,8 @@ class PiLive(unittest.TestCase):
         def tool(name, args):
             tool_calls.append((name, args))
             return [{'id': 'moon'}]
-        with provider(reply) as (source, requests):
-            bridge = Bridge('learn-tutor', MODEL, 10, tool, lambda *args: events.put(args), source=source)
+        with provider(reply, reasoning=True) as (source, requests):
+            bridge = Bridge('learn-tutor', MODEL, 10, tool, lambda *args: events.put(args), source=source, thinking='medium')
             master, slave = pty.openpty()
             p = subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm-256color'},
                                  stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
@@ -56,6 +56,7 @@ class PiLive(unittest.TestCase):
                 self.assertEqual(end[:3], ('completed', 1, first), (end, output.decode(errors='replace')))
                 self.assertIn('The Moon', end[3])
                 self.assertEqual(tool_calls, [('picture_options', {'query': 'lunar phases'})])
+                self.assertEqual(requests[0].get('reasoning_effort'), 'medium')
                 names = sorted(t['function']['name'] for t in requests[0]['tools'])
                 self.assertEqual(names, sorted(ROLES['learn-tutor']))
                 self.assertEqual(requests[0]['messages'][-1]['content'], [{'type': 'text', 'text': value}])

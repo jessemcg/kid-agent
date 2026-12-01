@@ -7,10 +7,11 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 MODEL = 'kid-fixture/fixture'
+PLAIN_MODEL = 'kid-fixture/plain'
 
 
 @contextmanager
-def provider(reply):
+def provider(reply, *, reasoning=False):
     requests = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -46,9 +47,11 @@ def provider(reply):
         directory = Path(source)
         (directory / 'models.json').write_text(json.dumps({'providers': {'kid-fixture': {
             'baseUrl': f'http://127.0.0.1:{http.server_port}/v1', 'api': 'openai-completions',
-            'apiKey': 'kid-fixture-not-a-real-key', 'models': [{'id': 'fixture', 'name': 'Kid fixture', 'reasoning': False,
-                'input': ['text'], 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
-                'contextWindow': 16000, 'maxTokens': 1200}]}}}))
+            'apiKey': 'kid-fixture-not-a-real-key', 'models': [
+                {'id': model, 'name': name, 'reasoning': thinks, 'input': ['text'],
+                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+                 'contextWindow': 16000, 'maxTokens': 1200}
+                for model, name, thinks in [('fixture', 'Kid fixture', reasoning), ('plain', 'Plain fixture', False)]]}}}))
         try:
             yield directory, requests
         finally:

@@ -3,6 +3,7 @@ import re
 from .paths import atomic, config, encode, manifest, private_dir
 
 MODEL = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\Z')
+THINKING_LEVELS = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 
 
 @dataclass(frozen=True)
@@ -14,6 +15,9 @@ class Preferences:
     planner: str = ''
     builder: str = ''
     eligible_models: tuple[str, ...] = ()
+    tutor_thinking: str = 'off'
+    planner_thinking: str = 'off'
+    builder_thinking: str = 'off'
 
     def __post_init__(self):
         if type(self.age) is not int or not 8 <= self.age <= 12:
@@ -23,8 +27,14 @@ class Preferences:
         for selection in (self.tutor, self.planner, self.builder, *self.eligible_models):
             if not isinstance(selection, str) or len(selection) > 240 or (selection and not MODEL.fullmatch(selection)):
                 raise ValueError('Invalid model ID.')
-        if self.online and (not self.eligible_models or not all(m in self.eligible_models for m in (self.tutor, self.planner, self.builder) if m)):
-            raise ValueError('Verify eligibility for the selected model accounts before enabling online features.')
+        if any(level not in THINKING_LEVELS for level in (self.tutor_thinking, self.planner_thinking, self.builder_thinking)):
+            raise ValueError('Invalid reasoning effort.')
+        if self.online:
+            selected = {self.tutor, self.planner, self.builder} - {''}
+            if not selected:
+                raise ValueError('Choose at least one Pi model, or turn off “Allow selected model services”.')
+            if not selected.issubset(self.eligible_models):
+                raise ValueError('Verify the selected accounts in Online features, or turn off “Allow selected model services”.')
 
     def authorized(self, model):
         return bool(self.online and model and model in self.eligible_models)

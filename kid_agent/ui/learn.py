@@ -94,4 +94,5 @@ class Learn:
                     flow_add(conv.choices, retry_button)
                     conv.choices.set_visible(True)
             background(prepare, display)
-        conv.begin('learn-tutor', prefs.tutor, prefs.age, question, evidence.call, done, question=question)
+        conv.begin('learn-tutor', prefs.tutor, prefs.age, question, evidence.call, done,
+                   question=question, thinking=prefs.tutor_thinking)

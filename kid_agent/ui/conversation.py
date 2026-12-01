@@ -155,7 +155,7 @@ class Conversation:
         elif missing:
             self.picture_area.append(text('No suitable picture found', 'dim-label'))
 
-    def begin(self, role, model, age, prompt, tool, done, *, question=None, echo=True, source=None):
+    def begin(self, role, model, age, prompt, tool, done, *, question=None, echo=True, source=None, thinking='off'):
         if self.current or self.pending:
             return
         self.last_submitted = question or prompt
@@ -181,7 +181,7 @@ class Conversation:
                 return
             self.bridge = bridge
             self._terminal_start(stamp, bridge)
-        background(lambda: Bridge(role, model, age, tool, event, source=source), prepared)
+        background(lambda: Bridge(role, model, age, tool, event, source=source, thinking=thinking), prepared)
 
     def _terminal_start(self, stamp, bridge):
         clear(self.terminal_area)

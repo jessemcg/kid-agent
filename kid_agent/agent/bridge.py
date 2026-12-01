@@ -12,6 +12,7 @@ import time
 from uuid import uuid4
 
 from ..paths import RESOURCES, atomic, run_dir
+from ..settings import THINKING_LEVELS
 from .pi import FLAGS, agent_env, executable, prepare, verify_version
 from .policy import ROLES, prompt
 
@@ -19,7 +20,9 @@ LIMIT = 256 * 1024
 
 
 class Bridge:
-    def __init__(self, role, model, age, tool, event, *, tools=None, source=None):
+    def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off'):
+        if thinking not in THINKING_LEVELS:
+            raise ValueError('Invalid reasoning effort.')
         self.role, self.model, self.tool, self.event = role, model, tool, event
         self.tools = ROLES[role] if tools is None else tools
         self.run, self.token = uuid4().hex, uuid4().hex + uuid4().hex
@@ -37,15 +40,15 @@ class Bridge:
             self.listener.settimeout(0.15)
             prompt_file = root / 'policy.txt'
             atomic(prompt_file, prompt(role, age).encode())
-            self.env = agent_env(directory)
+            program = executable()
+            self.env = agent_env(directory, program)
             self.env.update(KID_AGENT_ROLE=role, KID_AGENT_RUN=self.run, KID_AGENT_TOKEN=self.token,
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model,
                             KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
-            program = executable()
             verify_version(program, self.env, self.cwd)
             self.argv = [program, '--agent-dir', str(directory), *FLAGS,
                          '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,
-                         '--thinking', 'off', '--system-prompt', str(prompt_file)]
+                         '--thinking', thinking, '--system-prompt', str(prompt_file)]
             self.argv += ['--tools', ','.join(self.tools)] if self.tools else ['--no-tools']
         except Exception:
             if hasattr(self, 'listener'):

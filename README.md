@@ -32,8 +32,11 @@ P="$HOME/Dropbox/MCGLAW/config_files/scripts/PROJECTS/UvEnvironments/project-env
 ```
 
 Desktop ID `com.mcglaw.KidAgent`; deploy the corresponding Desktop_Files entry
-with `updatedesktopfiles`. The project does not use sibling Python/TUI projects
-at runtime or create an environment in Dropbox. No XREMAP integration.
+with `updatedesktopfiles`. If GNOME's launcher PATH does not include Pi,
+Kid Agent can also find the managed Pi/Node installation at
+`~/.local/share/pi-node/current/bin`. The project does not use sibling
+Python/TUI projects at runtime or create an environment in Dropbox. No XREMAP
+integration.
 
 ## Standalone (after publication)
 
@@ -85,8 +88,12 @@ Check the same with the relevant model provider. No credentials ship with the ap
 - Install an independently managed [Pi](https://github.com/earendil-works/pi),
   tested with Pi 1.7.0, on Node.js 22+. Configure its model provider authentication
   normally. Kid Agent uses the existing trusted Pi credentials and a private run
-  profile instead of loading global extensions/settings. Configure the Tutor,
-  Game planner and Game builder models in Parent settings; changes affect new
+  profile instead of loading global extensions/settings. In **Parent settings**,
+  choose the Tutor, Game planner and Game builder models you need, and set each
+  model's **Reasoning effort** if it supports reasoning. Effort defaults to Off;
+  Pi maps the requested effort to what the model supports. Before enabling model
+  services, verify the selected accounts in **Online features**, then click
+  **Save**. Kid Agent shows whether the save succeeded. Changes affect new
   sessions. A missing or unavailable model is not replaced automatically.
 - **Tavily via Pi Web Access** uses compatible `pi-web-access-mcp` from an
   existing Pi installation, or install version **0.48.0** and its locked npm
@@ -126,7 +133,8 @@ there are no controls implying those capabilities already work.
 ```sh
 "$P" run KidAgent python -m unittest discover -s tests -v
 KID_TEST_PI=1 KID_TEST_SEARCH=1 "$P" run KidAgent python -m unittest discover -s tests -v
-# On the active local desktop; uses only a loopback model/search fixture:
+# On the active local desktop; uses only fixture model/search services:
+"$P" run KidAgent python -m tests.settings_acceptance
 "$P" run KidAgent python -m tests.gui_acceptance
 "$P" run KidAgent python -m tests.player_probe
 ```

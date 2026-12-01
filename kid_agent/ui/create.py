@@ -164,7 +164,8 @@ class Create:
                 conv.set_choices(proposal.get('choices', ()))
                 conv.status.set_label('Choose an idea or write your own answer.')
             background(lambda: parts(answer), lambda spans, err: conv.add(shown, spans) if not err and stamp == conv.epoch else None)
-        conv.begin('create-planner', prefs.planner, prefs.age, prompt, tool, done, question=question)
+        conv.begin('create-planner', prefs.planner, prefs.age, prompt, tool, done,
+                   question=question, thinking=prefs.planner_thinking)
 
     def review(self):
         self.steps.set_label('2  Plan  ·  Review before making anything')
@@ -216,7 +217,8 @@ class Create:
                 self.preview_controls()
                 conv.status.set_label('Ready to try · Not agent tested')
                 background(lambda: parts(answer), lambda spans, err: conv.add('', spans) if not err and generation == self.generation and self.candidate else None)
-            conv.begin('create-worker', approval.model, prefs.age, approval.plan.text(), broker.call, done, echo=False)
+            conv.begin('create-worker', approval.model, prefs.age, approval.plan.text(), broker.call, done,
+                       echo=False, thinking=prefs.builder_thinking)
         background(lambda: self.catalog.base(approval), staged)
 
     def _build_failed(self, detail, conflict=False):

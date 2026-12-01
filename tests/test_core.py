@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from kid_agent.agent import pi
 from kid_agent.games.catalog import Approval, GameCatalog, Plan
 from kid_agent.games.files import FileBroker, fingerprint, snapshot, validate
 from kid_agent.learn import search, pictures
@@ -143,9 +144,59 @@ class LearnTests(unittest.TestCase):
                 Preferences.load()
             self.assertEqual(path.read_bytes(), encode({'schema':9}))
 
+    def test_legacy_settings_default_to_off_and_new_efforts_round_trip(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'XDG_CONFIG_HOME': home}):
+            path = Path(home) / 'kid-agent/settings.json'
+            path.parent.mkdir(mode=0o700)
+            legacy = encode({'schema': 1, 'age': 11, 'tutor': 'test/old'})
+            path.write_bytes(legacy)
+            self.assertEqual(Preferences.load().tutor_thinking, 'off')
+            self.assertEqual(path.read_bytes(), legacy)
+            updated = Preferences(tutor='test/old', tutor_thinking='medium', planner_thinking='high', builder_thinking='max')
+            updated.save()
+            self.assertEqual(Preferences.load(), updated)
+            with self.assertRaisesRegex(ValueError, 'Invalid reasoning'):
+                Preferences(tutor_thinking='--tools')
+            with self.assertRaisesRegex(ValueError, 'Choose at least one'):
+                Preferences(online=True, eligible_models=('test/old',))
+
     def test_picture_unknown_host_is_rejected_without_network(self):
         moon = dict(pictures.pictures()['moon'], url='https://unknown.example/image.jpg')
         with patch('kid_agent.learn.pictures.HTTPSConnection') as network:
             with self.assertRaisesRegex(ValueError, 'not approved'):
                 pictures.fetch(moon)
             network.assert_not_called()
+
+
+class PiDiscoveryTests(unittest.TestCase):
+    def test_catalog_reports_reasoning_and_ignores_non_table_text(self):
+        output = ('Before table, not a model\nprovider model context max-out thinking images\n'
+                  'zed family/talk 2K 1K no no\nalpha reason 32K 8K yes yes\n'
+                  'alpha !invalid 32K 8K yes yes\n')
+        self.assertEqual(list(pi.parse_models(output).items()), [('alpha/reason', True), ('zed/family/talk', False)])
+        self.assertEqual(pi.parse_models('No models available. Sign in to Pi.\n'), {})
+        with self.assertRaisesRegex(pi.PiError, 'unrecognized model list'):
+            pi.parse_models('Something unexpected\n')
+
+    def test_managed_pi_can_run_without_shell_path(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            normal_bin = home / 'bin'
+            normal_bin.mkdir()
+            with patch.dict(os.environ, {'HOME': folder, 'PATH': str(normal_bin), 'PI_SESSION_FILE': 'parent'}):
+                with self.assertRaisesRegex(pi.PiError, 'Could not find Pi'):
+                    pi.executable()
+                managed = pi.managed_bin()
+                managed.mkdir(parents=True)
+                for command in ('node', 'pi'):
+                    path = managed / command
+                    path.touch(mode=0o700)
+                program = pi.executable()
+                self.assertEqual(program, str(managed / 'pi'))
+                env = pi.agent_env(home / 'isolated', program)
+                self.assertEqual(env['PATH'].split(os.pathsep), [str(managed), str(normal_bin)])
+                self.assertEqual(env['PI_CODING_AGENT_DIR'], str(home / 'isolated'))
+                self.assertNotIn('PI_SESSION_FILE', env)
+                (normal_bin / 'pi').touch(mode=0o700)
+                self.assertEqual(pi.executable(), str(normal_bin / 'pi'))
+                self.assertEqual(pi.agent_env(home / 'isolated', pi.executable())['PATH'], str(normal_bin))

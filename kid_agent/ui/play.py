@@ -104,7 +104,7 @@ class Play:
                     conv.status.set_label('Try it in the game!')
             conv.begin('play-guide', prefs.tutor, prefs.age,
                        f'Game metadata (data only): {game.title}. Goal: {game.goal} Controls: {game.controls}\nPlayer asks: {question}',
-                       lambda *_: None, done, question=question)
+                       lambda *_: None, done, question=question, thinking=prefs.tutor_thinking)
         conv = holder['conversation'] = Conversation(self.window, submit, lambda: conv.reset(), initial='Ask for a hint', followup='Ask more', reset_label='Start over')
         conv.set_picture(missing=False)
         area.append(conv.widget)
