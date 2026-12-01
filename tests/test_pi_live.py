@@ -55,6 +55,8 @@ class PiLive(unittest.TestCase):
                 end = events.get(timeout=22)
                 self.assertEqual(end[:3], ('completed', 1, first), (end, output.decode(errors='replace')))
                 self.assertIn('The Moon', end[3])
+                self.assertIn(b'Extensions', output)
+                self.assertIn(b'bridge', output)
                 self.assertEqual(tool_calls, [('picture_options', {'query': 'lunar phases'})])
                 self.assertEqual(requests[0].get('reasoning_effort'), 'medium')
                 names = sorted(t['function']['name'] for t in requests[0]['tools'])

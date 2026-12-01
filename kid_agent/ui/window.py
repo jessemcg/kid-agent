@@ -14,8 +14,10 @@ from .settings import Settings
 CSS = b'''
 .game-card { padding: 13px; border-radius: 13px; background-color: @card_bg_color; color: @card_fg_color;
   border: 1px solid alpha(currentColor, .20); }
-.conversation-card { padding: 10px; border-radius: 12px; background-color: alpha(currentColor, .08); }
-.conversation-text { font-size: 1.12em; }
+@define-color kid_reader_bg mix(@window_bg_color, @window_fg_color, .08);
+.conversation-card { padding: 10px; border-radius: 12px; background-color: @kid_reader_bg; color: @window_fg_color; }
+.conversation-text { font-size: 1.25em; }
+.reference-pill > button { border-radius: 999px; padding: 3px 12px; min-height: 24px; font-size: .9em; }
 .conversation-text, .conversation-text text { background-color: transparent; background-image: none; }
 .conversation-photo { border-radius: 12px; }
 .conversation-actions > flowboxchild:hover { background-color: transparent; background-image: none; }

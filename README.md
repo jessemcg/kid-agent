@@ -3,7 +3,9 @@
 Learn something. Play a game. Make one of your own. Kid Agent is a GTK 4 /
 libadwaita desktop app. **Play is offline**. Learn, optional hints, and game
 planning/building use an explicitly selected Pi model. A submission opens
-**Pi session** with a spinner and the real, read-only terminal. It shows any
+**Pi session** with a spinner and the real, read-only terminal. It shows Pi’s native startup logo
+and lists the extensions loaded for this child session, not the parent’s extensions.
+The scrollbar appears only when the session has scrollback. It shows any
 reasoning the selected model actually exposes. When the reply is ready, Kid
 Agent opens **Answer** at the top of the latest formatted turn. Follow-ups
 still use the same Pi session. The entry and action buttons stay below the
@@ -12,7 +14,9 @@ If a turn is stopped or fails, the last complete answer stays available;
 Kid Agent never retries it automatically.
 
 - **Learn**: Ask a question, read the answer and available sources, and ask more.
-  The answer and its sources appear together. A credited picture from the
+  Larger, emoji-friendly answers keep citations out of the way. A small **References**
+  button after the answer opens the source titles and URLs, plus credits for any displayed picture.
+  Only its description appears below the picture. A picture from the
   reviewed index can appear later in a rounded square without interrupting
   reading. Pictures do not come from image search.
 - **Play**: Start with Snake or two-player Pong. **Esc** or **Back to games**
@@ -26,7 +30,7 @@ Kid Agent never retries it automatically.
 ## Maintained checkout (Jesse)
 
 This CPU-only app needs managed Python 3.13, system GTK 4, libadwaita ≥ 1.5,
-GTK4 VTE 3.91, WebKitGTK 6.0, Soup 3, Bubblewrap and libseccomp, plus Cairo
+Noto Color Emoji (for native GTK/Pango font fallback), GTK4 VTE 3.91, WebKitGTK 6.0, Soup 3, Bubblewrap and libseccomp, plus Cairo
 and GI development headers for the locked Python packages. PyGObject 3.54
 requires **girepository-2.0** (not only the old girepository-1.0). See
 [`scripts/install-bootstrap.sh`](scripts/install-bootstrap.sh) for package names.
@@ -96,7 +100,10 @@ Check the same with the relevant model provider. No credentials ship with the ap
 - Install an independently managed [Pi](https://github.com/earendil-works/pi),
   tested with Pi 1.7.0, on Node.js 22+. Configure its model provider authentication
   normally. Kid Agent uses the existing trusted Pi credentials and a private run
-  profile instead of loading global extensions/settings. In **Parent settings**,
+  profile instead of loading global extensions/settings. Pi checks for `fd` and `rg`
+  even in read-only sessions. Kid Agent reuses these helpers from Pi’s installed
+  `bin` cache when available; Pi can also find `fd` (or `fdfind`) and `rg` on the
+  launcher’s PATH. If missing, Pi warns rather than downloading at startup. In **Parent settings**,
   choose the Tutor, Game planner and Game builder models you need, and set each
   model's **Reasoning effort** if it supports reasoning. Effort defaults to Off;
   Pi maps the requested effort to what the model supports. Before enabling model

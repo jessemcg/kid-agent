@@ -3,11 +3,11 @@ import re
 from markdown_it import MarkdownIt
 
 PARSER = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'typographer': False})
-CITATION = re.compile(r'\[(\d{1,3})\]')
+CITATION = re.compile(r'[ \t]*\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\]')
 URL = re.compile(r'\b(?:https?://|www\.)[^\s<>]+', re.I)
 
 
-def parts(markdown, ids=()):
+def parts(markdown):
     out, tags, lists = [], [], []
     def add(value, *extra):
         if value:
@@ -16,7 +16,8 @@ def parts(markdown, ids=()):
         t = tok.type
         if t in ('text', 'code_inline'):
             val = URL.sub('', tok.content)
-            val = CITATION.sub(lambda m: m[0] if int(m[1]) in ids else '', val)
+            if t == 'text':
+                val = CITATION.sub('', val)
             add(val, *(['code'] if t == 'code_inline' else []))
         elif t == 'inline':
             for child in tok.children or ():

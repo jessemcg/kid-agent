@@ -118,10 +118,10 @@ class LearnTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Personal'):
             Evidence(True, 'what is my school address?').call('search_topic', {'query':'safe words'})
 
-    def test_renderer_never_loads_links_or_unknown_numeric_cites(self):
-        spans = parts('# Hi\n\n**Sun** and *moon* [1] [9]\n\n![remote](https://wrong.test/anything)\n\n[Some label](https://wrong.test/)\n\n`is code`\n\n> a quote\n\n1. house', {1})
+    def test_renderer_never_loads_links_or_numeric_cites(self):
+        spans = parts('# Hi\n\n**Sun** and *moon* [1] [9]\n\n![remote](https://wrong.test/anything)\n\n[Some label](https://wrong.test/)\n\n`is code`\n\n> a quote\n\n1. house')
         result = ''.join(value for value, _ in spans)
-        self.assertIn('[1]', result)
+        self.assertNotIn('[1]', result)
         self.assertNotIn('[9]', result)
         self.assertNotIn('wrong.test', result)
         self.assertNotIn('remote', result)
@@ -177,6 +177,19 @@ class PiDiscoveryTests(unittest.TestCase):
         self.assertEqual(pi.parse_models('No models available. Sign in to Pi.\n'), {})
         with self.assertRaisesRegex(pi.PiError, 'unrecognized model list'):
             pi.parse_models('Something unexpected\n')
+
+    def test_private_profile_reuses_only_installed_pi_helpers(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'trusted'
+            cache = source / 'bin'
+            cache.mkdir(parents=True)
+            for name in ('fd', 'rg', 'other'):
+                helper = cache / name
+                helper.touch(mode=0o700)
+            profile, _ = pi.prepare(root / 'run', source=source)
+            self.assertEqual(sorted(p.name for p in (profile / 'bin').iterdir()), ['fd', 'rg'])
+            self.assertTrue((profile / 'bin/fd').samefile(cache / 'fd'))
 
     def test_managed_pi_can_run_without_shell_path(self):
         with TemporaryDirectory() as folder:

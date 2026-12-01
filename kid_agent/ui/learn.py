@@ -55,13 +55,6 @@ class Learn:
                 if selected:
                     background(lambda: fetch(selected),
                                lambda pixbuf, error: conv.show_picture(turn, selected if not error else None, pixbuf))
-                if not evidence.sources and evidence.allowed:
-                    def retry(_):
-                        if turn is conv.displayed and not conv.busy:
-                            conv.entry.set_text(question)
-                            conv.send()
-                    flow_add(conv.choices, button('Retry this question', retry))
-                    conv.choices.set_visible(True)
 
             conv.render(turn, answer, sources=tuple(evidence.sources), status=evidence.state, on_ready=ready,
                         photo='Looking for a picture…' if selected else 'No suitable picture found')

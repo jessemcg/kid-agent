@@ -6,7 +6,7 @@ import signal
 from typing import Callable
 from uuid import uuid4
 
-from gi.repository import Gio, GLib, Gtk, Pango, Vte
+from gi.repository import Adw, Gio, GLib, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
 from .common import ask, background, button, clear, conversation_layout, flow_add, scrolled, text, vbox
@@ -73,6 +73,34 @@ class Conversation:
         self.card.set_valign(Gtk.Align.START)
         self.card.set_hexpand(True)
         self.card.append(self.answer)
+        self.references = Gtk.MenuButton(label='References', halign=Gtk.Align.START,
+                                         always_show_arrow=False, visible=False)
+        self.references.add_css_class('reference-pill')
+        self.reference_list = vbox(10)
+        # GTK selects a selectable label's text when it receives initial focus.
+        # Focus the list on opening; the labels remain available for manual copying.
+        self.reference_list.set_focusable(True)
+        self.reference_popover = Gtk.Popover()
+        pane = scrolled(self.reference_list)
+        # With horizontal scrolling disabled, the viewport measures its child.
+        # Give it a readable line width without forcing a wide popup on small windows.
+        def size_references(*_):
+            width = self.widget.get_root().get_width()
+            pane.set_size_request(min(460, max(1, width - 56)), -1)
+        self.reference_popover.connect('show', size_references)
+        def open_references(*_):
+            self.reference_list.grab_focus()
+            label = self.reference_list.get_first_child()
+            while label:
+                label.select_region(0, 0)
+                label = label.get_next_sibling()
+        self.reference_popover.connect_after('show', open_references)
+        pane.set_max_content_height(240)
+        pane.set_propagate_natural_height(True)
+        self.reference_popover.set_child(pane)
+        self.references.set_popover(self.reference_popover)
+        self.card.append(self.references)
+        self.sources = ()
         self.answer_area = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         self.answer_area.append(self.card)
         self.picture_area = vbox(6)
@@ -86,6 +114,8 @@ class Conversation:
         self.answer_scroll = scrolled(Gtk.Viewport(child=self.reading, scroll_to_focus=True))
         self.stack.add_titled(self.answer_scroll, 'answer', 'Answer')
         self.terminal_area = vbox()
+        self.terminal_area.add_css_class('conversation-card')
+        self.terminal_area.set_overflow(Gtk.Overflow.HIDDEN)
         self.stack.add_titled(self.terminal_area, 'pi', 'Pi session')
 
         status_row = Gtk.Box(spacing=6, accessible_role=Gtk.AccessibleRole.STATUS)
@@ -208,12 +238,9 @@ class Conversation:
         self.status.set_label('Putting the answer together…')
 
         def prepare():
-            spans = parts(answer, {s['id'] for s in sources})
+            spans = parts(answer)
             if not any(line.strip() for line, _ in spans):
                 raise ValueError('No readable answer')
-            if sources:
-                spans += [('Sources returned for this answer\n', ('heading',))] + [
-                    (f"[{s['id']}] {s['title']} — {s['url']}\n", ()) for s in sources]
             # Avoid blank paragraphs below the last readable line.
             while spans and not spans[-1][0].strip():
                 spans.pop()
@@ -231,15 +258,17 @@ class Conversation:
             except Exception:
                 self.fail(turn, 'render')
                 return
-            self._present(turn, buf, status=status, choices=choices, photo=photo, on_ready=on_ready)
+            self._present(turn, buf, sources=sources, status=status, choices=choices, photo=photo, on_ready=on_ready)
 
         background(prepare, display)
 
-    def _present(self, turn, buf, *, status='', choices=(), photo=None, on_ready=None):
+    def _present(self, turn, buf, *, sources=(), status='', choices=(), photo=None, on_ready=None):
         self.answer.set_buffer(buf)
         self.answer.remove_css_class('dim-label')
         self.displayed, self.active = turn, None
         self.set_choices(choices)
+        self.reference_popover.popdown()
+        self.sources = sources
         self._set_picture(notice=photo)
         self.status.set_label(status)
         if on_ready:
@@ -282,12 +311,19 @@ class Conversation:
             frame.set_measure_overlay(pic, False)
             self.picture_area.append(frame)
             self.picture_area.append(self._credit(item['alt']))
-            self.picture_area.append(self._credit(f"{item['credit']} · {item['license']}", 'caption'))
-            source = self._credit(item['source'], 'caption')
-            source.set_selectable(True)
-            self.picture_area.append(source)
+
         elif notice:
             self.picture_area.append(self._credit(notice, 'dim-label'))
+        clear(self.reference_list)
+        entries = [f"{s['title']}\n{s['url']}" for s in self.sources]
+        if item and pixbuf:
+            entries.append(f"Picture: {item['alt']}\n{item['credit']} · {item['license']}\n{item['source']}")
+        for entry in entries:
+            label = text(entry)
+            label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            label.set_selectable(True)
+            self.reference_list.append(label)
+        self.references.set_visible(bool(entries))
 
     @staticmethod
     def _credit(value, style=None):
@@ -331,10 +367,20 @@ class Conversation:
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect('key-pressed', lambda *_: True)
         terminal.add_controller(keys)
-        shell = Gtk.Box(vexpand=True)
-        shell.append(terminal)
-        shell.append(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL, adjustment=terminal.get_vadjustment()))
-        self.terminal_area.append(shell)
+        self.terminal_area.append(scrolled(terminal))  # VTE supplies the scrollback adjustment; GTK shows overflow only.
+        # VTE paints its own canvas; CSS on the rounded card alone isn't enough.
+        def apply_colors(widget, *_):
+            style = widget.get_style_context()
+            fg_ok, fg = style.lookup_color('window_fg_color')
+            bg_ok, bg = style.lookup_color('kid_reader_bg')
+            if fg_ok and bg_ok:
+                widget.set_color_foreground(fg)
+                widget.set_color_background(bg)
+        manager = Adw.StyleManager.get_default()
+        apply_colors(terminal)
+        manager.connect_object('notify::dark', apply_colors, terminal)
+        manager.connect_object('notify::high-contrast', apply_colors, terminal)
+        bridge.env['COLORFGBG'] = '15;0' if manager.get_dark() else '0;15'
         self.terminal = terminal
         self.cancellable = Gio.Cancellable()
         def spawned(widget, pid, error, *_):
@@ -493,6 +539,8 @@ class Conversation:
         self.status.set_label('')
         self.locked = self.stop_requested = False
         self.set_choices(())
+        self.reference_popover.popdown()
+        self.sources = ()
         self._set_picture()
         self.update()
         self.entry.grab_focus()

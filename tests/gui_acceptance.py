@@ -87,11 +87,11 @@ def run():
         scope.enter_context(patch.object(learn_ui, 'fetch', fixture_picture))
         worker_render, release_worker = Event(), Event()
         parse = conversation_ui.parts
-        def delay_worker(answer, ids):
+        def delay_worker(answer):
             if answer == 'The copy is ready for your manual try.' and not release_worker.is_set():
                 worker_render.set()
                 release_worker.wait(20)
-            return parse(answer, ids)
+            return parse(answer)
         scope.enter_context(patch.object(conversation_ui, 'parts', delay_worker))
         scope.callback(release_worker.set)
         Preferences(age=10, online=True, tavily=True, tutor=MODEL, planner=MODEL, builder=MODEL, eligible_models=(MODEL,)).save()
@@ -128,19 +128,20 @@ def run():
                 learn.entry.set_text('Why does the Moon change shape?')
                 learn.send()
                 jump(1)
-            elif stage == 1 and 'Sources returned' in content(learn):
+            elif stage == 1 and learn.references.get_visible():
                 frame = learn.picture_area.get_first_child()
                 if not frame.has_css_class('conversation-photo') or not frame.get_width():
                     return True
-                assert '[1] NASA: the Moon' in content(learn)
+                assert '[1]' not in content(learn)
+                assert 'NASA: the Moon' in learn.reference_list.get_first_child().get_label()
                 picture = frame.get_last_child()
                 assert (frame.get_width(), frame.get_height()) == (192, 192)
                 assert (picture.get_width(), picture.get_height()) == (192, 192)
                 assert picture.get_content_fit() == Gtk.ContentFit.COVER and picture.get_alternative_text()
-                credit = frame.get_next_sibling().get_next_sibling().get_label()
-                assert 'NASA' in credit and '·' in credit
-                assert learn.picture_area.get_last_child().get_selectable()
-                assert learn.picture_area.get_last_child().get_label().startswith('https://')
+                assert learn.picture_area.get_last_child().get_label() == picture.get_alternative_text()
+                credit = learn.reference_list.get_last_child()
+                assert credit.get_selectable()
+                assert all(piece in credit.get_label() for piece in ('Picture:', 'NASA', '·', 'https://'))
                 learn.entry.set_text('Only a draft')
                 initial_pid = learn.pid
                 learn.stack.set_visible_child_name('pi')

@@ -7,9 +7,9 @@ _kid_agent_bootstrap() (
     . /etc/os-release
     case "${ID}:${VERSION_ID:-}" in
         ubuntu:24.04|ubuntu:25.*|ubuntu:26.*)
-            native=(python3 git curl ca-certificates bubblewrap desktop-file-utils pkg-config build-essential libcairo2-dev libseccomp2 libgirepository-2.0-dev gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gir1.2-webkit-6.0); manager=(apt-get install --no-upgrade --no-remove);;
+            native=(python3 git curl ca-certificates bubblewrap desktop-file-utils pkg-config build-essential libcairo2-dev libseccomp2 libgirepository-2.0-dev fonts-noto-color-emoji gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gir1.2-webkit-6.0); manager=(apt-get install --no-upgrade --no-remove);;
         fedora:4[2-9]|fedora:5[0-9])
-            native=(python3 git curl ca-certificates bubblewrap desktop-file-utils pkgconf-pkg-config gcc cairo-devel libseccomp glib2-devel gtk4 libadwaita vte291-gtk4 webkitgtk6.0); manager=(dnf install);;
+            native=(python3 git curl ca-certificates bubblewrap desktop-file-utils pkgconf-pkg-config gcc cairo-devel libseccomp glib2-devel google-noto-color-emoji-fonts gtk4 libadwaita vte291-gtk4 webkitgtk6.0); manager=(dnf install);;
         *) echo "Unsupported distribution: $PRETTY_NAME. This release targets recent Ubuntu and Fedora." >&2; exit 1;;
     esac
     if [[ ! -r /dev/tty ]]; then echo 'Run in a terminal so you can review prerequisites.' >&2; exit 1; fi

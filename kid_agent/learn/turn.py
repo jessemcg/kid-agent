@@ -35,7 +35,7 @@ class Evidence:
                 if not existing:
                     self.sources.append(source)
                 result.append(source)
-            self.state = 'Researched answer · Sources below' if self.sources else 'No suitable sources found. This explanation is unverified.'
+            self.state = 'Researched answer' if self.sources else 'No suitable sources found. This explanation is unverified.'
             return result
         if name == 'picture_options':
             query = search.topic(args.get('query'))

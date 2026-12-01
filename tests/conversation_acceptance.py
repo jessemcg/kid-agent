@@ -88,7 +88,7 @@ class ConversationAcceptance(unittest.TestCase):
         def reply(body, seq):
             if seq == 1:
                 return '', [('search_topic', {'query': 'lunar phases'})]
-            return {2: ('# Moon phases\n**Sunlight** reaches half the Moon [1].', []),
+            return {2: ('# 🌙 Moon phases\n**Sunlight** reaches half the Moon [1].', []),
                     3: (LONG_ANSWER + ' [9]', []), 4: ('', [])}.get(seq, ('Do not publish after Stop.', []))
 
         requests = self.fixture(reply, reasoning=True, reasoning_sample=SAMPLE, reasoning_delay=1.15)
@@ -114,12 +114,22 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertGreater(c.terminal.get_row_count(), 8)
         self.assertTrue(c.spinner.get_spinning())
         self.assertNotIn(SAMPLE, content(c))
-        self.wait(lambda: 'Sources returned' in content(c) and fetch_started.is_set())
+        self.wait(lambda: '🌙 Moon phases' in content(c) and fetch_started.is_set())
         self.assertFalse(c.spinner.get_spinning())
         self.assertEqual(c.stack.get_visible_child_name(), 'answer')
         self.assertEqual(c.send_button.get_label(), 'Ask more')
         self.assertTrue(content(c).startswith(QUESTION))
-        self.assertIn('[1] Fixture Moon source', content(c))
+        self.assertNotIn('[1]', content(c))
+        self.assertNotIn('Fixture Moon source', content(c))
+        self.assertEqual(c.answer.create_pango_layout('🌙🚀').get_unknown_glyphs_count(), 0)
+        c.references.popup()
+        label = c.reference_list.get_first_child()
+        self.wait(lambda: label.get_mapped() and label.get_width() >= 240,
+                  'Reference text should have a readable allocated width in the open popup')
+        self.assertIn('https://example.org/moon', label.get_label())
+        self.assertTrue(label.get_selectable())
+        self.assertFalse(label.get_selection_bounds()[0])
+        c.references.popdown()
         self.assertNotIn(SAMPLE, content(c))
         self.assertEqual(c.picture_area.get_first_child().get_label(), 'Looking for a picture…')
         c.entry.set_text('A draft')
@@ -129,6 +139,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual((c.entry.get_text(), len(requests), c.pid), ('A draft', 2, pid))
         self.send(FOLLOW_UP)
         self.wait(lambda: LAST in content(c))
+        self.assertFalse(c.choices.get_visible(), 'A no-source answer should not offer a retry button')
         self.assertEqual(c.pid, pid)
         self.assertEqual(len(requests), 3)
         self.assertEqual(requests[0]['reasoning_effort'], 'medium')
@@ -146,6 +157,7 @@ class ConversationAcceptance(unittest.TestCase):
         c.stack.set_visible_child_name('pi')
         release.set()
         self.wait(fetched.is_set)
+        self.assertFalse(c.references.get_visible())
         self.assertEqual(c.stack.get_visible_child_name(), 'pi')
         self.assertEqual(c.picture_area.get_first_child().get_label(), 'No suitable picture found')
         c.stack.set_visible_child_name('answer')

@@ -60,6 +60,12 @@ def prepare(root, model=None, source=None):
     directory = private_dir(root / 'pi')
     neutral = private_dir(root / 'neutral')
     source = source or trusted_agent()
+    # Pi's interactive UI probes these helpers even with built-in tools disabled.
+    # Reuse only the two known binaries, not the parent's bin directory or PATH.
+    for name in ('fd', 'rg'):
+        helper = source / 'bin' / name
+        if helper.is_file() and os.access(helper, os.X_OK):
+            (private_dir(directory / 'bin') / name).symlink_to(helper.resolve())
     auth = source / 'auth.json'
     if auth.is_file():
         # Reference Pi's trusted credentials. Never copy them or give their path to a model.
@@ -90,7 +96,7 @@ def prepare(root, model=None, source=None):
         providers = {k: v for k, v in providers.items() if command_free(v)}
         atomic(directory / 'models.json', encode({'providers': providers}))
     atomic(directory / 'settings.json', encode({'retry': {'enabled': False, 'provider': {'maxRetries': 0}},
-                                                'compaction': {'enabled': False}, 'quietStartup': True,
+                                                'compaction': {'enabled': False}, 'quietStartup': False,
                                                 'defaultThinkingLevel': 'off', 'hideThinkingBlock': False,
                                                 'tuiMode': 'regular'}))
     return directory, neutral
