@@ -1,0 +1,45 @@
+import argparse
+import sys
+
+
+def modules():
+    import gi
+    for name, version in [('Gtk', '4.0'), ('Adw', '1'), ('Vte', '3.91'), ('WebKit', '6.0'), ('Soup', '3.0'), ('GdkPixbuf', '2.0')]:
+        gi.require_version(name, version)
+    from gi.repository import Adw, Gtk, Vte, WebKit, Soup, GdkPixbuf
+    if (Adw.get_major_version(), Adw.get_minor_version()) < (1, 5):
+        raise RuntimeError('libadwaita 1.5 or newer is required.')
+    return Adw, Gtk, Vte, WebKit, Soup, GdkPixbuf
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='kid-agent')
+    parser.add_argument('--check', action='store_true', help='Check packages and bundled starter games without opening a window')
+    args = parser.parse_args(argv)
+    try:
+        modules()
+        if args.check:
+            from .games.catalog import GameCatalog
+            from .games.files import snapshot
+            from .learn.pictures import pictures
+            from .agent.policy import ROLES, prompt
+            from ctypes import CDLL
+            import markdown_it
+            CDLL('libseccomp.so.2')
+            for game in GameCatalog().starters():
+                snapshot(game.files)
+                print(f'{game.title}: files verified')
+            for role in ROLES:
+                prompt(role, 10)
+            pictures()
+            print('GTK, Adwaita, VTE, WebKitGTK and resource checks passed.')
+            return 0
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        print(f'Kid Agent cannot start: {exc}', file=sys.stderr)
+        return 1
+    from .ui.window import App
+    return App().run(['kid-agent'])
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

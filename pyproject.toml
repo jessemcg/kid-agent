@@ -1,0 +1,22 @@
+[project]
+name = "kid-agent"
+version = "0.1.0"
+description = "Learn, play, and make your own games on GNOME"
+requires-python = ">=3.13,<3.14"
+readme = "README.md"
+license = "GPL-3.0-only"
+dependencies = ["PyGObject==3.54.5", "markdown-it-py==4.0.0"]
+
+[project.scripts]
+kid-agent = "kid_agent.__main__:main"
+kid-agent-update = "kid_agent.maintenance.cli:main"
+
+[build-system]
+requires = ["hatchling==1.28.0"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+constraint-dependencies = ["pycairo==1.29.1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["kid_agent"]

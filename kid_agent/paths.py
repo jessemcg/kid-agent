@@ -1,0 +1,77 @@
+"""Private XDG paths and small, durable, atomic metadata files."""
+import json
+import os
+from pathlib import Path
+import tempfile
+
+RESOURCES = Path(__file__).parent / "resources"
+APP_ID = "com.mcglaw.KidAgent"
+
+
+def xdg(name, fallback):
+    value = os.environ.get(f"XDG_{name}_HOME", "")
+    return Path(value) if os.path.isabs(value) else Path.home() / fallback
+
+
+def config():
+    return xdg("CONFIG", ".config") / "kid-agent"
+
+
+def data():
+    return xdg("DATA", ".local/share") / "kid-agent"
+
+
+def private_dir(path):
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    st = path.lstat()
+    if path.is_symlink() or not path.is_dir() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise ValueError(f"Not a private directory: {path}")
+    return path
+
+
+def run_dir(prefix):
+    root = os.environ.get("XDG_RUNTIME_DIR")
+    parent = Path(root) if root and os.path.isabs(root) and len(os.fsencode(root)) < 62 else Path('/tmp')
+    return tempfile.TemporaryDirectory(prefix=f"ka-{prefix}-", dir=parent)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic(path, content, mode=0o600):
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".write-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+        sync_dir(path.parent)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def encode(value):
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+
+
+def manifest(path, limit=65536):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, 'rb') as f:
+        import stat
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ValueError('Manifest must be a regular file.')
+        raw = f.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('Manifest exceeds its size limit.')
+    value = json.loads(raw)
+    if not isinstance(value, dict) or type(value.get('schema')) is not int or value['schema'] != 1:
+        raise ValueError(f"Unsupported manifest version: {path.name}")
+    return value

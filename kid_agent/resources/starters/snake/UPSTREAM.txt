@@ -1,0 +1,8 @@
+Basic Snake by Steven Lambert (straker)
+https://gist.github.com/straker/ff00b4b49669ad3dec890306d348adc4/728aa4da4835c0d321a22ea4ccbe588a8c28c418
+Upstream HTML SHA-256: 808a2772e668cd9fc5d837317417c4da0c0bc67a303b664c14a2959d2ffa7746
+
+(CC0 1.0 Universal) You're free to use this game and code in any project, personal or commercial. There's no need to ask permission before using these. Giving attribution is not required, but appreciated.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Local changes: letterboxed responsive canvas, viewport and accessibility labels. New thumbnail artwork, dedicated CC0-1.0.

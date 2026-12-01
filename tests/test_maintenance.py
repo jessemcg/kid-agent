@@ -1,0 +1,147 @@
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from kid_agent.maintenance import cli
+
+SOURCE = Path(__file__).resolve().parents[1]
+
+
+class MaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='ka-maint-')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.home = self.root / 'home'
+        self.home.mkdir()
+        self.src = self.root / 'repository'
+        self.src.mkdir()
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        fake_uv = self.bin / 'uv'
+        fake_uv.write_text('''#!/bin/sh
+set -eu
+[ "$1 $2" = 'sync --locked' ]
+[ "${UV_PROJECT_ENVIRONMENT#*/runtimes/}" != "$UV_PROJECT_ENVIRONMENT" ]
+mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"
+ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
+''')
+        fake_uv.chmod(0o755)
+        self.env = {'HOME': str(self.home), 'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],
+                    'XDG_STATE_HOME':str(self.root/'state'), 'XDG_CONFIG_HOME':str(self.root/'config'),
+                    'XDG_DATA_HOME':str(self.root/'data'), 'XDG_CACHE_HOME':str(self.root/'cache')}
+        self.addCleanup(patch.stopall)
+        patch.dict(os.environ, self.env, clear=True).start()
+        self.git('init', '-b', 'main')
+        self.git('config','user.name','Fixture')
+        self.git('config','user.email','fixture@example.invalid')
+        for rel in ['scripts/dispatch.py', 'scripts/kid-agent.desktop', 'kid_agent/__init__.py', 'kid_agent/paths.py',
+                    'kid_agent/maintenance/__init__.py','kid_agent/maintenance/cli.py'] + [
+                    str(p.relative_to(SOURCE)) for p in (SOURCE / 'kid_agent/resources/icons').iterdir()]:
+            target = self.src / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(SOURCE/rel, target)
+            if rel in ('scripts/dispatch.py', 'kid_agent/maintenance/cli.py'):
+                target.write_text(target.read_text().replace(cli.ORIGIN, str(self.src)))
+        self.version('release one', 'initial lock')
+        self.first = self.commit('initial')
+        self.install = cli.Install(origin=str(self.src))
+        self.sensitive = {
+            self.root/'config/kid-agent/settings.json': b'private parent settings',
+            self.root/'data/kid-agent/projects/project/source.js': b'child game',
+            self.root/'data/kid-agent/projects/project/variant.png': b'child art',
+        }
+        for p, raw in self.sensitive.items():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(raw)
+
+    def git(self, *args):
+        return subprocess.run(['git','-C',str(self.src),*args], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
+
+    def version(self, marker, lock=None):
+        if lock:
+            (self.src/'uv.lock').write_text(lock)
+        (self.src/'kid_agent/__main__.py').write_text(f'print({marker!r})\n')
+
+    def commit(self, title):
+        self.git('add', '.')
+        self.git('commit','-m',title)
+        return self.git('rev-parse','HEAD')
+
+    def launch(self):
+        return cli.cmd(str(self.home/'.local/bin/kid-agent'), capture=True).decode().strip()
+
+    def test_install_noop_source_locked_rollback_active_use_and_uninstall(self):
+        # No Pi, no credentials, no side effects on XDG game/config data.
+        self.install.initial()
+        self.assertEqual(self.launch(), 'release one')
+        common = self.install.load()['releases'][self.first]['lock']
+        self.assertEqual(self.install.update('update'), 'Already up to date.')
+        self.version('release two')
+        second = self.commit('source update')
+        self.assertIn(second[:10], self.install.update('check'))
+        self.assertEqual(self.launch(), 'release one')
+        with self.install.locker.open() as active:
+            fcntl.flock(active, fcntl.LOCK_SH)
+            with self.assertRaisesRegex(ValueError,'Close Kid Agent'):
+                self.install.update('update')
+        self.install.update('update')
+        self.assertEqual(self.install.load()['releases'][second]['lock'], common)
+        self.assertEqual(self.launch(), 'release two')
+        self.version('release three', 'changed lock')
+        third = self.commit('dependency update')
+        self.install.update('update')
+        self.assertNotEqual(self.install.load()['releases'][third]['lock'], common)
+        self.assertEqual(self.launch(), 'release three')
+        out = cli.cmd(str(self.home/'.local/bin/kid-agent-update'), '--rollback', capture=True)
+        self.assertIn(second[:10].encode(), out)
+        self.assertEqual(self.launch(), 'release two')
+        for p, raw in self.sensitive.items():
+            self.assertEqual(p.read_bytes(), raw)
+        self.install.update('uninstall')
+        self.assertFalse(self.install.receipt.exists())
+        self.assertFalse((self.home/'.local/bin/kid-agent').exists())
+        for p, raw in self.sensitive.items():
+            self.assertEqual(p.read_bytes(), raw)
+
+    def test_interrupted_staging_dirty_source_offline_and_non_fast_forward(self):
+        self.install.initial()
+        self.version('release two', 'new lock')
+        new = self.commit('source update')
+        with patch.object(self.install, 'check', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.install.update('update')
+        self.assertEqual(self.launch(), 'release one')
+        self.assertFalse((self.install.releases/new).exists())
+        self.assertEqual(len(list(self.install.runtimes.iterdir())), 1)
+        file = self.install.releases/self.first/'kid_agent/__main__.py'
+        old = file.read_bytes()
+        file.write_bytes(b'print("dirty")\n')
+        with self.assertRaisesRegex(ValueError,'modified'):
+            self.install.update('update')
+        file.write_bytes(old)
+        self.src.rename(self.src.with_name('offline'))
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install.update('update')
+        self.assertEqual(self.launch(), 'release one')
+        self.src.with_name('offline').rename(self.src)
+        self.git('checkout', '--orphan', 'unrelated')
+        self.version('not allowed')
+        revision = self.commit('different history')
+        self.git('branch', '--force', 'main', revision)
+        with self.assertRaisesRegex(ValueError, 'not a fast-forward'):
+            self.install.update('update')
+        self.assertEqual(self.launch(), 'release one')
+
+    def test_never_adopt_existing_launcher(self):
+        p = self.install.external_paths()[0]
+        p.parent.mkdir(parents=True)
+        p.write_text('not owned')
+        with self.assertRaisesRegex(ValueError, 'not owned'):
+            self.install.initial()
+        self.assertEqual(p.read_text(), 'not owned')

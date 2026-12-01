@@ -1,0 +1,117 @@
+import os
+import pty
+import queue
+import shutil
+import subprocess
+import threading
+import unittest
+from time import monotonic
+from uuid import uuid4
+
+from kid_agent.agent.bridge import Bridge
+from kid_agent.agent.policy import ROLES
+from tests.local_provider import MODEL, provider
+
+
+@unittest.skipUnless(os.environ.get('KID_TEST_PI') == '1' and shutil.which('pi'), 'set KID_TEST_PI=1 to test installed Pi with a loopback fixture')
+class PiLive(unittest.TestCase):
+    def test_interactive_literal_followup_and_only_role_tools(self):
+        def reply(body, turn):
+            tail = body['messages'][-1]
+            if tail['role'] == 'tool':
+                return '# The Moon\nLight reaches one side at a time. What happens next?', []
+            if turn == 1:
+                return '', [('picture_options', {'query': 'lunar phases'})]
+            return '**Moonlight** is reflected sunlight.', []
+
+        events = queue.Queue()
+        tool_calls = []
+        def tool(name, args):
+            tool_calls.append((name, args))
+            return [{'id': 'moon'}]
+        with provider(reply) as (source, requests):
+            bridge = Bridge('learn-tutor', MODEL, 10, tool, lambda *args: events.put(args), source=source)
+            master, slave = pty.openpty()
+            p = subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm-256color'},
+                                 stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+            os.close(slave)
+            output = bytearray()
+            def drain():
+                try:
+                    while raw := os.read(master, 32768):
+                        output.extend(raw)
+                        if len(output) > 65536:
+                            del output[:-65536]
+                except OSError:
+                    pass
+            t = threading.Thread(target=drain, daemon=True)
+            t.start()
+            try:
+                self.assertEqual(events.get(timeout=24)[0], 'ready', output.decode(errors='replace'))
+                first = uuid4().hex
+                value = '!printf NOT_A_SHELL_COMMAND'
+                bridge.submit(1, first, value)
+                self.assertEqual(events.get(timeout=15)[:3], ('busy', 1, first))
+                end = events.get(timeout=22)
+                self.assertEqual(end[:3], ('completed', 1, first), (end, output.decode(errors='replace')))
+                self.assertIn('The Moon', end[3])
+                self.assertEqual(tool_calls, [('picture_options', {'query': 'lunar phases'})])
+                names = sorted(t['function']['name'] for t in requests[0]['tools'])
+                self.assertEqual(names, sorted(ROLES['learn-tutor']))
+                self.assertEqual(requests[0]['messages'][-1]['content'], [{'type': 'text', 'text': value}])
+                second = uuid4().hex
+                bridge.submit(2, second, '/reset @not-a-file')
+                self.assertEqual(events.get(timeout=15)[:3], ('busy', 2, second))
+                self.assertEqual(events.get(timeout=20)[:3], ('completed', 2, second))
+                self.assertEqual(requests[-1]['messages'][-1]['content'], [{'type': 'text', 'text': '/reset @not-a-file'}])
+                self.assertEqual(len(requests), 3)  # one explicit tool call, no second answer run
+            finally:
+                bridge.close()
+                p.kill()
+                p.wait(timeout=5)
+                t.join(1)
+                os.close(master)
+
+    def test_stop_does_not_wait_for_a_slow_tool(self):
+        started = threading.Event()
+        release = threading.Event()
+        events = queue.Queue()
+
+        def tool(*_):
+            started.set()
+            release.wait(10)
+            return []
+
+        with provider(lambda *_: ('', [('search_topic', {'query': 'plant cells'})])) as (source, requests):
+            bridge = Bridge('learn-tutor', MODEL, 10, tool, lambda *a: events.put(a), source=source)
+            master, slave = pty.openpty()
+            process = subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm'},
+                                       stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+            os.close(slave)
+            def drain():
+                try:
+                    while os.read(master, 8192):
+                        pass
+                except OSError:
+                    pass
+            thread = threading.Thread(target=drain, daemon=True)
+            thread.start()
+            try:
+                self.assertEqual(events.get(timeout=24)[0], 'ready')
+                request = uuid4().hex
+                bridge.submit(1, request, 'Tell me about plant cells.')
+                self.assertEqual(events.get(timeout=12)[:3], ('busy', 1, request))
+                self.assertTrue(started.wait(10))
+                then = monotonic()
+                bridge.stop(1, request)
+                self.assertEqual(events.get(timeout=5)[:3], ('aborted', 1, request))
+                self.assertLess(monotonic() - then, 5)
+                self.assertFalse(release.is_set())
+                self.assertEqual(len(requests), 1)
+            finally:
+                release.set()
+                bridge.close()
+                process.kill()
+                process.wait(timeout=5)
+                thread.join(1)
+                os.close(master)

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kid Agent
+Comment=Learn something, play a game, or make your own
+Exec=kid-agent
+Icon=com.mcglaw.KidAgent
+Terminal=false
+Categories=Education;
+StartupNotify=true

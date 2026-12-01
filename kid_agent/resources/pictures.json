@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "pictures": [
+    {
+      "id": "earth",
+      "terms": [
+        "earth",
+        "planet",
+        "globe",
+        "blue",
+        "marble",
+        "clouds"
+      ],
+      "alt": "Earth from Apollo 17, with Africa, Antarctica and swirling clouds.",
+      "credit": "NASA / Apollo 17 crew",
+      "source": "https://images.nasa.gov/details/as17-148-22727",
+      "url": "https://images-assets.nasa.gov/image/as17-148-22727/as17-148-22727~small.jpg",
+      "license": "Public domain (U.S. government imagery)",
+      "mime": "image/jpeg",
+      "sha256": "5b62bc51015e2eaee1978518b2c7e60ec67271608c6d6a8ce2a7bdc396af476f"
+    },
+    {
+      "id": "moon",
+      "terms": [
+        "moon",
+        "lunar",
+        "crater",
+        "phases",
+        "satellite"
+      ],
+      "alt": "The Moon with a shadow on its right edge and craters visible on the bright side.",
+      "credit": "NASA Scientific Visualization Studio",
+      "source": "https://svs.gsfc.nasa.gov/5187/",
+      "url": "https://svs.gsfc.nasa.gov/vis/a000000/a005100/a005187/frames/730x730_1x1_30p/moon.0001.jpg",
+      "license": "Public domain (U.S. government imagery)",
+      "mime": "image/jpeg",
+      "sha256": "346399bc16b4320edbe19de9285e6860423bfbe2fbf0b977bf525043a6974b20"
+    },
+    {
+      "id": "mars",
+      "terms": [
+        "mars",
+        "martian",
+        "planet",
+        "red",
+        "planet"
+      ],
+      "alt": "Mars has a dusty orange surface and a bright polar region.",
+      "credit": "NASA / JPL",
+      "source": "https://images.nasa.gov/details/PIA00407",
+      "url": "https://images-assets.nasa.gov/image/PIA00407/PIA00407~small.jpg",
+      "license": "Public domain (U.S. government imagery)",
+      "mime": "image/jpeg",
+      "sha256": "77ff162bc69d46c318b2990f7a89d56d5b1a8a95a63555df0c17dbe082bc7e8a"
+    },
+    {
+      "id": "jupiter",
+      "terms": [
+        "jupiter",
+        "gas",
+        "giant",
+        "stripes",
+        "planet"
+      ],
+      "alt": "Jupiter with bright and dark cloud bands.",
+      "credit": "NASA / JPL / Space Science Institute",
+      "source": "https://images.nasa.gov/details/PIA02873",
+      "url": "https://images-assets.nasa.gov/image/PIA02873/PIA02873~small.jpg",
+      "license": "Public domain (U.S. government imagery)",
+      "mime": "image/jpeg",
+      "sha256": "ae66358f1cd0e71639fc39b332d7f35805f55de2571ae5c9e7c4537c9e7933eb"
+    },
+    {
+      "id": "jelly",
+      "terms": [
+        "jellyfish",
+        "jelly",
+        "medusa",
+        "cnidarian",
+        "ocean"
+      ],
+      "alt": "A translucent jellyfish against blue water.",
+      "credit": "Sonke Johnson / NOAA Photo Library",
+      "source": "https://commons.wikimedia.org/wiki/File:Expl0469_-_Flickr_-_NOAA_Photo_Library.jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/0/0a/Expl0469_-_Flickr_-_NOAA_Photo_Library.jpg",
+      "license": "Public domain (U.S. government imagery)",
+      "mime": "image/jpeg",
+      "sha256": "df7185bbe19db4fe43f5b57b45d6e503715afd6a18c8b5734758e096e15f3e2d"
+    },
+    {
+      "id": "coral",
+      "terms": [
+        "coral",
+        "reef",
+        "reefs",
+        "polyps"
+      ],
+      "alt": "Soft coral with many tiny pale branches on Apo Reef in the Philippines.",
+      "credit": "Dr. Dwayne Meadows / NOAA NMFS",
+      "source": "https://commons.wikimedia.org/wiki/File:Reef4313_-_Flickr_-_NOAA_Photo_Library.jpg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/b/be/Reef4313_-_Flickr_-_NOAA_Photo_Library.jpg",
+      "license": "Public domain (U.S. government imagery)",
+      "mime": "image/jpeg",
+      "sha256": "526aad14b324973dcd3712e4a85b2d21d28196b3fd14cb8991a50730bf974f0b"
+    }
+  ]
+}

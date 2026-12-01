@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Pocket explorer’s compass</title>
+  <defs><linearGradient id="brass" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f8e45c"/><stop offset="1" stop-color="#f5a623"/></linearGradient></defs>
+  <g id="bail"><rect x="51" y="7" width="26" height="21" rx="9" fill="#9a6815"/><rect x="51" y="4" width="26" height="21" rx="9" fill="#f6d32d"/><rect x="57" y="10" width="14" height="10" rx="4" fill="#865e18"/></g>
+  <circle id="lower-rim" cx="64" cy="70" r="52" fill="#915817"/>
+  <circle id="brass-rim" cx="64" cy="66" r="52" fill="url(#brass)"/>
+  <circle cx="64" cy="66" r="43" fill="#8f5c19"/>
+  <circle id="dial" cx="64" cy="68" r="40" fill="#153f54"/>
+  <path id="dial-marks" fill="#81b3b8" d="M62 32h4v8h-4zM62 96h4v8h-4zM28 66h8v4h-8zM92 66h8v4h-8z"/>
+  <g id="needle"><path fill="#ff795f" d="M88 42 75 76 53 60Z"/><path fill="#f7edcc" d="M40 94 53 60 75 76Z"/><circle cx="64" cy="68" r="5" fill="#1e5263"/></g>
+</svg>

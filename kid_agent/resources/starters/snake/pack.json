@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "snake",
+  "title": "Basic Snake",
+  "controls": "Arrow keys to steer.",
+  "goal": "Eat apples and grow without bumping into your tail.",
+  "thumbnail": "assets/cover.png",
+  "upstream": "https://gist.github.com/straker/ff00b4b49669ad3dec890306d348adc4",
+  "revision": "728aa4da4835c0d321a22ea4ccbe588a8c28c418",
+  "sha256": "808a2772e668cd9fc5d837317417c4da0c0bc67a303b664c14a2959d2ffa7746",
+  "license": "CC0-1.0"
+}

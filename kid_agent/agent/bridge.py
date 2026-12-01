@@ -1,0 +1,219 @@
+"""Authenticated, bounded, one-client IPC; callbacks originate off GTK."""
+import hmac
+import json
+import os
+from pathlib import Path
+from queue import Queue, Empty, Full
+import selectors
+import socket
+import struct
+from threading import Event, Thread
+import time
+from uuid import uuid4
+
+from ..paths import RESOURCES, atomic, run_dir
+from .pi import FLAGS, agent_env, executable, prepare, verify_version
+from .policy import ROLES, prompt
+
+LIMIT = 256 * 1024
+
+
+class Bridge:
+    def __init__(self, role, model, age, tool, event, *, tools=None, source=None):
+        self.role, self.model, self.tool, self.event = role, model, tool, event
+        self.tools = ROLES[role] if tools is None else tools
+        self.run, self.token = uuid4().hex, uuid4().hex + uuid4().hex
+        self.dead = Event()
+        self.out = Queue(8)
+        self.tmp = run_dir('pi')
+        try:
+            root = Path(self.tmp.name)
+            directory, self.cwd = prepare(root, model, source)
+            sock_path = root / 'bridge.sock'
+            self.listener = socket.socket(socket.AF_UNIX)
+            self.listener.bind(str(sock_path))
+            sock_path.chmod(0o600)
+            self.listener.listen(1)
+            self.listener.settimeout(0.15)
+            prompt_file = root / 'policy.txt'
+            atomic(prompt_file, prompt(role, age).encode())
+            self.env = agent_env(directory)
+            self.env.update(KID_AGENT_ROLE=role, KID_AGENT_RUN=self.run, KID_AGENT_TOKEN=self.token,
+                            KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model,
+                            KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
+            program = executable()
+            verify_version(program, self.env, self.cwd)
+            self.argv = [program, '--agent-dir', str(directory), *FLAGS,
+                         '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,
+                         '--thinking', 'off', '--system-prompt', str(prompt_file)]
+            self.argv += ['--tools', ','.join(self.tools)] if self.tools else ['--no-tools']
+        except Exception:
+            if hasattr(self, 'listener'):
+                self.listener.close()
+            self.tmp.cleanup()
+            raise
+        Thread(target=self._run, daemon=True, name=f'kid-{role}').start()
+
+    def close(self):
+        self.dead.set()
+
+    def submit(self, turn, request, text, tool=None):
+        self.out.put_nowait(('submit', turn, request, text, tool or self.tool))
+
+    def stop(self, turn, request):
+        self.out.put_nowait(('stop', turn, request, None, None))
+
+    def _run(self):
+        conn = None
+        requested = None
+        ready = ack = False
+        tool = None
+        jobs = Queue(80)
+        results = Queue(80)
+        canceled = Event()
+        last_turn = 0
+        startup = time.monotonic() + 20
+        deadline = startup
+        buffer = bytearray()
+        calls = set()
+
+        def tool_worker():
+            # Serial for deterministic writes. The IPC reader can still handle
+            # Stop, timeouts and reset during a slow trusted search call.
+            while not self.dead.is_set():
+                try:
+                    ids, name, args, spec, call, fn, cancel = jobs.get(timeout=.15)
+                except Empty:
+                    continue
+                if cancel.is_set() or self.dead.is_set():
+                    continue
+                try:
+                    if not set(spec['required']) <= args.keys() <= spec['properties'].keys():
+                        raise ValueError('Invalid tool arguments.')
+                    result = dict(ok=True, value=fn(name, args))
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    result = dict(ok=False, error=str(exc)[:300])
+                if not cancel.is_set() and not self.dead.is_set():
+                    results.put_nowait((ids, call, result))
+
+        if self.tools:
+            Thread(target=tool_worker, daemon=True, name='kid-role-tools').start()
+        try:
+            while not self.dead.is_set() and conn is None:
+                if time.monotonic() > startup:
+                    raise ValueError('Pi did not connect.')
+                try:
+                    conn, _ = self.listener.accept()
+                except TimeoutError:
+                    continue
+            if conn is None:
+                return
+            _pid, uid, _gid = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != os.getuid():
+                raise ValueError('Unexpected Pi peer.')
+            conn.settimeout(2)
+
+            def send(kind, turn, request, **fields):
+                frame = dict(v=1, role=self.role, run=self.run, token=self.token, turn=turn, request=request, kind=kind, **fields)
+                raw = json.dumps(frame, ensure_ascii=False, separators=(',', ':')).encode() + b'\n'
+                if len(raw) >= LIMIT:
+                    raise ValueError('Controller message exceeded its limit.')
+                conn.sendall(raw)
+
+            with selectors.DefaultSelector() as sel:
+                sel.register(conn, selectors.EVENT_READ)
+                while not self.dead.is_set():
+                    now = time.monotonic()
+                    if (not ready or requested) and now > deadline:
+                        raise TimeoutError
+                    try:
+                        command, turn, req, text, handler = self.out.get_nowait()
+                    except Empty:
+                        pass
+                    else:
+                        if command == 'submit' and ready and not requested and turn == last_turn + 1:
+                            requested = (turn, req)  # mark uncertain before sending bytes
+                            canceled = Event()
+                            tool = handler
+                            ack = False
+                            deadline = now + 12
+                            calls.clear()
+                            send(command, turn, req, text=text)
+                        elif command == 'stop' and requested == (turn, req):
+                            canceled.set()
+                            deadline = min(deadline, now + 8)
+                            send(command, turn, req)
+                        elif command != 'stop' or turn > last_turn:
+                            raise ValueError('Unexpected controller state.')
+                    try:
+                        while True:
+                            ids, call, result = results.get_nowait()
+                            if ids == requested and not canceled.is_set():
+                                send('tool_result', *ids, call=call, **result)
+                    except Empty:
+                        pass
+                    if not sel.select(0.08):
+                        continue
+                    chunk = conn.recv(32768)
+                    if not chunk:
+                        raise ConnectionError
+                    buffer.extend(chunk)
+                    while b'\n' in buffer:
+                        end = buffer.index(10)
+                        if end >= LIMIT:
+                            raise ValueError('Large Pi message.')
+                        msg = json.loads(buffer[:end])
+                        del buffer[:end+1]
+                        if (not isinstance(msg, dict) or msg.get('v') != 1 or msg.get('run') != self.run
+                                or msg.get('role') != self.role or not isinstance(msg.get('token'), str)
+                                or not hmac.compare_digest(msg['token'], self.token)):
+                            raise ValueError('Bridge identity mismatch.')
+                        kind = msg.get('kind')
+                        if not ready and kind == 'ready' and msg.get('turn') == 0 and msg.get('request') == '':
+                            names = sorted(self.tools)
+                            if (msg.get('model') != self.model or msg.get('tools') != names or msg.get('all') != names
+                                    or msg.get('startup') != 'startup'):
+                                raise ValueError('Pi model or tool set did not match this role.')
+                            ready = True
+                            self.event('ready', 0, '', None)
+                        elif not requested or (msg.get('turn'), msg.get('request')) != requested:
+                            raise ValueError('Unexpected Pi turn.')
+                        elif kind == 'busy' and not ack:
+                            ack = True
+                            deadline = time.monotonic() + (240 if self.role == 'create-worker' else 120)
+                            self.event('busy', *requested, None)
+                        elif kind == 'tool' and ack:
+                            name, args, call = msg.get('name'), msg.get('args'), msg.get('call')
+                            if (not isinstance(name, str) or name not in self.tools or not isinstance(args, dict)
+                                    or not isinstance(call, str) or len(call) > 12 or call in calls or len(calls) >= 80):
+                                raise ValueError('Invalid or excessive Pi tool calls.')
+                            calls.add(call)
+                            if not canceled.is_set():
+                                jobs.put_nowait((requested, name, args, self.tools[name][1], call, tool, canceled))
+                        elif kind in ('completed', 'aborted', 'failed', 'rejected') and (ack or kind == 'rejected'):
+                            text = msg.get('text')
+                            if kind == 'completed' and (not isinstance(text, str) or not text.strip() or len(text) > 32000 or '\0' in text):
+                                kind, text = 'failed', None
+                            last_turn, req = requested
+                            requested = None
+                            canceled.set()
+                            self.event(kind, last_turn, req, text)
+                            if kind == 'rejected':
+                                return
+                        else:
+                            raise ValueError('Invalid Pi event.')
+                    if len(buffer) >= LIMIT:
+                        raise ValueError('Large Pi message.')
+        except (OSError, ValueError, TypeError, UnicodeError, RecursionError, Full) as exc:
+            if not self.dead.is_set():
+                if requested:
+                    self.event('unknown', *requested, None)
+                else:
+                    detail = str(exc) if isinstance(exc, ValueError) else 'Pi disconnected or did not start.'
+                    self.event('unavailable', 0, '', detail[:200])
+        finally:
+            self.dead.set()
+            if conn is not None:
+                conn.close()
+            self.listener.close()
+            self.tmp.cleanup()

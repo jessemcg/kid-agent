@@ -1,0 +1,140 @@
+# Kid Agent
+
+Learn something. Play a game. Make one of your own. Kid Agent is a GTK 4 /
+libadwaita desktop app. **Play is offline**. Learn, optional hints, and game
+planning/building use an explicitly selected Pi model. While Pi works, the
+**Pi session** tab shows its real terminal, but all input stays in native controls.
+
+- **Learn**: Ask a question, read the answer and available sources, and ask more.
+  Credited pictures come from a small reviewed index, not an image search.
+- **Play**: Start with Snake or two-player Pong. **Esc** or **Back to games**
+  returns to the same card. **Make it mine** copies a starter into Create.
+- **Create**: Start a small project, share an idea, review the plan, and choose
+  **Make this game**. **Try it** opens the build's own offline player. When you
+  return, **Keep this version** puts the game on the Play shelf. **Versions**
+  can restore a previously kept version. **Files** and **Game pictures** let
+  you inspect source and local assets. No feature automatically shares a game.
+
+## Maintained checkout (Jesse)
+
+This CPU-only app needs managed Python 3.13, system GTK 4, libadwaita ≥ 1.5,
+GTK4 VTE 3.91, WebKitGTK 6.0, Soup 3, Bubblewrap and libseccomp, plus Cairo
+and GI development headers for the locked Python packages. PyGObject 3.54
+requires **girepository-2.0** (not only the old girepository-1.0). See
+[`scripts/install-bootstrap.sh`](scripts/install-bootstrap.sh) for package names.
+
+```sh
+P="$HOME/Dropbox/MCGLAW/config_files/scripts/PROJECTS/UvEnvironments/project-env"
+"$P" sync KidAgent                        # explicit provisioning, not startup
+"$P" check KidAgent
+"$P" run KidAgent kid-agent --check
+"$P" run KidAgent kid-agent
+```
+
+Desktop ID `com.mcglaw.KidAgent`; deploy the corresponding Desktop_Files entry
+with `updatedesktopfiles`. The project does not use sibling Python/TUI projects
+at runtime or create an environment in Dropbox. No XREMAP integration.
+
+## Standalone (after publication)
+
+Targets x86-64 / ARM64 recent Ubuntu (24.04 and newer listed releases) and Fedora
+Workstation (42 and newer listed releases). See the separate
+[acceptance record](docs/acceptance.md) for what has actually run. Install
+[uv](https://docs.astral.sh/uv/getting-started/installation/) as your normal user
+first. Keep WebKit's distro sandbox intact. Use either:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/install-bootstrap.sh -o kid-agent-install.sh
+# Review the downloaded script, then:
+bash kid-agent-install.sh
+```
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/install-bootstrap.sh | bash
+```
+
+Run in a terminal. The bootstrap lists missing system packages and asks before
+using `sudo` for those packages; it does not remove packages or upgrade the OS.
+Afterward, open **Kid Agent** from the launcher or run `~/.local/bin/kid-agent`.
+Choose either this installation or the Desktop_Files installation: they use the
+same desktop ID and neither is supposed to adopt the other's files.
+
+Close Kid Agent before running `~/.local/bin/kid-agent-update`. Use `--check`
+for availability, `--rollback` to switch to the previous retained release, and
+`--uninstall` to remove the verified app installation. Source-only releases reuse
+the same dependency runtime; changed locks are built and checked in a separate
+runtime before activation. The launcher, installed driver, selected and retained
+releases are receipt-bound, and the updater refuses local modifications instead
+of rewriting them. No automatic updates, no updates to Pi, no editable checkout
+or runtime imports of sibling apps. Maintainer releases must preserve the
+bootstrap driver's install/receipt contract; changing that contract requires a
+new installer. An uncatchable interruption can leave inactive staging content;
+the dispatcher still launches the selected release and maintenance refuses to
+adopt unknown directories. Do not delete their parent directories as a repair.
+
+## Optional online setup and eligibility
+
+**Online is off by default.** Parent settings require checking separately that
+chosen model accounts and Tavily terms allow this specific use, not just that
+they authenticate. A consent switch does not grant permission. See [Tavily
+terms](https://www.tavily.com/terms) and [privacy](https://www.tavily.com/privacy)
+for restrictions on information about children and the under-18 audience.
+**Leave a route disabled if the applicable terms do not clearly allow it.**
+Check the same with the relevant model provider. No credentials ship with the app.
+
+- Install an independently managed [Pi](https://github.com/earendil-works/pi),
+  tested with Pi 1.7.0, on Node.js 22+. Configure its model provider authentication
+  normally. Kid Agent uses the existing trusted Pi credentials and a private run
+  profile instead of loading global extensions/settings. Configure the Tutor,
+  Game planner and Game builder models in Parent settings; changes affect new
+  sessions. A missing or unavailable model is not replaced automatically.
+- **Tavily via Pi Web Access** uses compatible `pi-web-access-mcp` from an
+  existing Pi installation, or install version **0.48.0** and its locked npm
+  dependencies explicitly with the release's `scripts/provision-search.sh`.
+  For a standalone install the release source is in
+  `${XDG_STATE_HOME:-$HOME/.local/state}/kid-agent-install/releases/` (the
+  selected Git commit is `current` in `receipt.json`). Run the script directly
+  from that source. Standard `web-search.json` / `tavilyApiKey` or
+  `TAVILY_API_KEY` applies. Kid Agent doesn't read or write a copy of the key.
+  Search is not required even when models are on. Provisioning search is independent
+  of the standalone install; its `kid-agent-tools/search` directory is preserved
+  by `kid-agent-update --uninstall`.
+- Model services receive prompts, age guidance, and relevant game/evidence
+  content; services may retain data and charge you. Tavily receives only brief
+  screened topics, not the conversation or age. Filters are not a guarantee of
+  safety, privacy, or account eligibility. Approved picture hosts receive a
+  direct request for the approved image. Neither online service is used by Play.
+
+Settings live in `$XDG_CONFIG_HOME/kid-agent`; projects, ordinary source and
+retained versions are in `$XDG_DATA_HOME/kid-agent/projects/`. Conversation and
+build data are temporary; Learn image bytes are in memory. Keepers and settings
+are not removed by maintenance. Installation state uses
+`$XDG_STATE_HOME/kid-agent-install` (standard XDG defaults apply). This is a
+household application, not a locked-down Linux account.
+
+## Game compatibility
+
+Use local HTML, CSS, JavaScript modules, Canvas 2D and local assets. Web Audio,
+WebGL/WebGL2 and local WebAssembly depend on the system/player; test manually.
+WebGPU, proprietary codecs, CDN code, multiplayer services, and arbitrary
+Chromium games are not supported promises. No game is marked “agent tested.”
+Image generation/editing and computer-driven playtests are future milestones;
+there are no controls implying those capabilities already work.
+
+## Development and licenses
+
+```sh
+"$P" run KidAgent python -m unittest discover -s tests -v
+KID_TEST_PI=1 KID_TEST_SEARCH=1 "$P" run KidAgent python -m unittest discover -s tests -v
+# On the active local desktop; uses only a loopback model/search fixture:
+"$P" run KidAgent python -m tests.gui_acceptance
+"$P" run KidAgent python -m tests.player_probe
+```
+
+The application, icon and documentation use GPL-3.0-only (`LICENSE`). The
+starter games are Steven Lambert's **Basic Snake** and **Basic Pong**, licensed
+CC0-1.0. Each original notice, revision, digest and adaptation note lives under
+[`kid_agent/resources/starters/`](kid_agent/resources/starters/). The original
+starter thumbnails and initial blank game template are also dedicated CC0-1.0.
+Independent child creations do not receive this application's license. Learn
+images have their own terms and credits in the reference-only `pictures.json`.

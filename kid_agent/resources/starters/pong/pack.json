@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "pong",
+  "title": "Basic Pong",
+  "controls": "Left: W / S. Right: \u2191 / \u2193.",
+  "goal": "With a friend, keep the ball bouncing between the paddles.",
+  "thumbnail": "assets/cover.png",
+  "upstream": "https://gist.github.com/straker/81b59eecf70da93af396f963596dfdc5",
+  "revision": "e802bb2019453a4c6a8fb87a2cc8ef6d261615d7",
+  "sha256": "ae620fd0795cb786138287aa9c1e1eb7cc8235cebaf7b714ca15fbac320fdc53",
+  "license": "CC0-1.0"
+}
