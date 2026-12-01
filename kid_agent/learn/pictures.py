@@ -17,9 +17,10 @@ def pictures():
 
 
 def matches(query, index):
-    words = set(re.findall(r'[a-z]+', query.lower()))
-    generic = {'planet', 'clouds', 'ocean', 'satellite'}
-    return [p for p in index.values() if words & (set(p['terms']) - generic)][:4]
+    # Match reviewed terms as whole words or phrases, not generic colors or
+    # fragments of longer words ("red planet" is Mars; "red leaf" is not).
+    words = ' ' + ' '.join(re.findall(r'[a-z]+', query.lower())) + ' '
+    return [p for p in index.values() if any(f' {term} ' in words for term in p['terms'])][:4]
 
 
 def fetch(picture):

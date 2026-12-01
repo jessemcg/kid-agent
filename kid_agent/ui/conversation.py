@@ -12,6 +12,8 @@ from ..agent.bridge import Bridge
 from .common import ask, background, button, clear, conversation_layout, flow_add, scrolled, text, vbox
 from .markdown import append, parts, tag_buffer
 
+PHOTO_SIZE = 215
+
 
 class AnswerText(Gtk.TextView):
     """A selectable card sized to its last laid-out line, not an inner reader."""
@@ -50,17 +52,24 @@ class AnswerText(Gtk.TextView):
 class Presentation:
     question: str | None
     on_failure: Callable[[str], None] | None = None
+    from_choice: bool = False
 
 
 class Conversation:
-    def __init__(self, window, submit, reset, *, initial, followup, reset_label, heading=None, context=None):
+    def __init__(self, window, submit, reset, *, initial, followup, reset_label, heading=None, context=None, explore=False):
         self.window, self.submit_callback, self.reset_callback = window, submit, reset
         self.initial, self.followup = initial, followup
-        box = vbox(7)
+        self.explore, self.compact, self.read_position = explore, False, 0
+        box = self.box = vbox(7)
         self.widget = conversation_layout(box)
         self.stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         self.tabs = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START)
-        box.append(self.tabs)
+        if explore:
+            self.tab_row = Gtk.Box(spacing=6)
+            self.tab_row.append(self.tabs)
+            box.append(self.tab_row)
+        else:
+            box.append(self.tabs)
         box.append(self.stack)
 
         self.reading = vbox(12)
@@ -107,8 +116,26 @@ class Conversation:
         self.picture_area.set_valign(Gtk.Align.START)
         self.answer_area.append(self.picture_area)
         self.reading.append(self.answer_area)
-        self.choices = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5, max_children_per_line=3)
-        self.reading.append(self.choices)
+        self.choices = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5,
+                                   min_children_per_line=1, max_children_per_line=3)
+        self.choice_labels = ()
+        if explore:
+            self.explore_group = vbox(5)
+            self.explore_group.append(text('Explore next', 'heading'))
+            self.finding = text('Finding questions…', 'dim-label')
+            self.finding.set_accessible_role(Gtk.AccessibleRole.STATUS)
+            self.finding.set_visible(False)
+            self.explore_group.append(self.finding)
+            self.choices.set_halign(Gtk.Align.START)
+            self.choices.add_css_class('explore-choices')
+            self.explore_group.append(self.choices)
+            box.insert_child_after(self.explore_group, self.tab_row)
+            self.explore_shortcut = button('↑ Explore next', self._return_to_choices)
+            self.explore_shortcut.set_halign(Gtk.Align.START)
+            self.explore_shortcut.set_visible(False)
+            self.reading.append(self.explore_shortcut)
+        else:
+            self.reading.append(self.choices)
         if context:
             self.reading.append(context)
         self.answer_scroll = scrolled(Gtk.Viewport(child=self.reading, scroll_to_focus=True))
@@ -126,18 +153,30 @@ class Conversation:
         status_row.append(self.status)
         status_row.set_visible(False)
         box.append(status_row)
-        self.entry = Gtk.Entry(placeholder_text='Write here…', max_length=6000, hexpand=True)
-        self.entry.update_property([Gtk.AccessibleProperty.LABEL], ['Your message'])
+        placeholder = 'Your own question…' if explore else 'Write here…'
+        self.entry = Gtk.Entry(placeholder_text=placeholder, max_length=6000, hexpand=True)
+        self.entry.update_property([Gtk.AccessibleProperty.LABEL], ['Your own question' if explore else 'Your message'])
         self.entry.connect('activate', self.send)
-        box.append(self.entry)
-        self.buttons = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5, max_children_per_line=3)
-        self.buttons.add_css_class('conversation-actions')
-        box.append(self.buttons)
         self.send_button = button(initial, self.send, suggest=True)
-        self.stop_button = button('Stop', self.stop)
         self.reset_button = button(reset_label, self.request_reset)
-        for item in (self.send_button, self.stop_button, self.reset_button):
-            flow_add(self.buttons, item)
+        if explore:
+            self.tab_row.add_css_class('learn-tabs')
+            self.tabs.set_hexpand(True)
+            self.tab_row.append(self.reset_button)
+            self.entry.set_width_chars(4)
+            self.composer = Gtk.Box(spacing=6)
+            self.composer.append(self.entry)
+            self.composer.append(self.send_button)
+            self.explore_group.append(self.composer)
+            self.stop_button = None
+        else:
+            box.append(self.entry)
+            self.buttons = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5, max_children_per_line=3)
+            self.buttons.add_css_class('conversation-actions')
+            box.append(self.buttons)
+            self.stop_button = button('Stop', self.stop)
+            for item in (self.send_button, self.stop_button, self.reset_button):
+                flow_add(self.buttons, item)
 
         self.terminal = self.bridge = self.pid = self.cancellable = None
         self.epoch = self.turn = 0  # Pi connection and protocol turn only
@@ -158,6 +197,8 @@ class Conversation:
     def empty_answer(self):
         self.answer.get_buffer().set_text('Your conversation will appear here.')
         self.answer.add_css_class('dim-label')
+        if self.explore:
+            self.answer_area.set_visible(False)
 
     def show_terminal_placeholder(self):
         clear(self.terminal_area)
@@ -167,7 +208,31 @@ class Conversation:
 
     def narrow(self, value):
         self.answer_area.set_orientation(Gtk.Orientation.VERTICAL if value else Gtk.Orientation.HORIZONTAL)
-        self.picture_area.set_size_request(-1 if value else 215, -1)
+        self.picture_area.set_size_request(-1 if value else PHOTO_SIZE, -1)
+
+    def set_compact(self, compact):
+        if not self.explore or compact == self.compact:
+            return
+        self.compact = compact
+        group = self.explore_group
+        focus = self.window.get_focus()
+        restore = focus and focus.is_ancestor(group)
+        group.get_parent().remove(group)
+        if compact:
+            self.reading.prepend(group)
+        else:
+            self.box.insert_child_after(group, self.tab_row)
+        if restore and group.get_mapped():
+            focus.grab_focus()
+        self.update()
+
+    def _return_to_choices(self, *_):
+        self.read_position += 1  # supersede any pending automatic answer scroll
+        self.answer_scroll.get_vadjustment().set_value(0)
+        if self.choices.get_visible() and self.choices.get_sensitive():
+            self.choices.get_first_child().get_child().grab_focus()
+        else:
+            self.entry.grab_focus()
 
     def update(self):
         can_edit = not (self.busy or self.locked or self.closed)
@@ -175,7 +240,10 @@ class Conversation:
         self.entry.set_sensitive(can_edit)
         self.send_button.set_sensitive(can_edit)
         self.choices.set_sensitive(can_edit)
-        self.stop_button.set_sensitive(self.busy and not self.stop_requested)
+        if self.explore:
+            self.explore_shortcut.set_visible(bool(self.compact and self.displayed and self.choice_labels))
+        else:
+            self.stop_button.set_sensitive(self.busy and not self.stop_requested)
         self.reset_button.set_sensitive(self.allow_new)
         self.spinner.set_visible(self.busy)
         self.spinner.set_spinning(self.busy)
@@ -188,38 +256,52 @@ class Conversation:
             self.submit_callback(value)
 
     def set_choices(self, labels):
+        self.choice_labels = tuple(labels)
         clear(self.choices)
-        for label in labels:
-            def choose(_, selected=label):
-                self.entry.set_text(selected)
-                self.send()
-            flow_add(self.choices, button(label, choose))
-        self.choices.set_visible(bool(labels))
+        for label in self.choice_labels:
+            def choose(control, selected=label):
+                if self.explore:
+                    if control.is_ancestor(self.choices):
+                        self.submit_callback(selected, from_choice=True)
+                else:
+                    self.entry.set_text(selected)
+                    self.send()
+            option = button(label, choose)
+            if self.explore:
+                option.set_halign(Gtk.Align.START)
+                option.add_css_class('question-pill')
+                option.get_child().set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                option.get_child().set_natural_wrap_mode(Gtk.NaturalWrapMode.NONE)
+                option.get_child().set_max_width_chars(72)
+                option.get_child().set_justify(Gtk.Justification.LEFT)
+            flow_add(self.choices, option)
+        self.choices.set_visible(bool(self.choice_labels))
 
     def request_reset(self, *_):
-        if self.entry.get_text() or self.busy or self.displayed:
+        if not self.explore and (self.entry.get_text() or self.busy or self.displayed):
             ask(self.window, 'Start fresh?', 'The current conversation, draft and any unfinished work will be cleared.',
                 'Start fresh', self.reset_callback)
         else:
             self.reset_callback()
 
-    def start(self, question=None, *, on_failure=None, status=None):
+    def start(self, question=None, *, on_failure=None, status=None, from_choice=False):
         """Accept a turn before any async staging, startup or bridge acknowledgement."""
         if self.busy or self.closed:
             return None
-        self.active = Presentation(question, on_failure)
+        self.active = Presentation(question, on_failure, from_choice)
         self.stop_requested = False
-        if question is not None:
+        if question is not None and not from_choice:
             self.entry.set_text('')
         self.status.set_label(status or ('Pi is working…' if self.ready else 'Starting Pi…'))
         self.stack.set_visible_child_name('pi')
         self.update()
         return self.active
 
-    def show_local(self, message):
+    def show_local(self, message, *, choices=(), from_choice=False):
         if not self.busy and not self.closed:
-            self.entry.set_text('')
-            self._present(Presentation(None), self._answer_buffer(None, [(message, ())]))
+            if not from_choice:
+                self.entry.set_text('')
+            self._present(Presentation(None), self._answer_buffer(None, [(message, ())]), choices=choices)
 
     @staticmethod
     def _answer_buffer(question, spans):
@@ -232,13 +314,14 @@ class Conversation:
         buf.place_cursor(buf.get_start_iter())
         return buf
 
-    def render(self, turn, answer, *, sources=(), status='', choices=(), photo=None, on_ready=None):
+    def render(self, turn, answer, *, sources=(), status='', choices=(), photo=None, on_ready=None, prepare_answer=None):
         if turn is not self.active:
             return
         self.status.set_label('Putting the answer together…')
 
         def prepare():
-            spans = parts(answer)
+            markdown, labels = prepare_answer(answer) if prepare_answer else (answer, choices)
+            spans = parts(markdown)
             if not any(line.strip() for line, _ in spans):
                 raise ValueError('No readable answer')
             # Avoid blank paragraphs below the last readable line.
@@ -246,25 +329,27 @@ class Conversation:
                 spans.pop()
             line, tags = spans[-1]
             spans[-1] = (line.rstrip(), tags)
-            return spans
+            return spans, labels
 
-        def display(spans, error):
+        def display(result, error):
             if turn is not self.active:
                 return
             try:
                 if error:
                     raise error
+                spans, labels = result
                 buf = self._answer_buffer(turn.question, spans)
             except Exception:
                 self.fail(turn, 'render')
                 return
-            self._present(turn, buf, sources=sources, status=status, choices=choices, photo=photo, on_ready=on_ready)
+            self._present(turn, buf, sources=sources, status=status, choices=labels, photo=photo, on_ready=on_ready)
 
         background(prepare, display)
 
     def _present(self, turn, buf, *, sources=(), status='', choices=(), photo=None, on_ready=None):
         self.answer.set_buffer(buf)
         self.answer.remove_css_class('dim-label')
+        self.answer_area.set_visible(True)
         self.displayed, self.active = turn, None
         self.set_choices(choices)
         self.reference_popover.popdown()
@@ -280,9 +365,12 @@ class Conversation:
     def _read_from_start(self, turn):
         adjustment = self.answer_scroll.get_vadjustment()
         adjustment.set_value(0)
+        self.read_position += 1
+        position = self.read_position
         # Wait for the newly visible reader to allocate before using the card's position.
         def after_layout():
-            if turn is self.displayed and not self.busy and self.stack.get_visible_child_name() == 'answer':
+            if (position == self.read_position and turn is self.displayed and not self.busy
+                    and self.stack.get_visible_child_name() == 'answer'):
                 ok, bounds = self.card.compute_bounds(self.reading)
                 if ok:
                     adjustment.set_value(bounds.get_y())
@@ -294,15 +382,19 @@ class Conversation:
 
     def show_picture(self, turn, item, pixbuf):
         if turn is self.displayed:
-            self._set_picture(item, pixbuf, notice='No suitable picture found')
+            self._set_picture(item if pixbuf else None, pixbuf, notice='The picture couldn’t load.' if not pixbuf else None)
 
     def _set_picture(self, item=None, pixbuf=None, notice=None):
         clear(self.picture_area)
         self.picture_area.set_visible(bool(item or notice))
-        if item and pixbuf:
-            frame = Gtk.Overlay(halign=Gtk.Align.START, overflow=Gtk.Overflow.HIDDEN)
+        has_picture = bool(item and pixbuf)
+        self.picture_area.set_halign(Gtk.Align.END if has_picture else Gtk.Align.FILL)
+        if has_picture:
+            # Fill the right column on wide layouts; keep the same square and
+            # right edge when the image stacks below the answer on narrow ones.
+            frame = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN)
             frame.add_css_class('conversation-photo')
-            frame.set_child(Gtk.Box(width_request=192, height_request=192))
+            frame.set_child(Gtk.Box(width_request=PHOTO_SIZE, height_request=PHOTO_SIZE))
             pic = Gtk.Picture.new_for_pixbuf(pixbuf)
             pic.set_alternative_text(item['alt'])
             pic.set_content_fit(Gtk.ContentFit.COVER)
@@ -317,7 +409,10 @@ class Conversation:
         clear(self.reference_list)
         entries = [f"{s['title']}\n{s['url']}" for s in self.sources]
         if item and pixbuf:
-            entries.append(f"Picture: {item['alt']}\n{item['credit']} · {item['license']}\n{item['source']}")
+            credit = f"Picture: {item['alt']}\n{item['credit']} · {item['license']}"
+            if item.get('license_url'):
+                credit += f"\n{item['license_url']}"
+            entries.append(f"{credit}\n{item['source']}")
         for entry in entries:
             label = text(entry)
             label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -333,10 +428,10 @@ class Conversation:
         label.set_max_width_chars(1)
         return label
 
-    def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, thinking='off'):
+    def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, thinking='off', authorize=None):
         if presentation is None or presentation is not self.active:
             return
-        self.pending = (prompt, done, tool)
+        self.pending = (prompt, done, tool, authorize)
         if self.ready:
             self._dispatch()
             return
@@ -420,8 +515,12 @@ class Conversation:
     def _dispatch(self):
         if not self.pending:
             return
-        prompt, done, tool = self.pending
+        prompt, done, tool, authorize = self.pending
         self.pending = None
+        if authorize is not None and not authorize():
+            self.close_run()
+            self.fail(self.active, 'unavailable', 'Questions need an eligible Tutor model enabled in Parent settings.')
+            return
         self.turn += 1
         request = uuid4().hex
         self.current = (self.turn, request, self.active, done)
@@ -430,7 +529,7 @@ class Conversation:
             adjustment.set_value(adjustment.get_upper())
         self.status.set_label('Pi is working…')
         try:
-            self.bridge.submit(self.turn, request, prompt, tool)
+            self.bridge.submit(self.turn, request, prompt, tool, authorize=authorize)
         except Full:
             self.close_run()
             self.fail(self.active, 'rejected')
@@ -480,7 +579,7 @@ class Conversation:
                  'unavailable': 'Pi is unavailable.'}
         self.active = None
         self.stop_requested = False
-        if presentation.question is not None:
+        if presentation.question is not None and not presentation.from_choice:
             self.entry.set_text(presentation.question)
         if presentation.on_failure:
             presentation.on_failure(kind)
@@ -543,4 +642,5 @@ class Conversation:
         self.sources = ()
         self._set_picture()
         self.update()
-        self.entry.grab_focus()
+        if not self.explore:
+            self.entry.grab_focus()

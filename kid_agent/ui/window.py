@@ -20,8 +20,20 @@ CSS = b'''
 .reference-pill > button { border-radius: 999px; padding: 3px 12px; min-height: 24px; font-size: .9em; }
 .conversation-text, .conversation-text text { background-color: transparent; background-image: none; }
 .conversation-photo { border-radius: 12px; }
-.conversation-actions > flowboxchild:hover { background-color: transparent; background-image: none; }
-.learn-title, .play-title, .create-title { padding-bottom: 5px; border-bottom: 3px solid @accent_color; }
+.conversation-actions > flowboxchild:hover, .explore-choices > flowboxchild:hover {
+  background-color: transparent; background-image: none; }
+.explore-choices > flowboxchild { padding: 0; }
+.question-pill {
+  min-height: 32px; padding: 0 10px; border-radius: 999px; font-weight: normal;
+  color: @window_fg_color; background-image: none;
+  background-color: mix(@window_bg_color, @accent_bg_color, .15);
+}
+.question-pill:hover { background-color: mix(@window_bg_color, @accent_bg_color, .23); }
+.question-pill:active { background-color: mix(@window_bg_color, @accent_bg_color, .34); }
+.question-pill:disabled { opacity: .55; }
+.question-pill:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.learn-tabs button { min-width: 0; padding-left: 5px; padding-right: 5px; }
+.play-title, .create-title { padding-bottom: 5px; border-bottom: 3px solid @accent_color; }
 .play-title { border-color: #33a779; }
 .create-title { border-color: #bd70d4; }
 '''
@@ -73,14 +85,15 @@ class Window(Adw.ApplicationWindow):
         main.add_top_bar(header)
         main.set_content(self.stack)
         self.set_content(main)
-        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 630sp'))
-        bp.add_setter(switch, 'visible', False)
-        bp.add_setter(title, 'visible', True)
-        bp.add_setter(bar, 'reveal', True)
-        bp.connect('apply', lambda *_: self._narrow(True))
-        bp.connect('unapply', lambda *_: self._narrow(False))
-        self.add_breakpoint(bp)
-        self._narrow(False)
+        short = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-height: 540sp'))
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 630sp'))
+        narrow.add_setter(switch, 'visible', False)
+        narrow.add_setter(title, 'visible', True)
+        narrow.add_setter(bar, 'reveal', True)
+        self.connect('notify::current-breakpoint', lambda *_: self._layout(narrow))
+        self.add_breakpoint(short)
+        self.add_breakpoint(narrow)  # takes precedence when both conditions match
+        self._layout(narrow)
         for name, callback in [('settings', self.settings), ('about', self.about), ('installation', self.installation)]:
             action = Gio.SimpleAction.new(name, None)
             action.connect('activate', callback)
@@ -88,9 +101,16 @@ class Window(Adw.ApplicationWindow):
         self.connect('close-request', self.close_requested)
         self.set_icon_name(APP_ID)
 
-    def _narrow(self, yes):
-        self.learn.conversation.narrow(yes)
-        self.create.conversation.narrow(yes)
+    def _layout(self, narrow):
+        current = self.get_current_breakpoint()
+        self.learn.conversation.narrow(current == narrow)
+        self.learn.conversation.set_compact(current is not None)
+        self.create.conversation.narrow(current == narrow)
+
+    def set_preferences(self, value):
+        old = self.preferences
+        self.preferences = value
+        self.learn.preferences_changed(old)
 
     def settings(self, *_):
         if not self.dialog_settings or self.dialog_settings.closed:
@@ -192,7 +212,7 @@ class Window(Adw.ApplicationWindow):
     def _cleanup(self):
         self.closing = True
         self.launch_generation += 1
-        self.learn.conversation.close()
+        self.learn.close()
         self.create.generation += 1
         self.create.conversation.close()
         self.play.close()

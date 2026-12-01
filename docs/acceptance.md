@@ -57,3 +57,64 @@ and Tavily. Each opened the running Pi session and then selected Answer
 automatically. The first answer had sources and a credited NASA image; the
 follow-up replaced it with its own sources and no picture. No parent settings,
 model eligibility, or credentials were changed, and no app transcript was saved.
+
+## Explore by tapping — 2026-12-01
+
+Verified locally on **Home** with temporary app data and a loopback Pi provider.
+No hosted service, saved Parent settings, or child data was used for these checks.
+
+- The tap-only fixture covered starter → answer → follow-up → answer → follow-up.
+  Each tap sent the exact displayed question once, even on double activation; an
+  unrelated draft stayed intact. There was one tool-free starter request with
+  reasoning Off and two Tutor turns at Medium with shared answer history. No
+  starter prompt appeared in that history and neither answer caused another
+  suggestion request. Returning from Play, Create or the Pi tab sent nothing.
+- GTK checks covered startup and Reset request counts, repeated Reset while
+  loading, typed Ask/Enter, offline guidance, and malformed, missing or timed-out
+  starter results falling back without a retry. Cancel kept an active turn, draft
+  and process; confirming Reset stopped the turn and requested fresh starters.
+  Eligibility changes, a submitted question, Reset and close invalidated starter
+  jobs. Late starter, render and picture callbacks did not replace the new screen.
+  A failed turn kept the last complete answer and its choices. Unit/PTY tests also
+  covered duplicate and sensitive suggestions, Markdown heading boundaries,
+  authorization at bridge dispatch, and reaping cancelled or timed-out processes.
+- Seven GTK conversation cases passed with `KID_GTK_GEOMETRY=1` on an isolated
+  local GNOME Wayland display. Measured **875×690**, **875×540**, **630×690** and
+  **320×405**; the latter used larger text with wrapped pills and Ask beside the
+  field. The compact reader opened at the answer, and its shortcut returned to
+  the pills and focused the first one without submitting or changing the draft.
+  GTK focus traversal and activation passed. Captures showed a clear focus ring in
+  light, dark and high-contrast modes. These were not physical keyboard tests.
+- `tests.settings_acceptance` passed. `tests.gui_acceptance` passed Learn source
+  and picture display, two Play hint turns, and Create approval → worker → Try →
+  Keep for a blank game and a starter remix. Both previews returned through
+  **Back to games**; injected Space did not register in the player on this run.
+  Learn Reset stayed out of Play/Create, their Stop buttons remained, and the
+  live GNOME document portal mount ID stayed unchanged.
+
+### Learn Reset and picture coverage follow-up
+
+Reset now sits on the same row as Answer and Pi session, not in the app header.
+It immediately clears the draft and stops the current turn without a dialog;
+repeat clicks on the untouched loading screen still coalesce. Verified in seven
+GTK conversation tests, with layout checks at 875×690, 875×540, 630×690 and
+320×405 (larger text). The earlier confirmation behavior above is superseded.
+
+All six original reviewed images still fetched and decoded. The missing images
+for the new weather questions were unmatched topics, not download failures.
+Added approved fog, rain, snow crystal and owl references, and removed broad
+match terms such as “red” and “stripes” that could show unrelated planets. All
+10 catalog images passed the app’s live HTTPS, MIME, digest and size checks on
+Home. A GTK preview using the loopback Tutor and the real fog image displayed
+it with the Commons credit in References. A separate fixture confirmed that a
+matched image failing to load is reported differently from having no match.
+The 27-test unit/PTY/search suite and full Play/Create GUI fixture also passed.
+
+A later no-picture report exposed a broader coverage gap: only 4 of the 36
+local starter phrasings directly matched the 10-image catalog. Nine reviewed
+entries and updated starter subjects brought direct coverage to 19 of 36,
+with a match for the first question in each of the twelve themes. All 19
+images downloaded and passed the app’s existing validation on Home. A loopback
+Tutor preview displayed the real seedling photo with credit and license URL in
+References. No-match answers now omit the picture panel; an actual failed
+fetch still shows a message. The 28 automated and seven GTK tests passed.

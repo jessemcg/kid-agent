@@ -160,6 +160,25 @@ class LearnTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Choose at least one'):
                 Preferences(online=True, eligible_models=('test/old',))
 
+    def test_reviewed_weather_and_owl_picture_matches_are_specific(self):
+        index = pictures.pictures()
+        for question, expected in (
+                ('Why does fog hug the ground?', ['fog']),
+                ('What makes raindrops fall?', ['rain']),
+                ('Can a cloud turn into snow?', ['snow']),
+                ('How do owls fly so quietly?', ['owl']),
+                ('What is the red planet?', ['mars']),
+                ('How is the Moon different from Mars?', ['moon', 'mars']),
+                ('Why do some animals have stripes?', []),
+                ('Why do red leaves turn blue?', []),
+                ('Does a snowball melt?', [])):
+            with self.subTest(question=question):
+                self.assertEqual([p['id'] for p in pictures.matches(question, index)], expected)
+        evidence = Evidence(False, 'Why do owls have large eyes?')
+        self.assertEqual([p['id'] for p in evidence.call('picture_options', {'query': 'great grey owl'})], ['owl'])
+        evidence.call('choose_picture', {'id': 'owl'})
+        self.assertEqual(evidence.picture['credit'], 'Lisa Hupp / U.S. Fish and Wildlife Service')
+
     def test_picture_unknown_host_is_rejected_without_network(self):
         moon = dict(pictures.pictures()['moon'], url='https://unknown.example/image.jpg')
         with patch('kid_agent.learn.pictures.HTTPSConnection') as network:

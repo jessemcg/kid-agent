@@ -67,8 +67,10 @@ class Settings:
 
         online = Adw.ExpanderRow(title='Online features', subtitle='Off by default · Play works without an account')
         settings.append(online)
-        online.add_row(Adw.ActionRow(title='Before turning on online features',
-            subtitle='The selected chat services receive the questions, age guidance, and relevant game content. They may retain data or charge the account. Conversations are temporary here; kept games and settings stay on this computer.', subtitle_lines=0))
+        online.add_row(Adw.ActionRow(title='Automatic Learn starters',
+            subtitle='With an eligible Tutor enabled, first opening Learn or resetting it can send one separate request with age guidance and three educational themes. It never includes a draft, question or answer, and uses no search or pictures.', subtitle_lines=0))
+        online.add_row(Adw.ActionRow(title='When a child asks or creates',
+            subtitle='The selected chat services receive submitted questions, age guidance, and relevant game or evidence content. Follow-up suggestions come with the answer, not from a separate request. Services may retain data or charge the account. Conversations are temporary here; kept games and settings stay on this computer.', subtitle_lines=0))
         online.add_row(Adw.ActionRow(title='Verify eligibility with each provider',
             subtitle='An adult account or a checkbox does not grant permission for child use. Leave online features off if any terms are unclear. Never send identifying details.', subtitle_lines=0))
         self.online = self.switch(online, 'Allow selected model services', self.old.online)
@@ -208,6 +210,6 @@ class Settings:
             self.show_feedback(f'Not saved: {exc}')
             return
         self.old = value
-        self.window.preferences = value
+        self.window.set_preferences(value)
         self.changed()
         self.show_feedback('Saved. New sessions will use these settings.')

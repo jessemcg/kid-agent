@@ -45,6 +45,9 @@ def run():
         names = {t['function']['name'] for t in body.get('tools', [])}
         messages = body['messages']
         tail = messages[-1]
+        if not names and text_content(tail['content']).startswith('Themes: '):
+            counts['starters'] += 1
+            return '["Why does fog hug the ground?", "How do geckos climb walls?", "Why do shadows change size?"]', []
         if 'search_topic' in names:
             counts['learn'] += 1
             if counts['learn'] == 1:
@@ -122,7 +125,8 @@ def run():
             create = w.create
             if monotonic() - timing > (100 if stage in (9,13) else 29):
                 raise AssertionError((stage, learn.status.get_label(), create.conversation.status.get_label()))
-            if stage == 0:
+            if stage == 0 and len(learn.choice_labels) == 3:
+                assert counts['starters'] == 1
                 starter = next(w.catalog.starters())
                 original = snapshot(starter.files)
                 learn.entry.set_text('Why does the Moon change shape?')
@@ -135,8 +139,8 @@ def run():
                 assert '[1]' not in content(learn)
                 assert 'NASA: the Moon' in learn.reference_list.get_first_child().get_label()
                 picture = frame.get_last_child()
-                assert (frame.get_width(), frame.get_height()) == (192, 192)
-                assert (picture.get_width(), picture.get_height()) == (192, 192)
+                assert (frame.get_width(), frame.get_height()) == (215, 215)
+                assert (picture.get_width(), picture.get_height()) == (215, 215)
                 assert picture.get_content_fit() == Gtk.ContentFit.COVER and picture.get_alternative_text()
                 assert learn.picture_area.get_last_child().get_label() == picture.get_alternative_text()
                 credit = learn.reference_list.get_last_child()
@@ -153,21 +157,24 @@ def run():
                 jump(2)
             elif stage == 2 and 'What else might you notice?' in content(learn):
                 assert all(old not in content(learn) for old in ('[9]', 'Moon phases', 'Sources returned'))
-                assert learn.picture_area.get_first_child().get_label() == 'No suitable picture found'
+                assert not learn.picture_area.get_visible()
                 w.learn.reset()
                 assert not learn.picture_area.get_visible() and learn.pid is None
                 learn.entry.set_text('Why is Mars red?')
                 learn.send()
                 jump(3)
             elif stage == 3 and 'What else might you notice?' in content(learn):
-                if learn.picture_area.get_first_child().get_label() != 'No suitable picture found':
+                if learn.picture_area.get_first_child().get_label() != 'The picture couldn’t load.':
                     return True
-                w.learn.reset()
+                learn.reset_button.emit('clicked')
+                assert w.get_visible_dialog() is None and not learn.picture_area.get_visible()
                 w.stack.set_visible_child_name('play')
+                assert not learn.reset_button.get_mapped()
                 w.play.hint(starter)
                 jump(3.1)
             elif stage == 3.1:
                 hint, = w.play.hints
+                assert hint.stop_button.get_label() == 'Stop'
                 hint.entry.set_text('How should I begin?')
                 hint.send()
                 assert hint.spinner.get_spinning() and hint.stack.get_visible_child_name() == 'pi'
@@ -191,6 +198,7 @@ def run():
                 create.select(None)
                 jump(5)
             elif stage == 5 and create.game and not create.opening:
+                assert create.conversation.stop_button.get_label() == 'Stop'
                 create.idea('What could I make?')
                 jump(6)
             elif stage == 6 and create.conversation.choices.get_visible():

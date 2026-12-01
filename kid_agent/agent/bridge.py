@@ -20,7 +20,7 @@ LIMIT = 256 * 1024
 
 
 class Bridge:
-    def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off'):
+    def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off', startup_budget=None):
         if thinking not in THINKING_LEVELS:
             raise ValueError('Invalid reasoning effort.')
         self.role, self.model, self.tool, self.event = role, model, tool, event
@@ -45,7 +45,7 @@ class Bridge:
             self.env.update(KID_AGENT_ROLE=role, KID_AGENT_RUN=self.run, KID_AGENT_TOKEN=self.token,
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model,
                             KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
-            verify_version(program, self.env, self.cwd)
+            verify_version(program, self.env, self.cwd, budget=startup_budget)
             self.argv = [program, '--agent-dir', str(directory), *FLAGS,
                          '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,
                          '--thinking', thinking, '--system-prompt', str(prompt_file)]
@@ -60,11 +60,11 @@ class Bridge:
     def close(self):
         self.dead.set()
 
-    def submit(self, turn, request, text, tool=None):
-        self.out.put_nowait(('submit', turn, request, text, tool or self.tool))
+    def submit(self, turn, request, text, tool=None, *, authorize=None):
+        self.out.put_nowait(('submit', turn, request, text, tool or self.tool, authorize))
 
     def stop(self, turn, request):
-        self.out.put_nowait(('stop', turn, request, None, None))
+        self.out.put_nowait(('stop', turn, request, None, None, None))
 
     def _run(self):
         conn = None
@@ -130,11 +130,14 @@ class Bridge:
                     if (not ready or requested) and now > deadline:
                         raise TimeoutError
                     try:
-                        command, turn, req, text, handler = self.out.get_nowait()
+                        command, turn, req, text, handler, authorize = self.out.get_nowait()
                     except Empty:
                         pass
                     else:
                         if command == 'submit' and ready and not requested and turn == last_turn + 1:
+                            if authorize is not None and not authorize():
+                                self.event('rejected', turn, req, None)
+                                return
                             requested = (turn, req)  # mark uncertain before sending bytes
                             canceled = Event()
                             tool = handler

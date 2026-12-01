@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from kid_agent.agent.bridge import Bridge
 from kid_agent.agent.policy import ROLES
+from kid_agent.learn.starters import generate
 from tests.local_provider import MODEL, provider
 
 
@@ -18,9 +19,11 @@ class PiLive(unittest.TestCase):
     def test_interactive_literal_followup_and_only_role_tools(self):
         def reply(body, turn):
             tail = body['messages'][-1]
+            if not body.get('tools'):
+                return '["How does fog form?", "How do geckos climb?", "Why do shadows change?"]', []
             if tail['role'] == 'tool':
                 return '# The Moon\nLight reaches one side at a time. What happens next?', []
-            if turn == 1:
+            if turn == 2:
                 return '', [('picture_options', {'query': 'lunar phases'})]
             return '**Moonlight** is reflected sunlight.', []
 
@@ -30,6 +33,16 @@ class PiLive(unittest.TestCase):
             tool_calls.append((name, args))
             return [{'id': 'moon'}]
         with provider(reply, reasoning=True) as (source, requests):
+            themes = ('clouds and weather', 'animal adaptations', 'light and color')
+            choices = generate(MODEL, 10, themes, ('Never include this old question?',), threading.Event(),
+                               lambda: True, source=source)
+            self.assertEqual(len(choices), 3)
+            self.assertEqual(len(requests), 1)
+            starter = requests[0]
+            self.assertFalse(starter.get('tools'))
+            self.assertIn(starter.get('reasoning_effort'), (None, 'off', 'none'))
+            self.assertEqual(starter['messages'][-1]['content'], [{'type': 'text', 'text': 'Themes: ' + '; '.join(themes)}])
+            self.assertNotIn('Never include', str(starter['messages']))
             bridge = Bridge('learn-tutor', MODEL, 10, tool, lambda *args: events.put(args), source=source, thinking='medium')
             master, slave = pty.openpty()
             p = subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm-256color'},
@@ -58,22 +71,40 @@ class PiLive(unittest.TestCase):
                 self.assertIn(b'Extensions', output)
                 self.assertIn(b'bridge', output)
                 self.assertEqual(tool_calls, [('picture_options', {'query': 'lunar phases'})])
-                self.assertEqual(requests[0].get('reasoning_effort'), 'medium')
-                names = sorted(t['function']['name'] for t in requests[0]['tools'])
+                self.assertEqual(requests[1].get('reasoning_effort'), 'medium')
+                names = sorted(t['function']['name'] for t in requests[1]['tools'])
                 self.assertEqual(names, sorted(ROLES['learn-tutor']))
-                self.assertEqual(requests[0]['messages'][-1]['content'], [{'type': 'text', 'text': value}])
+                self.assertEqual(requests[1]['messages'][-1]['content'], [{'type': 'text', 'text': value}])
                 second = uuid4().hex
                 bridge.submit(2, second, '/reset @not-a-file')
                 self.assertEqual(events.get(timeout=15)[:3], ('busy', 2, second))
                 self.assertEqual(events.get(timeout=20)[:3], ('completed', 2, second))
                 self.assertEqual(requests[-1]['messages'][-1]['content'], [{'type': 'text', 'text': '/reset @not-a-file'}])
-                self.assertEqual(len(requests), 3)  # one explicit tool call, no second answer run
+                self.assertEqual(requests[-1]['reasoning_effort'], 'medium')
+                self.assertIn(value, str(requests[-1]['messages']))
+                self.assertNotIn('Themes:', str(requests[-1]['messages']))
+                self.assertEqual(len(requests), 4)  # starters, two Tutor turns and one tool call
             finally:
                 bridge.close()
                 p.kill()
                 p.wait(timeout=5)
                 t.join(1)
                 os.close(master)
+
+    def test_starter_authorization_is_checked_at_the_bridge_dispatch(self):
+        dispatched = threading.Event()
+
+        def authorized():
+            if threading.current_thread().name == 'kid-learn-starters':
+                dispatched.set()
+                return False  # revoke after readiness, before bytes go to Pi
+            return True
+
+        with provider(lambda *_: ('Unexpected request', [])) as (source, requests):
+            self.assertEqual(generate(MODEL, 10, ('weather', 'animals', 'shadows'), (), threading.Event(),
+                                      authorized, source=source), ())
+            self.assertTrue(dispatched.is_set())
+            self.assertEqual(requests, [])
 
     def test_stop_does_not_wait_for_a_slow_tool(self):
         started = threading.Event()

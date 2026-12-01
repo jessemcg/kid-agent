@@ -13,6 +13,20 @@ It is not a sandbox against another program running as the same Linux user.
   turn and request. No automatic retry of an uncertain delivery. Tool I/O and
   Markdown parsing never use the GTK thread. Displaying the session is not another
   model request. Shelves and the native player run without Pi entirely.
+- With an eligible Tutor enabled, first showing Learn and an accepted Reset can
+  make one automatic `learn-starters` request. The separate private process has
+  no tools or visible terminal and is killed and reaped after completion,
+  cancellation, or the 10-second deadline. The selected Tutor receives age guidance
+  and three locally picked themes, not prior questions, answers, or drafts. It
+  requests reasoning Off without writing settings. No retry or replacement model;
+  offline and failed runs use reviewed questions. Recent starters are remembered
+  only in RAM. Authorization is checked again before dispatch.
+- A child must submit a pill or type and submit a question to start a regular
+  `learn-tutor` turn. It uses the saved reasoning effort and may use the evidence
+  broker. Follow-up pills come from the same settled reply, not a second request.
+  Questions in the UI are validated, not auto-submitted. Suggestions that fail the
+  local screen are dropped. Locally blocked questions receive trusted-adult guidance
+  instead of being sent to the Tutor or Tavily; filters are not a safety guarantee.
 - Tavily uses a bounded MCP adapter (two short queries, at most five entries each).
   Stored snippets are requested only by the controller from that call's response
   ID. Text is evidence; no full webpage tool is exposed. Search failures do not

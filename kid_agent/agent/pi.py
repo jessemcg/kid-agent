@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
+from time import monotonic
 
 from ..paths import atomic, encode, private_dir, run_dir
 from ..settings import MODEL
@@ -31,11 +33,37 @@ def executable():
     return os.path.abspath(program)
 
 
-def verify_version(program, env, cwd):
-    result = subprocess.run([program, '--offline', '--no-extensions', '--no-mcp', '--version'], cwd=cwd, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
-    version = re.fullmatch(rb'1\.(\d+)\.(\d+)\s*', result.stdout)
-    if result.returncode or not version or int(version[1]) < 7:
+def verify_version(program, env, cwd, *, budget=None):
+    argv = [program, '--offline', '--no-extensions', '--no-mcp', '--version']
+    if budget is None:
+        result = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        output, code = result.stdout, result.returncode
+    else:
+        # The starter budget includes even the version subprocess. Poll so a
+        # cancelled job does not have to wait for Pi to finish starting.
+        deadline = monotonic() + min(10, budget())
+        with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              start_new_session=True) as process:
+            try:
+                while True:
+                    left = min(deadline - monotonic(), budget())
+                    if left <= 0:
+                        raise TimeoutError('Pi version check timed out.')
+                    try:
+                        output, _ = process.communicate(timeout=min(.05, left))
+                        code = process.returncode
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+            finally:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                process.wait()
+    version = re.fullmatch(rb'1\.(\d+)\.(\d+)\s*', output)
+    if code or not version or int(version[1]) < 7:
         raise PiError('Kid Agent needs Pi 1.7 or a compatible later Pi 1.x release.')
 
 

@@ -7,18 +7,24 @@ planning/building use an explicitly selected Pi model. A submission opens
 and lists the extensions loaded for this child session, not the parent’s extensions.
 The scrollbar appears only when the session has scrollback. It shows any
 reasoning the selected model actually exposes. When the reply is ready, Kid
-Agent opens **Answer** at the top of the latest formatted turn. Follow-ups
-still use the same Pi session. The entry and action buttons stay below the
-scrolling reader; switching tabs doesn't submit a message or clear a draft.
-If a turn is stopped or fails, the last complete answer stays available;
-Kid Agent never retries it automatically.
+Agent opens **Answer** at the start of the latest formatted turn. Follow-ups
+still use the same Pi session. Switching tabs doesn't submit a message or clear a
+draft. If a turn fails, the last complete answer stays available; Kid Agent never
+retries it automatically.
 
-- **Learn**: Ask a question, read the answer and available sources, and ask more.
-  Larger, emoji-friendly answers keep citations out of the way. A small **References**
+- **Learn**: Tap one of three **Explore next** questions to ask it immediately,
+  or type your own and press Enter or **Ask**. Tapping a question leaves any draft
+  alone. Suggestions above the reader change with each answer. On narrow or short
+  windows they scroll with the answer; **↑ Explore next** at the end takes you back
+  to the first pill. **Reset**, beside the Answer and Pi session tabs, immediately
+  clears the conversation and draft and gets new starter questions. Larger,
+  emoji-friendly answers keep citations out of the way. A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
   Only its description appears below the picture. A picture from the
   reviewed index can appear later in a rounded square without interrupting
-  reading. Pictures do not come from image search.
+  reading. Each rotating starter theme has a reviewed illustration for at least
+  one of its topics, from owls and prisms to ocean waves and gears. Questions
+  without a suitable match are shown as text only. Pictures do not come from image search.
 - **Play**: Start with Snake or two-player Pong. **Esc** or **Back to games**
   returns to the same card. **Make it mine** copies a starter into Create.
 - **Create**: Start a small project, share an idea, review the plan, and choose
@@ -121,8 +127,19 @@ Check the same with the relevant model provider. No credentials ship with the ap
   Search is not required even when models are on. Provisioning search is independent
   of the standalone install; its `kid-agent-tools/search` directory is preserved
   by `kid-agent-update --uninstall`.
-- Model services receive prompts, age guidance, and relevant game/evidence
-  content; services may retain data and charge you. Tavily receives only brief
+- Opening Learn the first time or resetting it can automatically send one
+  private starter request to the currently eligible Tutor. It includes age guidance
+  and three rotating educational themes, never the child's draft or conversation.
+  The helper requests reasoning Off for that one call without changing the saved
+  effort. It does not use evidence tools or show a Pi session. If Tutor access is
+  off, Pi is missing, or the request fails or reaches its 10-second deadline, Learn
+  offers reviewed local questions. Those questions are available offline, but
+  getting an answer requires enabling an eligible Tutor in Parent settings.
+- When a child asks a question, the regular Tutor receives it in the Learn session
+  at the saved reasoning effort and may use the approved evidence tools. Follow-up
+  pills come with the answer; they do not cost another request. Model services
+  receive prompts, age guidance, and relevant game/evidence content; they may
+  retain data and charge you. Tavily receives only brief
   screened topics, not the conversation or age. Filters are not a guarantee of
   safety, privacy, or account eligibility. Approved picture hosts receive a
   direct request for the approved image. Neither online service is used by Play.
@@ -151,6 +168,8 @@ KID_TEST_PI=1 KID_TEST_SEARCH=1 "$P" run KidAgent python -m unittest discover -s
 # On the active local desktop; uses only fixture model/search services:
 "$P" run KidAgent python -m tests.settings_acceptance
 "$P" run KidAgent python -m tests.conversation_acceptance
+# Also measure the Learn breakpoints on a desktop without forced window tiling:
+KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
 "$P" run KidAgent python -m tests.gui_acceptance
 "$P" run KidAgent python -m tests.player_probe
 ```
