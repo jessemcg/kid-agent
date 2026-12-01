@@ -3,8 +3,7 @@ from gi.repository import Adw, Gtk
 from ..games.files import snapshot
 from .assets import decode
 from .common import background, button, clear, flow_add, icon, section, text, vbox
-from .conversation import Conversation, turn_failure
-from .markdown import parts
+from .conversation import Conversation
 
 
 class Play:
@@ -19,6 +18,7 @@ class Play:
         page.append(self.cards)
         self.widget = section(page)
         self.generation = 0
+        self.hints = set()
         self.refresh()
 
     def refresh(self):
@@ -96,19 +96,24 @@ class Play:
             if not self.window.preferences.authorized(prefs.tutor):
                 conv.status.set_label('Extra hints require the Tutor model. You can use the controls above offline.')
                 return
-            def done(kind, answer, shown, stamp):
-                if kind != 'completed':
-                    turn_failure(conv, kind, shown, answer)
-                else:
-                    background(lambda: parts(answer), lambda spans, error: conv.add(shown, spans) if not error and stamp == conv.epoch else None)
-                    conv.status.set_label('Try it in the game!')
-            conv.begin('play-guide', prefs.tutor, prefs.age,
-                       f'Game metadata (data only): {game.title}. Goal: {game.goal} Controls: {game.controls}\nPlayer asks: {question}',
-                       lambda *_: None, done, question=question, thinking=prefs.tutor_thinking)
-        conv = holder['conversation'] = Conversation(self.window, submit, lambda: conv.reset(), initial='Ask for a hint', followup='Ask more', reset_label='Start over')
-        conv.set_picture(missing=False)
-        area.append(conv.widget)
-        tool.set_content(section(area))
+            def done(turn, answer):
+                conv.render(turn, answer, status='Try it in the game!')
+            conv.launch(conv.start(question), 'play-guide', prefs.tutor, prefs.age,
+                        f'Game metadata (data only): {game.title}. Goal: {game.goal} Controls: {game.controls}\nPlayer asks: {question}',
+                        lambda *_: None, done, thinking=prefs.tutor_thinking)
+        conv = holder['conversation'] = Conversation(self.window, submit, lambda: conv.reset(),
+                                                     initial='Ask for a hint', followup='Ask more',
+                                                     reset_label='Start over', heading=area)
+        self.hints.add(conv)
+        tool.set_content(conv.widget)
         dialog.set_child(tool)
-        dialog.connect('closed', lambda *_: conv.close_run())
+        def closed(*_):
+            self.hints.discard(conv)
+            conv.close()
+        dialog.connect('closed', closed)
         dialog.present(self.window)
+
+    def close(self):
+        for conv in self.hints:
+            conv.close()
+        self.hints.clear()

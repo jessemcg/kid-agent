@@ -1,13 +1,14 @@
 """Local interactive acceptance: run on existing desktop with temporary app data.
 
 Watch Learn and the first plan. Press Space then Escape in each game preview.
-No hosted model or search calls; one public NASA image is optionally loaded.
+No hosted model, search, or image calls.
 """
 from collections import Counter
 from contextlib import ExitStack
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic
 from unittest.mock import patch
 
@@ -32,10 +33,11 @@ def text_content(payload):
 
 def run():
     modules()
-    from gi.repository import Adw, GLib, Gtk
+    from gi.repository import Adw, Gio, GLib, Gtk
+    from tests.conversation_acceptance import content, pixbuf
     from kid_agent.ui.window import App
     from kid_agent.learn.turn import Evidence
-    from kid_agent.ui import learn as learn_ui
+    from kid_agent.ui import conversation as conversation_ui, learn as learn_ui
     counts = Counter()
     approved = []
     result = 1
@@ -66,18 +68,36 @@ def run():
             approved.append(text_content(tail['content']))
             return '', [('write_file', {'path':path,'text':contents}) for path,contents in (
                 ('index.html',GAME), ('style.css',CSS), ('game.js',GAME_JS), ('score.js',SCORE_JS))] + [('submit_preview', {})]
-        return 'Unknown role', []
+        counts['hint'] += 1
+        return ('Try taking the first corner slowly.' if counts['hint'] == 1 else 'Use short, gentle turns.'), []
 
     with ExitStack() as scope:
         temp = Path(scope.enter_context(TemporaryDirectory(prefix='ka-accept-')))
         source, requests = scope.enter_context(provider(replies))
         scope.enter_context(patch.dict(os.environ, {k: str(temp / v) for k,v in
-            [('XDG_CONFIG_HOME','config'), ('XDG_DATA_HOME','data'), ('XDG_CACHE_HOME','cache'), ('XDG_STATE_HOME','state')]} |
+            [('HOME','home'), ('XDG_CONFIG_HOME','config'), ('XDG_DATA_HOME','data'), ('XDG_CACHE_HOME','cache'), ('XDG_STATE_HOME','state')]} |
             {'PI_CODING_AGENT_DIR':str(source)}))
         scope.enter_context(patch.object(learn_ui, 'Evidence', lambda enabled, question: Evidence(enabled, question, lambda query: [
             {'title':'NASA: the Moon', 'url':'https://science.nasa.gov/moon/', 'snippet':'Sunlight lights half the Moon.'}])))
+        (temp / 'home').mkdir()
+        def fixture_picture(item):
+            if item['id'] == 'moon':
+                return pixbuf(400, 210)
+            raise OSError('fixture picture unavailable')
+        scope.enter_context(patch.object(learn_ui, 'fetch', fixture_picture))
+        worker_render, release_worker = Event(), Event()
+        parse = conversation_ui.parts
+        def delay_worker(answer, ids):
+            if answer == 'The copy is ready for your manual try.' and not release_worker.is_set():
+                worker_render.set()
+                release_worker.wait(20)
+            return parse(answer, ids)
+        scope.enter_context(patch.object(conversation_ui, 'parts', delay_worker))
+        scope.callback(release_worker.set)
         Preferences(age=10, online=True, tavily=True, tutor=MODEL, planner=MODEL, builder=MODEL, eligible_models=(MODEL,)).save()
         app = App()
+        app.set_application_id('com.mcglaw.KidAgent.GuiFixture')
+        app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
         if os.environ.get('KID_GUI_LIGHT') == '1':
             def accessible_preview(*_):
                 Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
@@ -102,9 +122,6 @@ def run():
             create = w.create
             if monotonic() - timing > (100 if stage in (9,13) else 29):
                 raise AssertionError((stage, learn.status.get_label(), create.conversation.status.get_label()))
-            def content(conv):
-                buf = conv.answer.get_buffer()
-                return buf.get_text(*buf.get_bounds(), False)
             if stage == 0:
                 starter = next(w.catalog.starters())
                 original = snapshot(starter.files)
@@ -112,33 +129,62 @@ def run():
                 learn.send()
                 jump(1)
             elif stage == 1 and 'Sources returned' in content(learn):
+                frame = learn.picture_area.get_first_child()
+                if not frame.has_css_class('conversation-photo') or not frame.get_width():
+                    return True
                 assert '[1] NASA: the Moon' in content(learn)
-                assert learn.picture_area.get_first_child() is not None
-                assert isinstance(learn.picture_area.get_first_child(), Adw.Clamp), 'reviewed Moon image not displayed'
+                picture = frame.get_last_child()
+                assert (frame.get_width(), frame.get_height()) == (192, 192)
+                assert (picture.get_width(), picture.get_height()) == (192, 192)
+                assert picture.get_content_fit() == Gtk.ContentFit.COVER and picture.get_alternative_text()
+                credit = frame.get_next_sibling().get_next_sibling().get_label()
+                assert 'NASA' in credit and '·' in credit
+                assert learn.picture_area.get_last_child().get_selectable()
+                assert learn.picture_area.get_last_child().get_label().startswith('https://')
                 learn.entry.set_text('Only a draft')
                 initial_pid = learn.pid
                 learn.stack.set_visible_child_name('pi')
                 assert not learn.terminal.get_input_enabled()
                 learn.stack.set_visible_child_name('answer')
                 assert learn.entry.get_text() == 'Only a draft' and learn.pid == initial_pid and counts['learn'] == 3
-                learn.entry.set_text('What about a full Moon?')
+                learn.entry.set_text('What about a crescent?')
                 learn.send()
                 jump(2)
             elif stage == 2 and 'What else might you notice?' in content(learn):
-                assert '[9]' not in content(learn)
+                assert all(old not in content(learn) for old in ('[9]', 'Moon phases', 'Sources returned'))
+                assert learn.picture_area.get_first_child().get_label() == 'No suitable picture found'
                 w.learn.reset()
-                assert 'Moon phases' not in content(learn) and not learn.picture_area.get_visible() and learn.pid is None
-                # Inject an unavailable image once, while leaving the real TUI active.
-                def fail(_): raise OSError('fixture picture unavailable')
-                scope.enter_context(patch.object(learn_ui, 'fetch', fail))
+                assert not learn.picture_area.get_visible() and learn.pid is None
                 learn.entry.set_text('Why is Mars red?')
                 learn.send()
                 jump(3)
             elif stage == 3 and 'What else might you notice?' in content(learn):
-                assert learn.picture_area.get_first_child().get_label() == 'No suitable picture found'
+                if learn.picture_area.get_first_child().get_label() != 'No suitable picture found':
+                    return True
                 w.learn.reset()
-                w.settings()
-                jump(4)
+                w.stack.set_visible_child_name('play')
+                w.play.hint(starter)
+                jump(3.1)
+            elif stage == 3.1:
+                hint, = w.play.hints
+                hint.entry.set_text('How should I begin?')
+                hint.send()
+                assert hint.spinner.get_spinning() and hint.stack.get_visible_child_name() == 'pi'
+                jump(3.2)
+            elif stage == 3.2:
+                hint, = w.play.hints
+                if 'first corner' in content(hint):
+                    assert not hint.busy and hint.stack.get_visible_child_name() == 'answer'
+                    hint.entry.set_text('What about turning?')
+                    hint.send()
+                    jump(3.3)
+            elif stage == 3.3:
+                hint, = w.play.hints
+                if 'gentle turns' in content(hint):
+                    assert 'first corner' not in content(hint) and counts['hint'] == 2
+                    w.get_visible_dialog().force_close()
+                    w.settings()
+                    jump(4)
             elif stage == 4 and not w.dialog_settings.updating and MODEL in w.dialog_settings.models:
                 w.dialog_settings.dialog.close()
                 create.select(None)
@@ -155,7 +201,18 @@ def run():
                 create.make()
                 create.make()  # cannot start another worker
                 jump(8)
+            elif stage == 8 and worker_render.is_set() and not release_worker.is_set():
+                conv = create.conversation
+                assert create.building and create.candidate is None and conv.pid is None and conv.bridge is None
+                assert conv.spinner.get_spinning() and not conv.entry.get_sensitive()
+                assert 'Here is the plan' in content(conv)
+                release_worker.set()
             elif stage == 8 and create.candidate:
+                conv = create.conversation
+                assert content(conv) == 'The copy is ready for your manual try.'
+                assert conv.stack.get_visible_child_name() == 'answer' and not conv.spinner.get_spinning()
+                assert conv.locked and not conv.entry.get_sensitive()
+                assert not create.plan_area.get_last_child().get_child_at_index(1).get_child().get_sensitive()
                 assert approved == [create.approval.plan.text()]
                 assert b'Your game starts here' in snapshot(create.game.files)['index.html']
                 create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
@@ -187,7 +244,7 @@ def run():
                 jump(15)
                 completion = True
                 result = 0
-                print('PASS: two manual previews kept, starter intact, credited Learn image then picture failure; no cloud prompts/search.', flush=True)
+                print('PASS: latest Learn and Play hint, credited fixture photo, settled Create worker and two previews kept; no hosted calls.', flush=True)
                 if not os.environ.get('KID_GUI_HOLD'):
                     w.quit()
                 return False
@@ -198,6 +255,8 @@ def run():
             except Exception:
                 import traceback
                 traceback.print_exc()
+                if app.get_active_window():
+                    app.get_active_window().quit()
                 app.quit()
                 return False
         GLib.timeout_add(145, tick)

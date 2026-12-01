@@ -63,6 +63,15 @@ def section(child):
     return scrolled(clamp)
 
 
+def conversation_layout(child):
+    """Clamp a conversation without putting its composer in a scroller."""
+    child.set_margin_start(14)
+    child.set_margin_end(14)
+    child.set_margin_top(8)
+    child.set_margin_bottom(8)
+    return Adw.Clamp(maximum_size=880, tightening_threshold=670, vexpand=True, child=child)
+
+
 def clear(box):
     while first := box.get_first_child():
         box.remove(first)

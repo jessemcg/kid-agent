@@ -2,11 +2,19 @@
 
 Learn something. Play a game. Make one of your own. Kid Agent is a GTK 4 /
 libadwaita desktop app. **Play is offline**. Learn, optional hints, and game
-planning/building use an explicitly selected Pi model. While Pi works, the
-**Pi session** tab shows its real terminal, but all input stays in native controls.
+planning/building use an explicitly selected Pi model. A submission opens
+**Pi session** with a spinner and the real, read-only terminal. It shows any
+reasoning the selected model actually exposes. When the reply is ready, Kid
+Agent opens **Answer** at the top of the latest formatted turn. Follow-ups
+still use the same Pi session. The entry and action buttons stay below the
+scrolling reader; switching tabs doesn't submit a message or clear a draft.
+If a turn is stopped or fails, the last complete answer stays available;
+Kid Agent never retries it automatically.
 
 - **Learn**: Ask a question, read the answer and available sources, and ask more.
-  Credited pictures come from a small reviewed index, not an image search.
+  The answer and its sources appear together. A credited picture from the
+  reviewed index can appear later in a rounded square without interrupting
+  reading. Pictures do not come from image search.
 - **Play**: Start with Snake or two-player Pong. **Esc** or **Back to games**
   returns to the same card. **Make it mine** copies a starter into Create.
 - **Create**: Start a small project, share an idea, review the plan, and choose
@@ -135,6 +143,7 @@ there are no controls implying those capabilities already work.
 KID_TEST_PI=1 KID_TEST_SEARCH=1 "$P" run KidAgent python -m unittest discover -s tests -v
 # On the active local desktop; uses only fixture model/search services:
 "$P" run KidAgent python -m tests.settings_acceptance
+"$P" run KidAgent python -m tests.conversation_acceptance
 "$P" run KidAgent python -m tests.gui_acceptance
 "$P" run KidAgent python -m tests.player_probe
 ```

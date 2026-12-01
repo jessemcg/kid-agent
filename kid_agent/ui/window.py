@@ -14,7 +14,11 @@ from .settings import Settings
 CSS = b'''
 .game-card { padding: 13px; border-radius: 13px; background-color: @card_bg_color; color: @card_fg_color;
   border: 1px solid alpha(currentColor, .20); }
+.conversation-card { padding: 10px; border-radius: 12px; background-color: alpha(currentColor, .08); }
 .conversation-text { font-size: 1.12em; }
+.conversation-text, .conversation-text text { background-color: transparent; background-image: none; }
+.conversation-photo { border-radius: 12px; }
+.conversation-actions > flowboxchild:hover { background-color: transparent; background-image: none; }
 .learn-title, .play-title, .create-title { padding-bottom: 5px; border-bottom: 3px solid @accent_color; }
 .play-title { border-color: #33a779; }
 .create-title { border-color: #bd70d4; }
@@ -171,7 +175,8 @@ class Window(Adw.ApplicationWindow):
         if self.closing:
             return False
         conv = self.learn.conversation
-        if self.create.unsaved() or conv.current or conv.pending or conv.entry.get_text():
+        if self.create.unsaved() or conv.busy or conv.entry.get_text() or any(
+                hint.busy or hint.entry.get_text() for hint in self.play.hints):
             ask(self, 'Close Kid Agent?', 'Unfinished conversations and previews will be cleared. Kept games stay safe.',
                 'Close Kid Agent', self.quit)
             return True
@@ -185,8 +190,10 @@ class Window(Adw.ApplicationWindow):
     def _cleanup(self):
         self.closing = True
         self.launch_generation += 1
-        self.learn.conversation.close_run()
-        self.create.conversation.close_run()
+        self.learn.conversation.close()
+        self.create.generation += 1
+        self.create.conversation.close()
+        self.play.close()
         if self.player:
             self.player.stop()
 

@@ -19,3 +19,41 @@ The compass icon was observed at 32 and 64 pixels against the installed GNOME
 Clocks, Disks, Loupe and Boxes masters and the official HIG examples; its
 symbolic cutout was observed at 16 and 32 pixels in light/dark contexts. The
 512px exported PNG had alpha and fully transparent corners.
+
+## Latest-answer conversation checks — 2026-12-01
+
+Ran on **Home** only, with temporary app data. The 18-test unit/PTY/search
+suite and the three `tests.conversation_acceptance` cases passed. The GTK
+cases used real Pi/VTE and a loopback provider: immediate Pi tab and spinner,
+visible streamed reasoning only in VTE, a model without reasoning, same-session
+follow-up, tab switching without extra requests, and one final card starting at
+the question. The failure paths covered Stop during Pi and during text rendering,
+startup failure, rejection, uncertain delivery, rendering failure, reset before a
+callback, and a failed follow-up preserving the last complete answer. Sources and
+photos from a prior turn did not migrate to its follow-up. No hosted image was
+needed by the fixtures.
+
+`tests.gui_acceptance` displayed a credited 192×192 fixture photo, replaced
+Learn and Play hint turns, and exercised planner → approval → worker → Try →
+Keep for both a blank project and a starter remix. The worker's final text could
+arrive after Pi closed; editing and Keep stayed locked until the appropriate
+approval steps. Both previews were opened and returned through **Back to games**;
+injected Space did not change the counter in this run.
+
+Linux Computer Use verified the fixed composer at **320×405** and **400×540**
+with larger light-theme text. Scrollbar adjustment reached the last line and
+the photo attribution without moving the composer. At **875×690**, isolated
+local GTK render captures (after the live screen locked) verified dark mode
+with a short card and no scrollbar, and larger high-contrast text with a long
+card, a landscape crop, and visible button focus styling without a wrapper hover
+background. The landscape and portrait fixtures used the same rounded outline.
+Injected Wayland wheel input did not move the reader in the live check;
+physical wheel and trackpad input and Tab traversal were not verified. The live
+GNOME document portal mount ID did not change during testing.
+
+One authorized live Learn question and one follow-up were submitted through the
+GUI using the configured Fireworks DeepSeek Flash Tutor, High reasoning effort,
+and Tavily. Each opened the running Pi session and then selected Answer
+automatically. The first answer had sources and a credited NASA image; the
+follow-up replaced it with its own sources and no picture. No parent settings,
+model eligibility, or credentials were changed, and no app transcript was saved.

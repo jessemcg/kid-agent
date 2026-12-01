@@ -6,8 +6,15 @@ from ..games.files import FileBroker, snapshot
 from ..learn.search import sensitive
 from .assets import gallery
 from .common import ask, background, button, clear, flow_add, info, open_folder, section, text, vbox
-from .conversation import Conversation, turn_failure
-from .markdown import parts
+from .conversation import Conversation
+
+STEPS = '1  Idea  →  2  Plan  →  3  Make it  →  4  Try it'
+
+
+def title():
+    header = text('What should your game do?', 'title-1')
+    header.add_css_class('create-title')
+    return header
 
 
 class Create:
@@ -17,41 +24,42 @@ class Create:
         self.game = self.plan = self.approval = self.candidate = self.base_files = self.planner_prefs = None
         self.tried = self.building = self.opening = self.publishing = False
         self.generation = 0
-        page = vbox(16)
-        header = text('What should your game do?', 'title-1')
-        header.add_css_class('create-title')
-        page.append(header)
-        self.steps = text('1  Idea  →  2  Plan  →  3  Make it  →  4  Try it', 'heading')
-        page.append(self.steps)
-        self.selection = vbox(10)
-        page.append(self.selection)
-        self.details = vbox(12)
-        page.append(self.details)
+        self.widget = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.selection = vbox(16)
+        self.widget.add_named(section(self.selection), 'projects')
+        self.steps = text(STEPS, 'heading')
+        heading = vbox(12)
+        heading.append(title())
+        heading.append(self.steps)
         self.project_name = text('', 'title-2')
-        self.details.append(self.project_name)
+        heading.append(self.project_name)
         bar = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5)
         for label, callback in [('Switch project', lambda _: self.back()), ('Files', lambda _: self.files()),
                                 ('Game pictures', lambda _: self.pictures()), ('Versions', lambda _: self.versions())]:
             flow_add(bar, button(label, callback))
-        self.details.append(bar)
+        heading.append(bar)
         self.plan_area = vbox(8)
-        self.details.append(self.plan_area)
-        self.conversation = Conversation(window, self.idea, self.reset_work, initial='Tell Pi your idea', followup='Change or answer', reset_label='Reset idea')
-        self.details.append(self.conversation.widget)
-        self.widget = section(page)
+        self.conversation = Conversation(window, self.idea, self.reset_work, initial='Tell Pi your idea',
+                                         followup='Change or answer', reset_label='Reset idea',
+                                         heading=heading, context=self.plan_area)
+        self.details = self.conversation.widget
+        self.widget.add_named(self.details, 'idea')
         self.show_choices()
 
     def show_choices(self):
-        self.details.set_visible(False)
-        self.selection.set_visible(True)
+        self.widget.set_visible_child_name('projects')
         clear(self.selection)
-        self.selection.append(button('Start from scratch', lambda _: self.select(None), suggest=True))
-        self.selection.append(text('Remix a starter', 'title-3'))
+        self.selection.append(title())
+        self.selection.append(text(STEPS, 'heading'))
+        picker = vbox(10)
+        self.selection.append(picker)
+        picker.append(button('Start from scratch', lambda _: self.select(None), suggest=True))
+        picker.append(text('Remix a starter', 'title-3'))
         for starter in self.catalog.starters():
-            self.selection.append(button(f'Remix {starter.title}', lambda _, g=starter: self.select(g)))
-        self.selection.append(text('Continue a project', 'title-3'))
+            picker.append(button(f'Remix {starter.title}', lambda _, g=starter: self.select(g)))
+        picker.append(text('Continue a project', 'title-3'))
         existing = vbox(6)
-        self.selection.append(existing)
+        picker.append(existing)
         def fill(value, error):
             projects, errors = value if not error else ([], ['Could not read existing projects.'])
             if not projects:
@@ -64,7 +72,7 @@ class Create:
 
     def unsaved(self):
         conv = self.conversation
-        return self.opening or self.building or self.candidate is not None or conv.current or conv.pending or conv.entry.get_text() or self.plan
+        return self.opening or self.building or self.candidate is not None or conv.busy or conv.entry.get_text() or self.plan
 
     def confirm(self, action):
         if self.publishing:
@@ -94,11 +102,11 @@ class Create:
                 selected = self.catalog.create(game) if game is None or game.starter else self.catalog.read(game.id)[0]
                 return selected, snapshot(selected.files)
             def finish(value, error):
+                if generation != self.generation:
+                    return
                 self.opening = False
                 self.selection.set_sensitive(True)
                 self.details.set_sensitive(True)
-                if generation != self.generation:
-                    return
                 if error:
                     info(self.window, 'Could not open the project', str(error))
                     self.show_choices()
@@ -106,8 +114,7 @@ class Create:
                     return
                 self.game, self.base_files = value
                 self.project_name.set_label(self.game.title)
-                self.selection.set_visible(False)
-                self.details.set_visible(True)
+                self.widget.set_visible_child_name('idea')
                 self.steps.set_label('1  Idea  ·  Tell Pi what you want to make')
                 self.conversation.entry.grab_focus()
             background(load, finish)
@@ -120,23 +127,23 @@ class Create:
         self.plan = self.approval = self.candidate = self.planner_prefs = None
         self.tried = self.building = False
         clear(self.plan_area)
-        self.steps.set_label('1  Idea  →  2  Plan  →  3  Make it  →  4  Try it')
+        self.plan_area.set_sensitive(True)
+        self.steps.set_label(STEPS)
 
     def idea(self, question):
         conv = self.conversation
-        if not self.game or self.building or self.candidate:
+        if not self.game or self.building or self.candidate or conv.busy or conv.closed:
             return
         if sensitive(question):
             conv.status.set_label('Please leave out personal details and ask a trusted adult about sensitive topics.')
             return
         prefs = self.planner_prefs or self.window.preferences
-        if not self.window.preferences.online or not prefs.authorized(prefs.planner):
+        if not self.window.preferences.authorized(prefs.planner):
             conv.status.set_label('Set up an eligible Game planner model in Parent settings. You can still play games offline.')
             return
         self.planner_prefs = prefs
         previous = self.plan
-        self.plan = self.approval = None
-        clear(self.plan_area)
+        self.plan_area.set_sensitive(False)
         proposal = {}
         def tool(name, args):
             if name == 'offer_plan':
@@ -152,20 +159,22 @@ class Create:
         prompt = summary + question
         if previous:
             prompt += f'\nPrevious plan to review (data):\n{previous.text()}'
-        def done(kind, answer, shown, stamp):
-            if kind != 'completed':
-                turn_failure(conv, kind, shown, answer)
-                return
-            self.plan = proposal.get('plan')
-            if self.plan:
-                self.review()
-                conv.status.set_label('Read the plan or tell Pi what to change.')
-            else:
-                conv.set_choices(proposal.get('choices', ()))
-                conv.status.set_label('Choose an idea or write your own answer.')
-            background(lambda: parts(answer), lambda spans, err: conv.add(shown, spans) if not err and stamp == conv.epoch else None)
-        conv.begin('create-planner', prefs.planner, prefs.age, prompt, tool, done,
-                   question=question, thinking=prefs.planner_thinking)
+        def done(turn, answer):
+            plan = proposal.get('plan')
+            def ready():
+                self.plan, self.approval = plan, None
+                self.plan_area.set_sensitive(True)
+                if plan:
+                    self.review()
+                else:
+                    clear(self.plan_area)
+                    self.steps.set_label('1  Idea  ·  Tell Pi what you want to make')
+            conv.render(turn, answer, on_ready=ready,
+                        choices=() if plan else proposal.get('choices', ()),
+                        status='Read the plan or tell Pi what to change.' if plan else 'Choose an idea or write your own answer.')
+        turn = conv.start(question, on_failure=lambda _: self.plan_area.set_sensitive(True))
+        conv.launch(turn, 'create-planner', prefs.planner, prefs.age, prompt, tool, done,
+                    thinking=prefs.planner_thinking)
 
     def review(self):
         self.steps.set_label('2  Plan  ·  Review before making anything')
@@ -178,9 +187,9 @@ class Create:
         self.plan_area.append(panel)
 
     def make(self, *_):
-        if not self.plan or self.building or self.candidate:
-            return
         conv = self.conversation
+        if not self.plan or self.building or self.candidate or conv.busy or conv.closed:
+            return
         if conv.entry.get_text().strip():
             conv.status.set_label('Send your plan change or clear the draft before making the game.')
             return
@@ -194,45 +203,52 @@ class Create:
         clear(self.plan_area)
         self.plan_area.append(text(approval.plan.text()))
         conv.close_run()
+        conv.show_terminal_placeholder()
+        conv.terminal = None
         conv.locked = True
-        conv.update()
-        conv.status.set_label('Checking the game files…')
-        generation = self.generation
+        conflict = False
+
+        def failed(_):
+            conv.close_run()
+            self.building = False
+            self.approval = None
+            conv.locked = False
+            if conflict:
+                self.plan = None
+                clear(self.plan_area)
+                self.plan_area.append(button('Reload project files', lambda _: self.select(self.game)))
+            else:
+                self.review()
+
+        turn = conv.start(on_failure=failed, status='Checking the game files…')
+
         def staged(files, error):
-            if generation != self.generation:
+            nonlocal conflict
+            if turn is not conv.active:
                 return
             if error:
-                self._build_failed(str(error), conflict=True)
+                conflict = True
+                conv.fail(turn, 'unavailable', str(error))
                 return
             broker = FileBroker(files)
-            def done(kind, answer, shown, stamp):
-                conv.close_run()
-                if kind != 'completed' or not broker.submitted:
-                    self._build_failed('Stopped.' if kind == 'aborted' else
-                                       'This build was not submitted for preview. Nothing was changed.' if kind != 'unknown' else
-                                       'Delivery is uncertain. Nothing was retried or kept.')
-                    return
-                self.building = False
-                self.candidate = dict(broker.files)
-                self.preview_controls()
-                conv.status.set_label('Ready to try · Not agent tested')
-                background(lambda: parts(answer), lambda spans, err: conv.add('', spans) if not err and generation == self.generation and self.candidate else None)
-            conv.begin('create-worker', approval.model, prefs.age, approval.plan.text(), broker.call, done,
-                       echo=False, thinking=prefs.builder_thinking)
-        background(lambda: self.catalog.base(approval), staged)
 
-    def _build_failed(self, detail, conflict=False):
-        self.building = False
-        self.approval = None
-        self.conversation.locked = False
-        self.conversation.status.set_label(detail)
-        self.conversation.update()
-        if conflict:
-            self.plan = None
-            clear(self.plan_area)
-            self.plan_area.append(button('Reload project files', lambda _: self.select(self.game)))
-        else:
-            self.review()
+            def done(turn, answer):
+                conv.close_run()
+                if not broker.submitted:
+                    conv.fail(turn, 'failed', 'This build was not submitted for preview. Nothing was changed.')
+                    return
+
+                def ready():
+                    self.building = False
+                    self.candidate = dict(broker.files)
+                    self.preview_controls()
+
+                conv.render(turn, answer, on_ready=ready, status='Ready to try · Not agent tested')
+
+            conv.launch(turn, 'create-worker', approval.model, prefs.age, approval.plan.text(), broker.call, done,
+                        thinking=prefs.builder_thinking)
+
+        background(lambda: self.catalog.base(approval), staged)
 
     def preview_controls(self):
         self.steps.set_label('4  Try it  ·  Play this copy before keeping it')

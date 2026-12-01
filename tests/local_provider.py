@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import sleep
 
 MODEL = 'kid-fixture/fixture'
 PLAIN_MODEL = 'kid-fixture/plain'
 
 
 @contextmanager
-def provider(reply, *, reasoning=False):
+def provider(reply, *, reasoning=False, reasoning_sample=None, reasoning_delay=0):
     requests = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -26,19 +27,30 @@ def provider(reply, *, reasoning=False):
                 return
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append(body)
-            text, calls = reply(body, len(requests))
+            seq = len(requests)
+            text, calls = reply(body, seq)
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
-            for delta, reason in [({'role': 'assistant'}, None),
-                                  ({'content': text} if not calls else {'tool_calls': [
-                                      {'index': i, 'id': f'call_{len(requests)}_{i}', 'type': 'function',
-                                       'function': {'name': n, 'arguments': json.dumps(a)}} for i, (n, a) in enumerate(calls)]}, None),
-                                  ({}, 'tool_calls' if calls else 'stop')]:
-                doc = {'id': f'msg_{len(requests)}', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'fixture',
+
+            def chunk(delta, reason=None):
+                doc = {'id': f'msg_{seq}', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'fixture',
                        'choices': [{'index': 0, 'delta': delta, 'finish_reason': reason}]}
                 self.wfile.write(f'data: {json.dumps(doc)}\n\n'.encode())
-            self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+
+            try:
+                chunk({'role': 'assistant'})
+                if reasoning_sample and reasoning and body['model'] == 'fixture':
+                    chunk({'reasoning_content': reasoning_sample})
+                    sleep(reasoning_delay)
+                chunk({'content': text} if not calls else {'tool_calls': [
+                    {'index': i, 'id': f'call_{seq}_{i}', 'type': 'function',
+                     'function': {'name': n, 'arguments': json.dumps(a)}} for i, (n, a) in enumerate(calls)]})
+                chunk({}, 'tool_calls' if calls else 'stop')
+                self.wfile.write(b'data: [DONE]\n\n')
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # An intentional Stop can close the stream during the delay.
 
     http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = Thread(target=http.serve_forever, daemon=True)

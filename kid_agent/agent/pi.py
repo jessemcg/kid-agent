@@ -91,7 +91,8 @@ def prepare(root, model=None, source=None):
         atomic(directory / 'models.json', encode({'providers': providers}))
     atomic(directory / 'settings.json', encode({'retry': {'enabled': False, 'provider': {'maxRetries': 0}},
                                                 'compaction': {'enabled': False}, 'quietStartup': True,
-                                                'defaultThinkingLevel': 'off'}))
+                                                'defaultThinkingLevel': 'off', 'hideThinkingBlock': False,
+                                                'tuiMode': 'regular'}))
     return directory, neutral
 
 
