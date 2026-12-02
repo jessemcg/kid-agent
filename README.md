@@ -18,7 +18,7 @@ retries it automatically.
   or type your own and press Enter or **Ask**. Tapping a question leaves any draft
   alone. After each answer, **Explore next** offers follow-up questions above the reader. On narrow or short
   windows they scroll with the answer; **↑ Explore next** at the end takes you back
-  to the first pill. **Reset**, beside the Answer and Pi session tabs, immediately
+  to the first pill. **Start over**, beside the Answer and Pi session tabs, immediately
   clears the conversation and draft and gets new starter questions. Larger,
   emoji-friendly answers keep citations out of the way. A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
@@ -145,7 +145,7 @@ examples for ages 8–12.
   be loaded, the area stays blank. Commons is not curated for
   children, and filtering is not a guarantee. **References** shows the file
   title, attribution, license and Commons file page. Images and duplicate
-  checks stay in memory until the app closes, including across Reset.
+  checks stay in memory until the app closes, even if you choose **Start over**.
 
 Settings live in `$XDG_CONFIG_HOME/kid-agent`; projects, ordinary source and
 retained versions are in `$XDG_DATA_HOME/kid-agent/projects/`. Conversation and

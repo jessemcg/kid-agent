@@ -710,6 +710,22 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertEqual(c.choice_labels, ())
             self.assertEqual(len(requests), 1)
 
+    def test_question_spacing_on_answer_and_pi(self):
+        c = self.learn
+        self.assertIsNone(c.composer.get_next_sibling())
+        c.show_local('A short fixture answer.')
+        for compact, gap in ((True, 16), (False, 24)):
+            c.set_compact(compact)
+            for page in ('answer', 'pi'):
+                c.stack.set_visible_child_name(page)
+                above = c.tab_row if compact and page == 'pi' else c.composer
+                below = c.terminal_area if page == 'pi' else c.answer_area
+                def spaced():
+                    top = above.compute_bounds(c.box)[1]
+                    bottom = below.compute_bounds(c.box)[1]
+                    return below.get_mapped() and abs(bottom.get_y() - top.get_y() - top.get_height() - gap) < 1
+                self.wait(spaced, f'{page}: expected {gap}px in compact={compact}')
+
     def test_offline_resets_cover_all_starter_themes(self):
         c = self.learn
         offering = {q: (world, angle) for world, rows in BANK.items()
@@ -781,7 +797,17 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertTrue(c.reset_button.get_mapped())
         self.assertEqual([widget.get_label() for widget in descendants(c.tabs) if isinstance(widget, Gtk.Label)],
                          ['Answer', 'Pi session'])
-        self.assertEqual(c.reset_button.get_label(), 'Reset')
+        self.assertEqual(c.reset_button.get_label(), 'Start over')
+        self.assertEqual(c.reset_button.get_tooltip_text(), 'Clear this chat and get new questions.')
+        self.assertTrue(c.reset_button.has_css_class('suggested-action'))
+        left, right = c.tabs
+        self.assertTrue(all(tab.has_css_class('flat') for tab in (left, right)))
+        a, b = (tab.compute_bounds(c.tabs)[1] for tab in (left, right))
+        self.assertGreaterEqual(b.get_x() - a.get_x() - a.get_width(), 8)
+        self.assertEqual(a.get_height(), c.reset_button.compute_bounds(c.tab_row)[1].get_height())
+        if c.send_button.get_mapped():
+            self.assertEqual((c.reset_button.get_width(), c.reset_button.get_height()),
+                             (c.send_button.get_width(), c.send_button.get_height()))
 
     def test_view_titles_align_and_create_has_one_heading_per_screen(self):
         w = self.window
@@ -834,8 +860,12 @@ class ConversationAcceptance(unittest.TestCase):
                 self.assertLessEqual(c.tab_row.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, width - 28)
                 tab = c.tabs.compute_bounds(c.tab_row)[1]
                 reset = c.reset_button.compute_bounds(c.tab_row)[1]
-                self.assertEqual(tab.get_y(), reset.get_y())
-                self.assertGreaterEqual(reset.get_x(), tab.get_x() + tab.get_width())
+                if c.tab_row.get_orientation() == Gtk.Orientation.VERTICAL:
+                    self.assertGreaterEqual(reset.get_y(), tab.get_y() + tab.get_height())
+                else:
+                    self.assertAlmostEqual(tab.get_y() + tab.get_height() / 2,
+                                           reset.get_y() + reset.get_height() / 2, delta=1)
+                    self.assertGreaterEqual(reset.get_x(), tab.get_x() + tab.get_width())
                 self.assertLessEqual(reset.get_x() + reset.get_width(), c.tab_row.get_width())
                 pills = [c.choices.get_child_at_index(i).get_child() for i in range(3)]
                 self.wait(lambda: all(p.get_height() >= 32 for p in pills))

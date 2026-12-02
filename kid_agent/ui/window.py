@@ -36,7 +36,10 @@ button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }
 .question-pill:active { background-color: mix(@window_bg_color, @kid_learn_blue, .42); }
 .question-pill:disabled { opacity: .55; }
 .question-pill:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
-.learn-tabs button { min-width: 0; padding-left: 5px; padding-right: 5px; }
+.learn-tabs button { min-width: 0; font-weight: bold; border-radius: 8px; }
+.learn-tabs button:not(:checked) label { opacity: .65; }
+.learn-tabs button:checked { background-color: alpha(currentColor, .10); }
+.learn-tabs button:checked:hover { background-color: alpha(currentColor, .15); }
 .view-title { padding-bottom: 5px; border-bottom: 3px solid; }
 .learn-title { border-bottom-color: @kid_learn_blue; }
 .play-title { border-bottom-color: #2b966b; }
@@ -92,13 +95,18 @@ class Window(Adw.ApplicationWindow):
         self.set_content(main)
         short = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-height: 540sp'))
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 630sp'))
-        narrow.add_setter(switch, 'visible', False)
-        narrow.add_setter(title, 'visible', True)
-        narrow.add_setter(bar, 'reveal', True)
-        self.connect('notify::current-breakpoint', lambda *_: self._layout(narrow))
+        tight = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 360sp'))
+        for bp in (narrow, tight):
+            bp.add_setter(switch, 'visible', False)
+            bp.add_setter(title, 'visible', True)
+            bp.add_setter(bar, 'reveal', True)
+        tight.add_setter(self.learn.conversation.tab_row, 'orientation', Gtk.Orientation.VERTICAL)
+        tight.add_setter(self.learn.conversation.reset_button, 'halign', Gtk.Align.END)
+        self.connect('notify::current-breakpoint', lambda *_: self._layout(narrow, tight))
         self.add_breakpoint(short)
         self.add_breakpoint(narrow)  # takes precedence when both conditions match
-        self._layout(narrow)
+        self.add_breakpoint(tight)
+        self._layout(narrow, tight)
         for name, callback in [('settings', self.settings), ('about', self.about), ('installation', self.installation)]:
             action = Gio.SimpleAction.new(name, None)
             action.connect('activate', callback)
@@ -106,11 +114,11 @@ class Window(Adw.ApplicationWindow):
         self.connect('close-request', self.close_requested)
         self.set_icon_name(APP_ID)
 
-    def _layout(self, narrow):
+    def _layout(self, narrow, tight):
         current = self.get_current_breakpoint()
-        self.learn.conversation.narrow(current == narrow)
+        self.learn.conversation.narrow(current in (narrow, tight))
         self.learn.conversation.set_compact(current is not None)
-        self.create.conversation.narrow(current == narrow)
+        self.create.conversation.narrow(current in (narrow, tight))
 
     def set_preferences(self, value):
         old = self.preferences

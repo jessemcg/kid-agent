@@ -31,7 +31,7 @@ class Learn:
     def __init__(self, window):
         self.window = window
         self.conversation = Conversation(window, self.submit, self.reset, initial='Ask', followup='Ask',
-                                         reset_label='Reset', page_title=view_title('learn'), explore=True)
+                                         reset_label='Start over', page_title=view_title('learn'), explore=True)
         self.widget = self.conversation.widget
         self.widget.connect('map', self._first_showing)
         self.prefs = None

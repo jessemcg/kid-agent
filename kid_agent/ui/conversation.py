@@ -216,9 +216,23 @@ class Conversation:
         self.entry.update_property([Gtk.AccessibleProperty.LABEL], ['Your own question' if explore else 'Your message'])
         self.entry.connect('activate', self.send)
         self.send_button = button(initial, self.send, suggest=True)
-        self.reset_button = button(reset_label, self.request_reset)
+        self.reset_button = button(reset_label, self.request_reset, suggest=explore)
         if explore:
-            self.tab_row.add_css_class('learn-tabs')
+            self.reset_button.set_tooltip_text('Clear this chat and get new questions.')
+            self.reset_button.get_child().set_wrap(False)
+            actions = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.BOTH)
+            for action in (self.send_button, self.reset_button):
+                actions.add_widget(action)
+                action.set_valign(Gtk.Align.CENTER)
+            self.tabs.remove_css_class('linked')
+            self.tabs.add_css_class('learn-tabs')
+            self.tabs.set_valign(Gtk.Align.CENTER)
+            self.tabs.get_layout_manager().set_spacing(8)
+            tab_height = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+            tab_height.add_widget(self.reset_button)
+            for tab in self.tabs:
+                tab.add_css_class('flat')
+                tab_height.add_widget(tab)
             self.tabs.set_hexpand(True)
             self.tab_row.append(self.reset_button)
             self.entry.set_width_chars(4)
@@ -226,6 +240,7 @@ class Conversation:
             self.composer.append(self.entry)
             self.composer.append(self.send_button)
             self.explore_group.append(self.composer)
+            self._space_learn_content()
             self.stop_button = None
         else:
             box.append(self.entry)
@@ -276,10 +291,20 @@ class Conversation:
         self.picture_area.set_size_request(PHOTO_SIZE if wide else -1, -1)
         self.picture_area.set_visible(has_picture or (wide and self.picture_reserved))
 
+    def _space_learn_content(self):
+        # Wide: both pages follow the composer. Compact: the composer scrolls
+        # inside Answer, while the terminal follows the tab row directly.
+        gap = 16 if self.compact else 24
+        outside = gap - self.box.get_spacing()
+        self.stack.set_margin_top(0 if self.compact else outside)
+        self.explore_group.set_margin_bottom(gap - self.reading.get_spacing() if self.compact else 0)
+        self.terminal_area.set_margin_top(outside if self.compact else 0)
+
     def set_compact(self, compact):
         if not self.explore or compact == self.compact:
             return
         self.compact = compact
+        self._space_learn_content()
         group = self.explore_group
         focus = self.window.get_focus()
         restore = focus and focus.is_ancestor(group)
