@@ -95,11 +95,11 @@ class ConversationAcceptance(unittest.TestCase):
             sleep(.01)
         self.fail(message or self.learn.status.get_label() or 'GTK condition timed out')
 
-    def fixture(self, reply, model=MODEL, *, mode='articles', **options):
+    def fixture(self, reply, model=MODEL, **options):
         source, requests = self.scope.enter_context(provider(reply, **options))
         self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
         self.scope.enter_context(patch.object(web, 'api', return_value=pages()))
-        self.window.set_preferences(Preferences(online=True, wikipedia=mode, tutor=model, eligible_models=(model,),
+        self.window.set_preferences(Preferences(tutor=model,
                                                 tutor_thinking='medium' if model == MODEL else 'off'))
         return requests
 
@@ -118,7 +118,7 @@ class ConversationAcceptance(unittest.TestCase):
             return {2: ('# 🌙 Moon phases\n**Sunlight** reaches half the Moon [1].', []),
                     3: (LONG_ANSWER + ' [9]', []), 4: ('', [])}.get(seq, ('Do not publish after Stop.', []))
 
-        requests = self.fixture(reply, reasoning=True, reasoning_sample=SAMPLE, reasoning_delay=1.15, mode='articles-and-pictures')
+        requests = self.fixture(reply, reasoning=True, reasoning_sample=SAMPLE, reasoning_delay=1.15)
         self.scope.enter_context(patch.object(web, 'api', side_effect=[pages(wiki(PHASE)), pages(wiki(ECLIPSE))]))
         fetch_started, release, fetched = Event(), Event(), Event()
         stale = picture_fixture('stale-moon')
@@ -455,7 +455,7 @@ class ConversationAcceptance(unittest.TestCase):
                 return '', []
             return '', [('search_topic', {'query': 'crescent moon'})]
 
-        requests = self.fixture(reply, mode='articles-and-pictures')
+        requests = self.fixture(reply)
         c, w = self.learn, self.window
         image = commons(10, 'Crescent moon.png')
         calls = []
@@ -485,19 +485,13 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertFalse(c.references.get_visible())
             self.assertEqual(c.picture_area.get_visible(), not c.narrow_picture)
             download.assert_called_once()
-            for mode in ('off', 'articles'):
-                w.set_preferences(Preferences(online=True, wikipedia=mode, tutor=MODEL, eligible_models=(MODEL,)))
-                self.send(QUESTION)
-                self.wait(lambda: not c.busy)
-                self.assertFalse(c.picture_area.get_visible())
-                self.assertTrue(c.answer_note.get_visible())
-            self.assertEqual([p['gsrsearch'] for _, p in calls], ['crescent moon'] * 5)
+            self.assertEqual([p['gsrsearch'] for _, p in calls], ['crescent moon'] * 4)
             before = len(requests)
             c.entry.set_text('Where is my address on the Moon?')
             c.send()
             self.assertIn('This question was not sent online', content(c))
             self.assertIsNone(c.picture_area.get_first_child())
-            self.assertEqual((len(requests), len(calls)), (before, 5))
+            self.assertEqual((len(requests), len(calls)), (before, 4))
 
     def test_picture_publication_preserves_open_references_and_revoke_preserves_articles(self):
         def reply(body, _):
@@ -506,7 +500,7 @@ class ConversationAcceptance(unittest.TestCase):
             return '', [('search_topic', {'query': 'lunar phases', 'visual_focus': 'crescent moon'}),
                         ('search_topic', {'query': 'lunar eclipse'})]
 
-        self.fixture(reply, mode='articles-and-pictures')
+        self.fixture(reply)
         c, w = self.learn, self.window
         entered, release = Event(), Event()
         jobs = []
@@ -553,13 +547,42 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertIs(second.get_next_sibling(), c.picture_reference)
         self.assertTrue(c.reference_popover.get_mapped())
         self.assertEqual(len([a for a in descendants(c.picture_area) if isinstance(a, Gtk.Picture)]), 1)
-        self.assertEqual(c.picture_area.get_first_child().get_last_child().get_content_fit(), Gtk.ContentFit.CONTAIN)
-        w.set_preferences(Preferences(online=True, wikipedia='articles', tutor=MODEL, eligible_models=(MODEL,)))
+        thumbnail_picture, = (a for a in descendants(c.picture_area) if isinstance(a, Gtk.Picture))
+        self.assertEqual(thumbnail_picture.get_content_fit(), Gtk.ContentFit.CONTAIN)
+        w.set_preferences(Preferences())
         self.assertFalse(c.picture_area.get_visible())
         self.assertIsNone(c.picture_reference)
         self.assertIs(c.reference_list.get_last_child(), second)
         self.assertTrue(c.reference_popover.get_mapped())
         self.assertIn(LAST, content(c))
+
+    def test_enlarge_picture_without_replacing_the_answer(self):
+        c, w = self.learn, self.window
+        c.show_local(LONG_ANSWER, choices=FOG_1)
+        for size in ((640, 300), (300, 640)):
+            p = picture_fixture('viewer', size=size)
+            self.assertTrue(c.show_picture(c.displayed, p.metadata, p.pixbuf))
+            button = c.picture_area.get_first_child()
+            self.wait(lambda: button.get_width() > 0)
+            thumb, = (x for x in descendants(button) if isinstance(x, Gtk.Picture))
+            adj = c.answer_scroll.get_vadjustment()
+            y = adj.get_value()
+            self.assertTrue(button.activate())
+            self.wait(lambda: c.picture_dialog and c.picture_dialog.get_mapped())
+            dialog = c.picture_dialog
+            large, = (x for x in descendants(dialog) if isinstance(x, Gtk.Picture))
+            self.wait(lambda: max(large.get_width(), large.get_height()) > 215)
+            self.assertIs(large.get_paintable(), thumb.get_paintable())
+            self.assertEqual(large.get_content_fit(), Gtk.ContentFit.CONTAIN)
+            self.assertAlmostEqual(large.get_width() / large.get_height(), size[0] / size[1], delta=.02)
+            self.assertTrue(large.get_parent().has_css_class('conversation-photo'))
+            self.assertEqual(large.get_parent().get_overflow(), Gtk.Overflow.HIDDEN)
+            self.assertIs(w.get_visible_dialog(), dialog)
+            dialog.close()
+            self.wait(lambda: c.picture_dialog is None)
+            self.assertEqual(content(c), LONG_ANSWER)
+            self.assertEqual(adj.get_value(), y)
+            c.clear_picture()
 
     def test_pending_picture_never_publishes_after_revoke_reset_or_close(self):
         def reply(body, _):
@@ -569,7 +592,7 @@ class ConversationAcceptance(unittest.TestCase):
                 return 'The Moon changes its apparent shape.', []
             return '', [('search_topic', {'query': 'lunar phases'})]
 
-        self.fixture(reply, mode='articles-and-pictures')
+        self.fixture(reply)
         c, w = self.learn, self.window
         self.scope.enter_context(patch.object(web, 'api', return_value=pages(wiki(PHASE))))
         started, release, returned = Event(), Event(), Event()
@@ -596,7 +619,7 @@ class ConversationAcceptance(unittest.TestCase):
         wide = w.preferences
 
         def revoke():
-            w.set_preferences(Preferences(online=True, wikipedia='articles', tutor=MODEL, eligible_models=(MODEL,)))
+            w.set_preferences(Preferences())
             w.set_preferences(wide)  # Re-enabling cannot resurrect the canceled job.
 
         for invalidate in (revoke, w.learn.reset, w.learn.close):
@@ -664,7 +687,7 @@ class ConversationAcceptance(unittest.TestCase):
 
             entered.clear()
             release.clear()
-            w.set_preferences(Preferences(online=True, tutor=MODEL, eligible_models=(MODEL,)))
+            w.set_preferences(Preferences(tutor=MODEL))
             w.learn.reset()
             self.wait(entered.is_set)
             c.entry.set_text('A draft while loading')
@@ -712,7 +735,7 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertFalse(set(c.choice_labels) & set(previous))
             self.assertFalse(c.finding.get_visible())
             forbidden.assert_not_called()
-        w.set_preferences(Preferences(online=True, tutor=MODEL, eligible_models=(MODEL,)))
+        w.set_preferences(Preferences(tutor=MODEL))
         for error in (OSError('fixture: Pi missing'), TimeoutError('fixture: Pi slow')):
             with self.subTest(error=error), patch.object(learn_ui, 'generate', side_effect=error) as failed:
                 previous = c.choice_labels
@@ -899,7 +922,7 @@ class ConversationAcceptance(unittest.TestCase):
 
     def test_refused_start_unknown_rejection_and_render_failure(self):
         c = self.learn
-        self.window.set_preferences(Preferences(wikipedia='articles-and-pictures'))
+        self.window.set_preferences(Preferences())
         self.assertFalse(c.answer_area.get_visible())
         before = c.choice_labels
         c.entry.set_text('An unrelated draft')
@@ -913,7 +936,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertFalse(c.spinner.get_spinning())
         self.assertEqual(c.entry.get_text(), QUESTION)
         self.assertIsNone(c.bridge)
-        self.window.set_preferences(Preferences(online=True, tutor=MODEL, eligible_models=(MODEL,)))
+        self.window.set_preferences(Preferences(tutor=MODEL))
         with patch.object(ui, 'Bridge', side_effect=OSError('not installed')):
             self.send(QUESTION)
             self.wait(lambda: not c.busy)

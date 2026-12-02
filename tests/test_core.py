@@ -9,7 +9,7 @@ from kid_agent.agent import pi
 from kid_agent.games.catalog import Approval, GameCatalog, Plan
 from kid_agent.games.files import FileBroker, fingerprint, snapshot, validate
 from kid_agent.paths import encode
-from kid_agent.settings import Preferences, WIKIPEDIA_MODES
+from kid_agent.settings import Preferences
 from kid_agent.ui.markdown import parts
 
 PLAN = Plan('Jumping frogs', 'Catch the star.', 'Press Space to jump.', 'Press Space and see the frog jump.', 'Add a frog and a star.')
@@ -110,12 +110,10 @@ class LearnTests(unittest.TestCase):
         self.assertIn(('a quote', ('quote',)), spans)
         self.assertIn(('is code', ('code',)), spans)
 
-    def test_settings_default_off_preserve_unavailable_and_check_eligibility(self):
+    def test_settings_require_model_selection_and_preserve_unavailable(self):
         with TemporaryDirectory() as home, patch.dict(os.environ, {'XDG_CONFIG_HOME':home}):
             self.assertEqual(Preferences.load().age, 10)
-            self.assertFalse(Preferences.load().online)
-            with self.assertRaises(ValueError):
-                Preferences(tutor='test/missing', online=True)
+            self.assertFalse(Preferences.load().authorized('test/missing'))
             p = Preferences(tutor='test/missing')
             p.save()
             self.assertEqual(Preferences.load(), p)
@@ -127,27 +125,24 @@ class LearnTests(unittest.TestCase):
                 p.save()
             self.assertEqual(path.read_bytes(), encode({'schema':9}))
 
-    def test_legacy_settings_default_to_off_and_new_efforts_round_trip(self):
+    def test_retired_switches_ignored_without_rewriting_legacy_settings(self):
         with TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'XDG_CONFIG_HOME': home}):
             path = Path(home) / 'kid-agent/settings.json'
             path.parent.mkdir(mode=0o700)
-            old = dict(age=11, online=True, tutor='test/old', planner='test/plan', builder='test/build',
-                       eligible_models=('test/old', 'test/plan', 'test/build'), tutor_thinking='medium',
+            old = dict(age=11, tutor='test/old', planner='test/plan', builder='test/build',
+                       tutor_thinking='medium',
                        planner_thinking='high', builder_thinking='max')
-            legacy = encode({'schema': 1, **old, **dict.fromkeys(('web_pictures', 'brave_pictures', 'tavily', 'tavily_pictures'), True)})
+            legacy = encode({'schema': 1, 'online': False, 'eligible_models': [], 'wikipedia': 'off', **old, **dict.fromkeys(('web_pictures', 'brave_pictures', 'tavily', 'tavily_pictures'), True)})
             path.write_bytes(legacy)
             self.assertEqual(Preferences.load(), Preferences(**old))
             self.assertEqual(path.read_bytes(), legacy)
-            for mode in WIKIPEDIA_MODES:
-                updated = Preferences(tutor=old['tutor'], tutor_thinking='medium', wikipedia=mode)
-                updated.save()
-                self.assertEqual(Preferences.load(), updated)
-                self.assertFalse(updated.authorized(updated.tutor))  # consent doesn't enable a Tutor
-                self.assertEqual((updated.articles, updated.pictures), (mode != 'off', mode == 'articles-and-pictures'))
+            updated = Preferences.load()
+            self.assertTrue(updated.authorized(updated.tutor))
+            updated.save()
+            self.assertEqual(Preferences.load(), updated)
+            self.assertNotIn(b'eligible_models', path.read_bytes())
             with self.assertRaisesRegex(ValueError, 'Invalid reasoning'):
                 Preferences(tutor_thinking='--tools')
-            with self.assertRaisesRegex(ValueError, 'Choose at least one'):
-                Preferences(online=True, eligible_models=('test/old',))
 
 
 class PiDiscoveryTests(unittest.TestCase):

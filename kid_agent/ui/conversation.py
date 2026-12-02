@@ -164,6 +164,7 @@ class Conversation:
         self.card.append(self.references)
         self.sources = ()
         self.picture_reference = None
+        self.picture_dialog = None
         self.picture_reserved = self.narrow_picture = False
         self.answer_area = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         self.answer_area.append(self.card)
@@ -484,7 +485,16 @@ class Conversation:
                 widget.disconnect(signal_id)
                 on_display()
             signal_id = pic.connect('map', mapped)
-        self.picture_area.append(frame)
+        badge = Gtk.Image.new_from_icon_name('view-fullscreen-symbolic')
+        badge.add_css_class('picture-enlarge-badge')
+        badge.set_halign(Gtk.Align.END)
+        badge.set_valign(Gtk.Align.END)
+        frame.add_overlay(badge)
+        enlarge = Gtk.Button(child=frame, tooltip_text='Enlarge picture')
+        enlarge.add_css_class('picture-thumbnail')
+        enlarge.update_property([Gtk.AccessibleProperty.LABEL], [f'Enlarge picture: {item["alt"]}'])
+        enlarge.connect('clicked', lambda *_: self._enlarge_picture(item, pic.get_paintable(), pixbuf.get_width() / pixbuf.get_height()))
+        self.picture_area.append(enlarge)
         self.picture_area.append(self._credit(item.get('caption', item['alt'])))
         self._picture_layout()
         if item.get('source'):
@@ -494,6 +504,32 @@ class Conversation:
             self.references.set_visible(True)
         return True
 
+    def _enlarge_picture(self, item, paintable, ratio):
+        if self.picture_dialog is not None:
+            return
+        dialog = Adw.Dialog(title='Picture', content_width=840, content_height=620)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(Adw.HeaderBar())  # Native Close button and dialog Escape handling.
+        body = vbox(8)
+        body.add_css_class('picture-viewer')
+        picture = Gtk.Picture(paintable=paintable, alternative_text=item['alt'], content_fit=Gtk.ContentFit.CONTAIN)
+        # Clip the image itself, not the surrounding letterbox, in either orientation.
+        clip = Gtk.Box(overflow=Gtk.Overflow.HIDDEN)
+        clip.add_css_class('conversation-photo')
+        picture.set_hexpand(True)
+        picture.set_vexpand(True)
+        clip.append(picture)
+        body.append(Gtk.AspectFrame(child=clip, ratio=ratio, obey_child=False, vexpand=True))
+        body.append(self._credit(item.get('caption', item['alt'])))
+        toolbar.set_content(body)
+        dialog.set_child(toolbar)
+        self.picture_dialog = dialog
+        def closed(*_):
+            if self.picture_dialog is dialog:
+                self.picture_dialog = None
+        dialog.connect('closed', closed)
+        dialog.present(self.window)
+
     def _reference(self, value):
         label = text(value)
         label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -502,6 +538,9 @@ class Conversation:
         return label
 
     def clear_picture(self, *, reserve=False):
+        if self.picture_dialog is not None:
+            self.picture_dialog.force_close()
+            self.picture_dialog = None
         clear(self.picture_area)
         self.picture_area.set_halign(Gtk.Align.END)
         self.picture_reserved = reserve
@@ -604,7 +643,7 @@ class Conversation:
         self.pending = None
         if authorize is not None and not authorize():
             self.close_run()
-            self.fail(self.active, 'unavailable', 'Questions need an eligible Tutor model enabled in Parent settings.')
+            self.fail(self.active, 'unavailable', 'Choose a Tutor model in Parent settings to ask questions.')
             return
         self.turn += 1
         request = uuid4().hex

@@ -22,12 +22,13 @@ retries it automatically.
   clears the conversation and draft and gets new starter questions. Larger,
   emoji-friendly answers keep citations out of the way. A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
-  When enabled, the Tutor consults one Wikipedia article for a straightforward
+  The Tutor consults one Wikipedia article for a straightforward
   question and can use up to three when a comparison or missing detail calls
   for them. Answers without usable evidence say **Not checked against Wikipedia**.
-  The answer and references open immediately. If pictures are enabled, a credited
-  Commons image may appear afterward. Kid Agent prefers a picture of the exact
-  detail but can show a broader illustration of the article instead.
+  The answer and references open immediately. A credited Commons image may appear afterward. Kid Agent prefers a picture of the exact
+  detail but can show a broader illustration of the article instead. Tap the picture
+  to see the full image in a larger viewer; press **Esc** or **Close** to return
+  to the same spot in the answer. Enlarging it does not download another image.
 - **Play**: Start with Snake or two-player Pong. **Esc** or **Back to games**
   returns to the same card. **Make it mine** copies a starter into Create.
 - **Create**: Start a small project, share an idea, review the plan, and choose
@@ -96,12 +97,13 @@ new installer. An uncatchable interruption can leave inactive staging content;
 the dispatcher still launches the selected release and maintenance refuses to
 adopt unknown directories. Do not delete their parent directories as a repair.
 
-## Optional online setup and eligibility
+## Model setup and online features
 
-**Online is off by default.** Check that the selected model accounts allow
-this specific use, not just that they authenticate. A consent switch does not
-grant permission. **Leave a route disabled if the applicable terms do not clearly allow it.**
-No credentials ship with the app.
+**Online features are on by default.** A model-backed activity still needs a
+model selected for its role. Check that the account terms allow this use before
+selecting a model; leave the role **Not selected** otherwise. No credentials ship
+with the app. **Parent settings → General → Child age** adjusts the language and
+examples for ages 8–12.
 
 - Install an independently managed [Pi](https://github.com/earendil-works/pi),
   tested with Pi 1.7.0, on Node.js 22+. Configure its model provider authentication
@@ -109,29 +111,24 @@ No credentials ship with the app.
   profile instead of loading global extensions/settings. Pi checks for `fd` and `rg`
   even in read-only sessions. Kid Agent reuses these helpers from Pi’s installed
   `bin` cache when available; Pi can also find `fd` (or `fdfind`) and `rg` on the
-  launcher’s PATH. If missing, Pi warns rather than downloading at startup. In **Parent settings**,
+  launcher’s PATH. If missing, Pi warns rather than downloading at startup. In **Parent settings → Model settings**,
   choose the Tutor, Game planner and Game builder models you need, and set each
   model's **Reasoning effort** if it supports reasoning. Effort defaults to Off;
-  Pi maps the requested effort to what the model supports. Before enabling model
-  services, verify the selected accounts in **Online features**, then click
-  **Save**. Kid Agent shows whether the save succeeded. Changes affect new
-  sessions. A missing or unavailable model is not replaced automatically.
-- In **Parent settings → Online features → Wikipedia for Learn**, choose
-  **Off**, **Articles only**, or **Articles and pictures**, then **Save**. This
-  choice is independent of model eligibility; it never starts a Tutor on its
-  own. No API key or extension is needed. Previous search and picture settings
-  do not grant Wikimedia permission. Kid Agent does not modify existing Pi
-  extensions or their settings.
+  Pi maps the requested effort to what the model supports. Click **Save** to
+  apply changes to new sessions. A missing or unavailable model is not replaced
+  automatically. Learn uses Wikipedia articles and Commons pictures without
+  a separate switch, API key or extension. Older online switches no longer apply;
+  existing age, model and effort choices are preserved.
 - Opening Learn the first time or resetting it can automatically send one
   private starter request to the currently eligible Tutor. It includes age guidance
   and three educational themes, never the child's draft or conversation. Learn
   shuffles 29 themes each time it opens and goes through them all before repeating
   a theme. The 87 reviewed offline starter questions use the same rotation.
   The helper requests reasoning Off for that one call without changing the saved
-  effort. It does not use evidence tools or show a Pi session. If Tutor access is
-  off, Pi is missing, or the request fails or reaches its 10-second deadline, Learn
+  effort. It does not use evidence tools or show a Pi session. If no Tutor is
+  selected, Pi is missing, or the request fails or reaches its 10-second deadline, Learn
   offers reviewed local questions. Those questions are available offline, but
-  getting an answer requires enabling an eligible Tutor in Parent settings.
+  getting an answer requires selecting a Tutor model in Parent settings.
 - When a child asks a question, the selected Tutor receives it at the saved
   reasoning effort. Wikipedia is the only external source for answer text;
   when no article is delivered, the Tutor can still explain from general knowledge.
@@ -140,14 +137,13 @@ No credentials ship with the app.
   retain data and charge you. Wikimedia receives only short screened topics and
   ordinary connection data, not the child's age, full question, draft, answer,
   or history. Play remains offline.
-- In picture mode, Kid Agent checks files in the most relevant consulted
+- Kid Agent checks files in the most relevant consulted
   article, including its representative image, then may search Commons once.
-  It shows one non-clickable still image. If no suitable, credited image can
+  It shows one still image; enlarging it stays inside Kid Agent. If no suitable, credited image can
   be loaded, the area stays blank. Commons is not curated for
   children, and filtering is not a guarantee. **References** shows the file
   title, attribution, license and Commons file page. Images and duplicate
-  checks stay in memory until the app closes, including across Reset. Turning
-  pictures off clears the picture and its credit without clearing the answer.
+  checks stay in memory until the app closes, including across Reset.
 
 Settings live in `$XDG_CONFIG_HOME/kid-agent`; projects, ordinary source and
 retained versions are in `$XDG_DATA_HOME/kid-agent/projects/`. Conversation and

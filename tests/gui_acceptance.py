@@ -98,8 +98,7 @@ def run():
             return parse(answer)
         scope.enter_context(patch.object(conversation_ui, 'parts', delay_worker))
         scope.callback(release_worker.set)
-        Preferences(age=10, online=True, wikipedia='articles-and-pictures', tutor=MODEL, planner=MODEL, builder=MODEL,
-                    eligible_models=(MODEL,)).save()
+        Preferences(age=10, tutor=MODEL, planner=MODEL, builder=MODEL).save()
         app = App()
         app.set_application_id('com.mcglaw.KidAgent.GuiFixture')
         app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
@@ -137,12 +136,13 @@ def run():
             elif stage == 1 and learn.references.get_visible():
                 if 'Picture:' not in learn.reference_list.get_last_child().get_label():
                     return True
-                frame = learn.picture_area.get_first_child()
+                thumbnail = learn.picture_area.get_first_child()
+                frame = thumbnail.get_child()
                 if not frame.has_css_class('conversation-photo') or not frame.get_width():
                     return True
                 assert '[1]' not in content(learn)
                 assert 'Lunar phase' in learn.reference_list.get_first_child().get_label()
-                picture = frame.get_last_child()
+                picture = frame.get_child().get_next_sibling()
                 assert (frame.get_width(), frame.get_height()) == (215, 215)
                 assert (picture.get_width(), picture.get_height()) == (215, 215)
                 assert picture.get_content_fit() == Gtk.ContentFit.COVER and picture.get_alternative_text()

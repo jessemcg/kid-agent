@@ -42,12 +42,9 @@ def run():
                     window.set_title('Kid Agent settings fixture')
                     window.settings()
                     dialog = window.dialog_settings
-                    assert dialog.wikipedia.get_selected() == 0
-                    dialog.wikipedia.set_selected(1)
-                    assert dialog.value().wikipedia == 'articles' and not dialog.value().online
-                    dialog.online.set_active(True)
-                    dialog.save_button.emit('clicked')
-                    assert 'Choose at least one' in dialog.feedback.get_label()
+                    assert not dialog.model_section.get_expanded()
+                    dialog.model_section.set_expanded(True)
+                    dialog.age.set_value(11)
                     assert not dialog.dialog.get_can_close()
                     assert not (temp / 'config/kid-agent/settings.json').exists()
                     stage = 1
@@ -55,7 +52,7 @@ def run():
                     dialog = window.dialog_settings
                     if MODEL not in dialog.models:
                         return True
-                    assert 'Choose at least one' in dialog.feedback.get_label(), 'Discovery hid a save error'
+                    assert dialog.dirty, 'Discovery lost the age change'
                     tutor = dialog.checks['tutor'][1]
                     effort = dialog.efforts['tutor'][1]
                     tutor.set_selected(dialog.model_ids['tutor'].index(PLAIN_MODEL))
@@ -63,11 +60,6 @@ def run():
                     tutor.set_selected(dialog.model_ids['tutor'].index(MODEL))
                     assert effort.get_sensitive()
                     effort.set_selected(THINKING_LEVELS.index('medium'))
-                    dialog.save_button.emit('clicked')
-                    assert 'Verify the selected accounts' in dialog.feedback.get_label()
-                    dialog.eligible.set_active(True)
-                    dialog.age.set_value(11)
-                    dialog.wikipedia.set_selected(2)
                     with patch.object(Preferences, 'save', side_effect=OSError('fixture disk full')):
                         dialog.save_button.emit('clicked')
                     assert 'Not saved: fixture disk full' == dialog.feedback.get_label()
@@ -77,7 +69,7 @@ def run():
                     assert not dialog.save_button.get_sensitive()
                     assert dialog.dialog.get_can_close() and dialog.dialog.close()
                     assert Preferences.load() == window.preferences == Preferences(
-                        age=11, online=True, tutor=MODEL, eligible_models=(MODEL,), tutor_thinking='medium', wikipedia='articles-and-pictures')
+                        age=11, tutor=MODEL, tutor_thinking='medium')
                     stage = 2
                 elif stage == 2 and window.dialog_settings.closed:
                     window.settings()
@@ -87,17 +79,15 @@ def run():
                     if MODEL not in dialog.models:
                         return True
                     assert not dialog.dirty and dialog.model_choice('tutor') == MODEL
-                    assert dialog.wikipedia.get_selected() == 2
                     assert dialog.efforts['tutor'][1].get_selected() == THINKING_LEVELS.index('medium')
                     dialog.fill_models(None, PiError('Fixture catalog unavailable'))
                     assert 'Unavailable' in dialog.checks['tutor'][0].get_subtitle()
                     assert not dialog.efforts['tutor'][1].get_sensitive()
                     assert not dialog.dirty
-                    dialog.online.set_active(False)
+                    dialog.age.set_value(12)
                     dialog.save_button.emit('clicked')
                     saved = Preferences.load()
-                    assert not saved.online and saved.tutor == MODEL and saved.tutor_thinking == 'medium'
-                    assert saved.wikipedia == 'articles-and-pictures'
+                    assert saved.age == 12 and saved.tutor == MODEL and saved.tutor_thinking == 'medium'
                     assert dialog.dialog.get_can_close()
                     assert not requests, 'Settings must not send prompts'
                     result = 0

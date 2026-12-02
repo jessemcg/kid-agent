@@ -1,7 +1,7 @@
 from gi.repository import Adw, Gtk
 
 from ..agent.pi import PiError, models
-from ..settings import Preferences, THINKING_LEVELS, WIKIPEDIA_MODES
+from ..settings import Preferences, THINKING_LEVELS
 from .common import ask, background, button, section, text, vbox
 
 
@@ -13,7 +13,6 @@ class Settings:
         self.window = window
         self.old = window.preferences
         self.models = {}
-        self.eligible_models = self.old.eligible_models
         self.updating = True
         self.closed = False
         self.dirty = False
@@ -24,12 +23,12 @@ class Settings:
         bar.pack_end(self.save_button)
         toolbar.add_top_bar(bar)
         column = vbox(12)
-        column.append(text('Kid Agent does not ask for a name or birth date. Changes apply to new sessions.'))
-        settings = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        settings.add_css_class('boxed-list')
-        column.append(settings)
-        self.catalog_status = text('Loading available Pi models…', 'caption')
-        column.append(self.catalog_status)
+        general = Adw.PreferencesGroup(title='General')
+        column.append(general)
+        models_group = Adw.PreferencesGroup()
+        column.append(models_group)
+        self.model_section = Adw.ExpanderRow(title='Model settings', subtitle='Tutor, Game planner and Game builder')
+        models_group.add(self.model_section)
         toolbar.set_content(section(column))
         self.feedback = text('', 'caption')
         self.feedback.set_margin_top(10)
@@ -44,46 +43,29 @@ class Settings:
         self.efforts = {}
         self.model_ids = {}
 
-        age = Adw.ExpanderRow(title='Child age', subtitle='Used to choose words and examples · 8 to 12')
-        settings.append(age)
+        age = Adw.ActionRow(title='Child age', subtitle='Used to choose words and examples · 8 to 12')
+        general.add(age)
         self.age = Gtk.SpinButton.new_with_range(8, 12, 1)
         self.age.set_value(self.old.age)
         self.age.connect('value-changed', self.changed)
-        self.row(age, 'Age in years', self.age)
+        self.age.set_valign(Gtk.Align.CENTER)
+        age.add_suffix(self.age)
+        age.set_activatable_widget(self.age)
 
         for field, title in self.MODEL_FIELDS.items():
-            row = Adw.ExpanderRow(title=title, subtitle='Loading available Pi models…', expanded=(field == 'tutor'))
             drop = Gtk.DropDown(enable_search=True, hexpand=True)
             drop.set_size_request(190, -1)
-            self.row(row, 'Model', drop)
+            row = self.row(self.model_section, title, drop)
             effort = Gtk.DropDown.new_from_strings(self.EFFORT_LABELS)
             effort.set_selected(THINKING_LEVELS.index(getattr(self.old, f'{field}_thinking')))
-            effort_row = self.row(row, 'Reasoning effort', effort)
-            settings.append(row)
+            effort_row = self.row(self.model_section, 'Reasoning effort', effort)
             self.checks[field] = (row, drop)
             self.efforts[field] = (effort_row, effort)
             drop.connect('notify::selected', self.changed_model, field)
             effort.connect('notify::selected', self.changed)
 
-        online = Adw.ExpanderRow(title='Online features', subtitle='Off by default · Play works without an account')
-        settings.append(online)
-        online.add_row(Adw.ActionRow(title='Automatic Learn starters',
-            subtitle='With an eligible Tutor enabled, first opening Learn or resetting it can send one separate request with age guidance and three educational themes. It never includes a draft, question or answer, and uses no search or pictures.', subtitle_lines=0))
-        online.add_row(Adw.ActionRow(title='When a child asks or creates',
-            subtitle='The selected chat services receive submitted questions, age guidance, and relevant game or evidence content. Follow-up suggestions come with the answer, not from a separate request. Services may retain data or charge the account. Conversations are temporary here; kept games and settings stay on this computer.', subtitle_lines=0))
-        online.add_row(Adw.ActionRow(title='Verify eligibility with each provider',
-            subtitle='An adult account or a checkbox does not grant permission for child use. Leave online features off if any terms are unclear. Never send identifying details.', subtitle_lines=0))
-        self.online = self.switch(online, 'Allow selected model services', self.old.online)
-        selection = {getattr(self.old, field) for field in self.MODEL_FIELDS} - {''}
-        self.eligible = self.switch(online, 'I verified these specific model accounts and terms for this use',
-                                    bool(selection and selection.issubset(self.eligible_models)), self.changed_eligibility)
-        wiki = Adw.ComboRow(title='Wikipedia for Learn',
-            subtitle='Wikimedia receives short screened topics and ordinary connection data, not the child’s age, full question, draft, answer or history. Commons is not curated for children; filtering is not a guarantee.',
-            model=Gtk.StringList.new(['Off', 'Articles only', 'Articles and pictures']))
-        wiki.set_selected(WIKIPEDIA_MODES.index(self.old.wikipedia))
-        wiki.connect('notify::selected', self.changed)
-        online.add_row(wiki)
-        self.wikipedia = wiki
+        self.catalog_status = Adw.ActionRow(title='Pi models')
+        self.model_section.add_row(self.catalog_status)
 
         self.fill_models({}, None, loading=True)
         self.changed()
@@ -96,13 +78,6 @@ class Settings:
         row.add_suffix(widget)
         parent.add_row(row)
         return row
-
-    def switch(self, parent, title, value, changed=None):
-        widget = Gtk.Switch(active=value)
-        widget.connect('notify::active', changed or self.changed)
-        row = self.row(parent, title, widget)
-        row.set_activatable_widget(widget)
-        return widget
 
     def fill_models(self, available, error, loading=False):
         if self.closed:
@@ -129,8 +104,8 @@ class Settings:
         elif not self.models:
             status = 'No authenticated models found. Sign in to Pi, then reopen Parent settings.'
         else:
-            status = 'Choose your Pi models above, then verify the selected accounts in Online features before enabling them.'
-        self.catalog_status.set_label(status)
+            status = 'Changes apply to new sessions.'
+        self.catalog_status.set_subtitle(status)
 
     def describe_model(self, field, *, loading=False):
         choice = self.model_choice(field)
@@ -164,26 +139,15 @@ class Settings:
         if self.updating:
             return
         self.updating = True
-        self.eligible_models = ()
-        self.eligible.set_active(False)
         self.efforts[field][1].set_selected(0)
         self.describe_model(field)
         self.updating = False
         self.changed()
 
-    def changed_eligibility(self, *_):
-        if self.updating:
-            return
-        selected = (self.model_choice(f) for f in self.MODEL_FIELDS)
-        self.eligible_models = tuple(dict.fromkeys(m for m in selected if m)) if self.eligible.get_active() else ()
-        self.changed()
-
     def value(self):
         selections = {f: self.model_choice(f) for f in self.MODEL_FIELDS}
         efforts = {f'{f}_thinking': THINKING_LEVELS[effort.get_selected()] for f, (_, effort) in self.efforts.items()}
-        return Preferences(age=self.age.get_value_as_int(), online=self.online.get_active(),
-                           wikipedia=WIKIPEDIA_MODES[self.wikipedia.get_selected()], eligible_models=self.eligible_models,
-                           **selections, **efforts)
+        return Preferences(age=self.age.get_value_as_int(), **selections, **efforts)
 
     def show_feedback(self, message):
         self.feedback.set_label(message)

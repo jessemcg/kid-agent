@@ -10,7 +10,7 @@ from ..learn.turn import Evidence, UNCHECKED
 from .common import background, view_title
 from .conversation import Conversation
 
-OFFLINE = 'Questions need an eligible Tutor model enabled in Parent settings. Play works offline.'
+OFFLINE = 'Choose a Tutor model in Parent settings to ask questions. Play works offline.'
 
 
 def starter_key(prefs):
@@ -41,7 +41,7 @@ class Learn:
         self.recent = deque(maxlen=12)
         self.seen_pictures = set()
         self.picture_cancel = None
-        self.article_generation = self.picture_generation = 0
+        self.evidence_generation = 0
         self.wanted = self.running = None
 
     def _first_showing(self, *_):
@@ -95,14 +95,10 @@ class Learn:
 
     def preferences_changed(self, old):
         current = self.window.preferences
-        if not current.pictures:
+        if self.prefs and current.tutor != self.prefs.tutor:
+            self.evidence_generation += 1
             self.conversation.clear_picture()
-        tutor_revoked = self.prefs and not current.authorized(self.prefs.tutor)
-        if not current.pictures or tutor_revoked:
-            self.picture_generation += 1
             self._cancel_picture()
-        if not current.articles or tutor_revoked:
-            self.article_generation += 1
         if starter_key(old) != starter_key(self.window.preferences):
             pending = self.wanted
             self._invalidate_starters()
@@ -167,11 +163,10 @@ class Learn:
             conv.show_local('That sounds personal or sensitive. Please ask a trusted adult who can help. This question was not sent online.',
                             choices=choices, from_choice=from_choice)
             return
-        initial = self.window.preferences
-        prefs = self.prefs or initial
+        prefs = self.prefs or self.window.preferences
 
         def authorized():
-            return self.window.preferences.authorized(prefs.tutor)
+            return bool(prefs.tutor and self.window.preferences.tutor == prefs.tutor)
 
         if not authorized():
             conv.status.set_label(OFFLINE)
@@ -185,15 +180,13 @@ class Learn:
             self._publish_starters((), pending.fallback)
         previous = conv.choice_labels
         self.prefs = prefs
-        article_generation, picture_generation = self.article_generation, self.picture_generation
-
-        def read_articles():
-            return (initial.articles and article_generation == self.article_generation and authorized()
-                    and self.window.preferences.articles and conv.active is turn)
+        generation = self.evidence_generation
 
         def show_pictures():
-            return (initial.pictures and picture_generation == self.picture_generation and authorized()
-                    and self.window.preferences.pictures)
+            return generation == self.evidence_generation and authorized()
+
+        def read_articles():
+            return show_pictures() and conv.active is turn
 
         evidence = Evidence(read_articles, question)
 

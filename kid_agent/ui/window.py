@@ -21,6 +21,9 @@ CSS = b'''
 .reference-pill > button { border-radius: 999px; padding: 3px 12px; min-height: 24px; font-size: .9em; }
 .conversation-text, .conversation-text text { background-color: transparent; background-image: none; }
 .conversation-photo { border-radius: 12px; }
+button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }
+.picture-enlarge-badge { margin: 8px; padding: 5px; border-radius: 99px; color: white; background: rgba(0,0,0,.7); }
+.picture-viewer { padding: 8px 16px 16px; }
 .conversation-actions > flowboxchild:hover, .explore-choices > flowboxchild:hover {
   background-color: transparent; background-image: none; }
 .explore-choices > flowboxchild { padding: 0; }
@@ -125,7 +128,7 @@ class Window(Adw.ApplicationWindow):
                         website='https://github.com/jessemcg/kid-agent', license_type=Gtk.License.GPL_3_0_ONLY).present(self)
 
     def installation(self, *_):
-        info(self, 'Installation & updates', 'Offline starters are included. You do not need Pi to play them.\n\nStandalone installation: close Kid Agent before running kid-agent-update. Use kid-agent-update --rollback to return to the previous release.\n\nFor optional Pi, see the installation guide in the Kid Agent README. Wikipedia for Learn is off by default and needs no install or key. Nothing is installed or updated on startup.')
+        info(self, 'Installation & updates', 'Offline starters are included. You do not need Pi to play them.\n\nStandalone installation: close Kid Agent before running kid-agent-update. Use kid-agent-update --rollback to return to the previous release.\n\nFor optional Pi, see the installation guide in the Kid Agent README. Wikipedia articles and pictures for Learn need no extra installation or key. Nothing is installed or updated on startup.')
 
     def play_game(self, game, focus):
         if self.player or self.launching:

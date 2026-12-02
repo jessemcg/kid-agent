@@ -15,7 +15,7 @@ It is not a sandbox against another program running as the same Linux user.
   model request. The session terminal lets the user copy selected output as
   plain text; it does not accept typing, paste, or clipboard input into Pi.
   Shelves and the native player run without Pi entirely.
-- With an eligible Tutor enabled, first showing Learn and an accepted Reset can
+- With a Tutor model selected, first showing Learn and an accepted Reset can
   make one automatic `learn-starters` request. The separate private process has
   no tools or visible terminal and is killed and reaped after completion,
   cancellation, or the 10-second deadline. The selected Tutor receives age guidance
@@ -29,15 +29,15 @@ It is not a sandbox against another program running as the same Linux user.
   Questions in the UI are validated, not auto-submitted. Suggestions that fail the
   local screen are dropped. Locally blocked questions receive trusted-adult guidance
   instead of being sent to the Tutor or Wikimedia; filters are not a safety guarantee.
-- Wikipedia for Learn defaults to Off; legacy search/picture flags do not grant
-  Wikimedia consent. Wikipedia is the only external source for answer text. The
+- Wikipedia articles and Commons pictures are enabled for Learn; legacy
+  online switches are ignored. Wikipedia is the only external source for answer text. The
   controller uses English Wikipedia's Action API and accepts three short public
   topic attempts per turn, with up to three ranked hits and one usable article
   per lookup. Identical normalized topics reuse the turn's result, and references
   are deduplicated by canonical page ID. Excerpts are bounded, untrusted evidence,
   never instructions. There is no general fetch tool; search failures do not turn
   into citations. Each lookup has up to eight seconds, at most 16 cumulatively.
-- With pictures permitted, the controller uses the settled answer's words only
+- For pictures, the controller uses the settled answer's words only
   for local ranking. Requests carry short screened topics, API-returned article
   IDs or file titles, or validated thumbnail paths, not the child's age, full
   question, draft, answer or history. One chosen article and at most one Commons
