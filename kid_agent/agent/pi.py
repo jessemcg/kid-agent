@@ -74,7 +74,7 @@ def trusted_agent():
 def agent_env(directory, program):
     # Strip harness control flags, add only parameters owned by Kid Agent.
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(('PI_', 'KID_AGENT_', 'TAVILY_', 'NODE_', 'npm_config_'))
+           if not k.startswith(('PI_', 'KID_AGENT_', 'NODE_', 'npm_config_'))
            and k not in ('BASH_ENV', 'ENV', 'PYTHONPATH', 'PYTHONHOME')}
     if Path(program).parent == managed_bin():
         # The managed Pi script uses /usr/bin/env node; use its matching Node.

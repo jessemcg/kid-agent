@@ -132,7 +132,7 @@ class LearnTests(unittest.TestCase):
             old = dict(age=11, tutor='test/old', planner='test/plan', builder='test/build',
                        tutor_thinking='medium',
                        planner_thinking='high', builder_thinking='max')
-            legacy = encode({'schema': 1, 'online': False, 'eligible_models': [], 'wikipedia': 'off', **old, **dict.fromkeys(('web_pictures', 'brave_pictures', 'tavily', 'tavily_pictures'), True)})
+            legacy = encode({'schema': 1, 'online': False, 'eligible_models': [], 'retired_option': True, **old})
             path.write_bytes(legacy)
             self.assertEqual(Preferences.load(), Preferences(**old))
             self.assertEqual(path.read_bytes(), legacy)
@@ -140,7 +140,7 @@ class LearnTests(unittest.TestCase):
             self.assertTrue(updated.authorized(updated.tutor))
             updated.save()
             self.assertEqual(Preferences.load(), updated)
-            self.assertNotIn(b'eligible_models', path.read_bytes())
+            self.assertEqual(path.read_bytes(), encode({'schema': 1, **old}))
             with self.assertRaisesRegex(ValueError, 'Invalid reasoning'):
                 Preferences(tutor_thinking='--tools')
 
@@ -183,9 +183,7 @@ class PiDiscoveryTests(unittest.TestCase):
                     path.touch(mode=0o700)
                 program = pi.executable()
                 self.assertEqual(program, str(managed / 'pi'))
-                with patch.dict(os.environ, TAVILY_API_KEY='test-key'):
-                    env = pi.agent_env(home / 'isolated', program)
-                self.assertNotIn('TAVILY_API_KEY', env)
+                env = pi.agent_env(home / 'isolated', program)
                 self.assertEqual(env['PATH'].split(os.pathsep), [str(managed), str(normal_bin)])
                 self.assertEqual(env['PI_CODING_AGENT_DIR'], str(home / 'isolated'))
                 self.assertNotIn('PI_SESSION_FILE', env)

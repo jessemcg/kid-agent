@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 import re
 from .paths import atomic, config, encode, manifest, private_dir
 
@@ -34,9 +34,7 @@ class Preferences:
             value = manifest(config() / 'settings.json')
         except FileNotFoundError:
             return cls()
-        for retired in ('schema', 'online', 'eligible_models', 'wikipedia', 'tavily', 'tavily_pictures', 'web_pictures', 'brave_pictures'):
-            value.pop(retired, None)
-        return cls(**value)
+        return cls(**{f.name: value[f.name] for f in fields(cls) if f.name in value})
 
     def save(self):
         path = private_dir(config()) / 'settings.json'
