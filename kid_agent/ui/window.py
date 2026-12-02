@@ -15,6 +15,7 @@ CSS = b'''
 .game-card { padding: 13px; border-radius: 13px; background-color: @card_bg_color; color: @card_fg_color;
   border: 1px solid alpha(currentColor, .20); }
 @define-color kid_reader_bg mix(@window_bg_color, @window_fg_color, .08);
+@define-color kid_learn_blue #3584e4;
 .conversation-card { padding: 10px; border-radius: 12px; background-color: @kid_reader_bg; color: @window_fg_color; }
 .conversation-text { font-size: 1.25em; }
 .reference-pill > button { border-radius: 999px; padding: 3px 12px; min-height: 24px; font-size: .9em; }
@@ -25,17 +26,18 @@ CSS = b'''
 .explore-choices > flowboxchild { padding: 0; }
 .question-pill {
   min-height: 32px; padding: 0 10px; border-radius: 999px; font-weight: normal;
-  color: @window_fg_color; background-image: none;
-  background-color: mix(@window_bg_color, @accent_bg_color, .15);
+  color: @window_fg_color; background-image: none; border: 1px solid @kid_learn_blue;
+  background-color: mix(@window_bg_color, @kid_learn_blue, .22);
 }
-.question-pill:hover { background-color: mix(@window_bg_color, @accent_bg_color, .23); }
-.question-pill:active { background-color: mix(@window_bg_color, @accent_bg_color, .34); }
+.question-pill:hover { background-color: mix(@window_bg_color, @kid_learn_blue, .32); }
+.question-pill:active { background-color: mix(@window_bg_color, @kid_learn_blue, .42); }
 .question-pill:disabled { opacity: .55; }
 .question-pill:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .learn-tabs button { min-width: 0; padding-left: 5px; padding-right: 5px; }
-.play-title, .create-title { padding-bottom: 5px; border-bottom: 3px solid @accent_color; }
-.play-title { border-color: #33a779; }
-.create-title { border-color: #bd70d4; }
+.view-title { padding-bottom: 5px; border-bottom: 3px solid; }
+.learn-title { border-bottom-color: @kid_learn_blue; }
+.play-title { border-bottom-color: #2b966b; }
+.create-title { border-bottom-color: #a566c5; }
 '''
 
 
@@ -123,7 +125,7 @@ class Window(Adw.ApplicationWindow):
                         website='https://github.com/jessemcg/kid-agent', license_type=Gtk.License.GPL_3_0_ONLY).present(self)
 
     def installation(self, *_):
-        info(self, 'Installation & updates', 'Offline starters are included. You do not need Pi to play them.\n\nStandalone installation: close Kid Agent before running kid-agent-update. Use kid-agent-update --rollback to return to the previous release.\n\nFor optional Pi and the pinned Tavily adapter, see the installation guide in the Kid Agent README. Nothing is installed or updated on startup.')
+        info(self, 'Installation & updates', 'Offline starters are included. You do not need Pi to play them.\n\nStandalone installation: close Kid Agent before running kid-agent-update. Use kid-agent-update --rollback to return to the previous release.\n\nFor optional Pi, see the installation guide in the Kid Agent README. Wikipedia for Learn is off by default and needs no install or key. Nothing is installed or updated on startup.')
 
     def play_game(self, game, focus):
         if self.player or self.launching:

@@ -42,6 +42,9 @@ def run():
                     window.set_title('Kid Agent settings fixture')
                     window.settings()
                     dialog = window.dialog_settings
+                    assert dialog.wikipedia.get_selected() == 0
+                    dialog.wikipedia.set_selected(1)
+                    assert dialog.value().wikipedia == 'articles' and not dialog.value().online
                     dialog.online.set_active(True)
                     dialog.save_button.emit('clicked')
                     assert 'Choose at least one' in dialog.feedback.get_label()
@@ -64,6 +67,7 @@ def run():
                     assert 'Verify the selected accounts' in dialog.feedback.get_label()
                     dialog.eligible.set_active(True)
                     dialog.age.set_value(11)
+                    dialog.wikipedia.set_selected(2)
                     with patch.object(Preferences, 'save', side_effect=OSError('fixture disk full')):
                         dialog.save_button.emit('clicked')
                     assert 'Not saved: fixture disk full' == dialog.feedback.get_label()
@@ -73,7 +77,7 @@ def run():
                     assert not dialog.save_button.get_sensitive()
                     assert dialog.dialog.get_can_close() and dialog.dialog.close()
                     assert Preferences.load() == window.preferences == Preferences(
-                        age=11, online=True, tutor=MODEL, eligible_models=(MODEL,), tutor_thinking='medium')
+                        age=11, online=True, tutor=MODEL, eligible_models=(MODEL,), tutor_thinking='medium', wikipedia='articles-and-pictures')
                     stage = 2
                 elif stage == 2 and window.dialog_settings.closed:
                     window.settings()
@@ -83,6 +87,7 @@ def run():
                     if MODEL not in dialog.models:
                         return True
                     assert not dialog.dirty and dialog.model_choice('tutor') == MODEL
+                    assert dialog.wikipedia.get_selected() == 2
                     assert dialog.efforts['tutor'][1].get_selected() == THINKING_LEVELS.index('medium')
                     dialog.fill_models(None, PiError('Fixture catalog unavailable'))
                     assert 'Unavailable' in dialog.checks['tutor'][0].get_subtitle()
@@ -92,6 +97,7 @@ def run():
                     dialog.save_button.emit('clicked')
                     saved = Preferences.load()
                     assert not saved.online and saved.tutor == MODEL and saved.tutor_thinking == 'medium'
+                    assert saved.wikipedia == 'articles-and-pictures'
                     assert dialog.dialog.get_can_close()
                     assert not requests, 'Settings must not send prompts'
                     result = 0

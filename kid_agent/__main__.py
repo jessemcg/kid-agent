@@ -21,8 +21,8 @@ def main(argv=None):
         if args.check:
             from .games.catalog import GameCatalog
             from .games.files import snapshot
-            from .learn.pictures import pictures
             from .agent.policy import ROLES, prompt
+            from .learn.suggestions import THEMES
             from ctypes import CDLL
             import markdown_it
             CDLL('libseccomp.so.2')
@@ -31,7 +31,8 @@ def main(argv=None):
                 print(f'{game.title}: files verified')
             for role in ROLES:
                 prompt(role, 10)
-            pictures()
+            if len(THEMES) < 3:
+                raise ValueError('Missing bundled Learn starter themes.')
             print('GTK, Adwaita, VTE, WebKitGTK and resource checks passed.')
             return 0
     except (ImportError, OSError, ValueError, RuntimeError) as exc:

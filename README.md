@@ -6,8 +6,10 @@ planning/building use an explicitly selected Pi model. A submission opens
 **Pi session** with a spinner and the real, read-only terminal. It shows Pi’s native startup logo
 and lists the extensions loaded for this child session, not the parent’s extensions.
 The scrollbar appears only when the session has scrollback. It shows any
-reasoning the selected model actually exposes. When the reply is ready, Kid
-Agent opens **Answer** at the start of the latest formatted turn. Follow-ups
+reasoning the selected model actually exposes. To share output, select text in
+**Pi session**, then press **Ctrl+C** (or **Ctrl+Shift+C**) or choose **Copy** from
+the right-click menu. Paste it into another app; typing and pasting into Pi stay disabled.
+When the reply is ready, Kid Agent opens **Answer** at the start of the latest formatted turn. Follow-ups
 still use the same Pi session. Switching tabs doesn't submit a message or clear a
 draft. If a turn fails, the last complete answer stays available; Kid Agent never
 retries it automatically.
@@ -20,11 +22,12 @@ retries it automatically.
   clears the conversation and draft and gets new starter questions. Larger,
   emoji-friendly answers keep citations out of the way. A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
-  Only its description appears below the picture. A picture from the
-  reviewed index can appear later in a rounded square without interrupting
-  reading. Each rotating starter theme has a reviewed illustration for at least
-  one of its topics, from owls and prisms to ocean waves and gears. Questions
-  without a suitable match are shown as text only. Pictures do not come from image search.
+  When enabled, the Tutor consults one Wikipedia article for a straightforward
+  question and can use up to three when a comparison or missing detail calls
+  for them. Answers without usable evidence say **Not checked against Wikipedia**.
+  The answer and references open immediately. If pictures are enabled, a credited
+  Commons image may appear afterward. Kid Agent prefers a picture of the exact
+  detail but can show a broader illustration of the article instead.
 - **Play**: Start with Snake or two-player Pong. **Esc** or **Back to games**
   returns to the same card. **Make it mine** copies a starter into Create.
 - **Create**: Start a small project, share an idea, review the plan, and choose
@@ -95,13 +98,10 @@ adopt unknown directories. Do not delete their parent directories as a repair.
 
 ## Optional online setup and eligibility
 
-**Online is off by default.** Parent settings require checking separately that
-chosen model accounts and Tavily terms allow this specific use, not just that
-they authenticate. A consent switch does not grant permission. See [Tavily
-terms](https://www.tavily.com/terms) and [privacy](https://www.tavily.com/privacy)
-for restrictions on information about children and the under-18 audience.
-**Leave a route disabled if the applicable terms do not clearly allow it.**
-Check the same with the relevant model provider. No credentials ship with the app.
+**Online is off by default.** Check that the selected model accounts allow
+this specific use, not just that they authenticate. A consent switch does not
+grant permission. **Leave a route disabled if the applicable terms do not clearly allow it.**
+No credentials ship with the app.
 
 - Install an independently managed [Pi](https://github.com/earendil-works/pi),
   tested with Pi 1.7.0, on Node.js 22+. Configure its model provider authentication
@@ -116,33 +116,38 @@ Check the same with the relevant model provider. No credentials ship with the ap
   services, verify the selected accounts in **Online features**, then click
   **Save**. Kid Agent shows whether the save succeeded. Changes affect new
   sessions. A missing or unavailable model is not replaced automatically.
-- **Tavily via Pi Web Access** uses compatible `pi-web-access-mcp` from an
-  existing Pi installation, or install version **0.48.0** and its locked npm
-  dependencies explicitly with the release's `scripts/provision-search.sh`.
-  For a standalone install the release source is in
-  `${XDG_STATE_HOME:-$HOME/.local/state}/kid-agent-install/releases/` (the
-  selected Git commit is `current` in `receipt.json`). Run the script directly
-  from that source. Standard `web-search.json` / `tavilyApiKey` or
-  `TAVILY_API_KEY` applies. Kid Agent doesn't read or write a copy of the key.
-  Search is not required even when models are on. Provisioning search is independent
-  of the standalone install; its `kid-agent-tools/search` directory is preserved
-  by `kid-agent-update --uninstall`.
+- In **Parent settings → Online features → Wikipedia for Learn**, choose
+  **Off**, **Articles only**, or **Articles and pictures**, then **Save**. This
+  choice is independent of model eligibility; it never starts a Tutor on its
+  own. No API key or extension is needed. Previous search and picture settings
+  do not grant Wikimedia permission. Kid Agent does not modify existing Pi
+  extensions or their settings.
 - Opening Learn the first time or resetting it can automatically send one
   private starter request to the currently eligible Tutor. It includes age guidance
-  and three rotating educational themes, never the child's draft or conversation.
+  and three educational themes, never the child's draft or conversation. Learn
+  shuffles 29 themes each time it opens and goes through them all before repeating
+  a theme. The 87 reviewed offline starter questions use the same rotation.
   The helper requests reasoning Off for that one call without changing the saved
   effort. It does not use evidence tools or show a Pi session. If Tutor access is
   off, Pi is missing, or the request fails or reaches its 10-second deadline, Learn
   offers reviewed local questions. Those questions are available offline, but
   getting an answer requires enabling an eligible Tutor in Parent settings.
-- When a child asks a question, the regular Tutor receives it in the Learn session
-  at the saved reasoning effort and may use the approved evidence tools. Follow-up
-  pills come with the answer; they do not cost another request. Model services
-  receive prompts, age guidance, and relevant game/evidence content; they may
-  retain data and charge you. Tavily receives only brief
-  screened topics, not the conversation or age. Filters are not a guarantee of
-  safety, privacy, or account eligibility. Approved picture hosts receive a
-  direct request for the approved image. Neither online service is used by Play.
+- When a child asks a question, the selected Tutor receives it at the saved
+  reasoning effort. Wikipedia is the only external source for answer text;
+  when no article is delivered, the Tutor can still explain from general knowledge.
+  Follow-up pills come with the answer, not a separate request. Model services
+  receive prompts, age guidance, and relevant game or evidence content; they may
+  retain data and charge you. Wikimedia receives only short screened topics and
+  ordinary connection data, not the child's age, full question, draft, answer,
+  or history. Play remains offline.
+- In picture mode, Kid Agent checks files in the most relevant consulted
+  article, including its representative image, then may search Commons once.
+  It shows one non-clickable still image. If no suitable, credited image can
+  be loaded, the area stays blank. Commons is not curated for
+  children, and filtering is not a guarantee. **References** shows the file
+  title, attribution, license and Commons file page. Images and duplicate
+  checks stay in memory until the app closes, including across Reset. Turning
+  pictures off clears the picture and its credit without clearing the answer.
 
 Settings live in `$XDG_CONFIG_HOME/kid-agent`; projects, ordinary source and
 retained versions are in `$XDG_DATA_HOME/kid-agent/projects/`. Conversation and
@@ -164,8 +169,10 @@ there are no controls implying those capabilities already work.
 
 ```sh
 "$P" run KidAgent python -m unittest discover -s tests -v
-KID_TEST_PI=1 KID_TEST_SEARCH=1 "$P" run KidAgent python -m unittest discover -s tests -v
-# On the active local desktop; uses only fixture model/search services:
+KID_TEST_PI=1 "$P" run KidAgent python -m unittest discover -s tests -v
+# Opt-in live public requests about fixed test topics only:
+KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_live
+# On the active local desktop; uses only fixture model and Wikimedia responses:
 "$P" run KidAgent python -m tests.settings_acceptance
 "$P" run KidAgent python -m tests.conversation_acceptance
 # Also measure the Learn breakpoints on a desktop without forced window tiling:
@@ -179,5 +186,5 @@ starter games are Steven Lambert's **Basic Snake** and **Basic Pong**, licensed
 CC0-1.0. Each original notice, revision, digest and adaptation note lives under
 [`kid_agent/resources/starters/`](kid_agent/resources/starters/). The original
 starter thumbnails and initial blank game template are also dedicated CC0-1.0.
-Independent child creations do not receive this application's license. Learn
-images have their own terms and credits in the reference-only `pictures.json`.
+Independent child creations do not receive this application's license. Online
+Learn pictures may be copyrighted; see the credit and reuse terms in References.

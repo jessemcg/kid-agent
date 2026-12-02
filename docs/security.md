@@ -12,7 +12,9 @@ It is not a sandbox against another program running as the same Linux user.
   The private authenticated bridge binds commands and settled output to the run,
   turn and request. No automatic retry of an uncertain delivery. Tool I/O and
   Markdown parsing never use the GTK thread. Displaying the session is not another
-  model request. Shelves and the native player run without Pi entirely.
+  model request. The session terminal lets the user copy selected output as
+  plain text; it does not accept typing, paste, or clipboard input into Pi.
+  Shelves and the native player run without Pi entirely.
 - With an eligible Tutor enabled, first showing Learn and an accepted Reset can
   make one automatic `learn-starters` request. The separate private process has
   no tools or visible terminal and is killed and reaped after completion,
@@ -26,13 +28,30 @@ It is not a sandbox against another program running as the same Linux user.
   broker. Follow-up pills come from the same settled reply, not a second request.
   Questions in the UI are validated, not auto-submitted. Suggestions that fail the
   local screen are dropped. Locally blocked questions receive trusted-adult guidance
-  instead of being sent to the Tutor or Tavily; filters are not a safety guarantee.
-- Tavily uses a bounded MCP adapter (two short queries, at most five entries each).
-  Stored snippets are requested only by the controller from that call's response
-  ID. Text is evidence; no full webpage tool is exposed. Search failures do not
-  turn into citations. Images are vetted HTTPS origin/path references with fixed
-  digests, MIME, size and decoded dimensions, no redirects. A relevant picture
-  may be missing. Neither model prompts nor game source receive binary Learn art.
+  instead of being sent to the Tutor or Wikimedia; filters are not a safety guarantee.
+- Wikipedia for Learn defaults to Off; legacy search/picture flags do not grant
+  Wikimedia consent. Wikipedia is the only external source for answer text. The
+  controller uses English Wikipedia's Action API and accepts three short public
+  topic attempts per turn, with up to three ranked hits and one usable article
+  per lookup. Identical normalized topics reuse the turn's result, and references
+  are deduplicated by canonical page ID. Excerpts are bounded, untrusted evidence,
+  never instructions. There is no general fetch tool; search failures do not turn
+  into citations. Each lookup has up to eight seconds, at most 16 cumulatively.
+- With pictures permitted, the controller uses the settled answer's words only
+  for local ranking. Requests carry short screened topics, API-returned article
+  IDs or file titles, or validated thumbnail paths, not the child's age, full
+  question, draft, answer or history. One chosen article and at most one Commons
+  fallback are checked in a 12-second budget. Only appropriate, attributed static
+  JPEG, PNG and WebP thumbnails are displayed, including PNG renders of SVG.
+  Commons is not child-curated and metadata and suitability filters are not a
+  guarantee. Images never reach the Tutor or game projects.
+- Only the fixed Wikipedia and Commons APIs and their designated thumbnail hosts
+  receive these HTTPS requests. DNS must return only public IPs; the connection
+  uses a checked address with ordinary TLS hostname validation. No credentials,
+  cookies, referrers, redirects, or retries on throttling. JSON, thumbnail bytes,
+  and decoded dimensions are capped. Permissions are rechecked before requests
+  and publication; withdrawn permission, Reset, close, and superseded turns
+  prevent late pictures from publishing. Duplicate keys and pictures stay in RAM.
 - Scoped worker tools edit a serial in-memory staging overlay, not a checkout.
   App metadata, dotfiles, links, opaque binaries and unknown file types are not
   targets of text writes. Snapshot validation uses directory file descriptors,

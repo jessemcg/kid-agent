@@ -34,9 +34,11 @@ def text_content(payload):
 def run():
     modules()
     from gi.repository import Adw, Gio, GLib, Gtk
-    from tests.conversation_acceptance import content, pixbuf
+    from tests.conversation_acceptance import content, picture_fixture
     from kid_agent.ui.window import App
-    from kid_agent.learn.turn import Evidence
+    from kid_agent.learn import wikimedia as web
+    from kid_agent.learn.turn import UNCHECKED
+    from tests.wiki_fixtures import PHASE, pages, wiki
     from kid_agent.ui import conversation as conversation_ui, learn as learn_ui
     counts = Counter()
     approved = []
@@ -51,11 +53,11 @@ def run():
         if 'search_topic' in names:
             counts['learn'] += 1
             if counts['learn'] == 1:
-                return '', [('search_topic', {'query':'lunar phases'}), ('picture_options', {'query':'Moon'})]
+                return '', [('search_topic', {'query':'lunar phases', 'visual_focus':'Moon phases'})]
             if counts['learn'] == 2:
-                return '', [('choose_picture', {'id':'moon'})]
-            if counts['learn'] == 3:
                 return '# Moon phases\n**Sunlight** lights half the Moon at a time [1]. What might a full Moon look like?', []
+            if counts['learn'] == 4:
+                return '', [('search_topic', {'query':'Mars surface'})]
             return 'It looks **round** [9]. What else might you notice?', []
         if 'offer_plan' in names:
             counts['planner'] += 1
@@ -80,14 +82,13 @@ def run():
         scope.enter_context(patch.dict(os.environ, {k: str(temp / v) for k,v in
             [('HOME','home'), ('XDG_CONFIG_HOME','config'), ('XDG_DATA_HOME','data'), ('XDG_CACHE_HOME','cache'), ('XDG_STATE_HOME','state')]} |
             {'PI_CODING_AGENT_DIR':str(source)}))
-        scope.enter_context(patch.object(learn_ui, 'Evidence', lambda enabled, question: Evidence(enabled, question, lambda query: [
-            {'title':'NASA: the Moon', 'url':'https://science.nasa.gov/moon/', 'snippet':'Sunlight lights half the Moon.'}])))
+        scope.enter_context(patch.object(web, 'api', side_effect=lambda _, p, *_a: pages(wiki(PHASE)) if p['gsrsearch'] == 'lunar phases' else pages()))
         (temp / 'home').mkdir()
-        def fixture_picture(item):
-            if item['id'] == 'moon':
-                return pixbuf(400, 210)
-            raise OSError('fixture picture unavailable')
-        scope.enter_context(patch.object(learn_ui, 'fetch', fixture_picture))
+        def fixture_picture(context, seen, allowed):
+            if context.lookups[0].visual_focus == 'Moon phases' and allowed():
+                return picture_fixture('moon')
+            return None
+        scope.enter_context(patch.object(learn_ui, 'find_picture', fixture_picture))
         worker_render, release_worker = Event(), Event()
         parse = conversation_ui.parts
         def delay_worker(answer):
@@ -97,7 +98,8 @@ def run():
             return parse(answer)
         scope.enter_context(patch.object(conversation_ui, 'parts', delay_worker))
         scope.callback(release_worker.set)
-        Preferences(age=10, online=True, tavily=True, tutor=MODEL, planner=MODEL, builder=MODEL, eligible_models=(MODEL,)).save()
+        Preferences(age=10, online=True, wikipedia='articles-and-pictures', tutor=MODEL, planner=MODEL, builder=MODEL,
+                    eligible_models=(MODEL,)).save()
         app = App()
         app.set_application_id('com.mcglaw.KidAgent.GuiFixture')
         app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
@@ -133,11 +135,13 @@ def run():
                 learn.send()
                 jump(1)
             elif stage == 1 and learn.references.get_visible():
+                if 'Picture:' not in learn.reference_list.get_last_child().get_label():
+                    return True
                 frame = learn.picture_area.get_first_child()
                 if not frame.has_css_class('conversation-photo') or not frame.get_width():
                     return True
                 assert '[1]' not in content(learn)
-                assert 'NASA: the Moon' in learn.reference_list.get_first_child().get_label()
+                assert 'Lunar phase' in learn.reference_list.get_first_child().get_label()
                 picture = frame.get_last_child()
                 assert (frame.get_width(), frame.get_height()) == (215, 215)
                 assert (picture.get_width(), picture.get_height()) == (215, 215)
@@ -145,31 +149,33 @@ def run():
                 assert learn.picture_area.get_last_child().get_label() == picture.get_alternative_text()
                 credit = learn.reference_list.get_last_child()
                 assert credit.get_selectable()
-                assert all(piece in credit.get_label() for piece in ('Picture:', 'NASA', '·', 'https://'))
+                assert all(piece in credit.get_label() for piece in ('Picture:', 'https://commons.wikimedia.org/wiki/File:moon.png', 'Fixture Artist'))
                 learn.entry.set_text('Only a draft')
                 initial_pid = learn.pid
                 learn.stack.set_visible_child_name('pi')
                 assert not learn.terminal.get_input_enabled()
                 learn.stack.set_visible_child_name('answer')
-                assert learn.entry.get_text() == 'Only a draft' and learn.pid == initial_pid and counts['learn'] == 3
+                assert learn.entry.get_text() == 'Only a draft' and learn.pid == initial_pid and counts['learn'] == 2
                 learn.entry.set_text('What about a crescent?')
                 learn.send()
                 jump(2)
             elif stage == 2 and 'What else might you notice?' in content(learn):
                 assert all(old not in content(learn) for old in ('[9]', 'Moon phases', 'Sources returned'))
-                assert not learn.picture_area.get_visible()
+                assert learn.picture_area.get_first_child() is None and learn.answer_note.get_label() == UNCHECKED
                 w.learn.reset()
                 assert not learn.picture_area.get_visible() and learn.pid is None
                 learn.entry.set_text('Why is Mars red?')
                 learn.send()
                 jump(3)
             elif stage == 3 and 'What else might you notice?' in content(learn):
-                if learn.picture_area.get_first_child().get_label() != 'The picture couldn’t load.':
+                if w.learn.picture_cancel is not None:
                     return True
+                assert learn.picture_area.get_first_child() is None and learn.answer_note.get_visible()
                 learn.reset_button.emit('clicked')
                 assert w.get_visible_dialog() is None and not learn.picture_area.get_visible()
                 w.stack.set_visible_child_name('play')
-                assert not learn.reset_button.get_mapped()
+                jump(3.05)
+            elif stage == 3.05 and not learn.reset_button.get_mapped():
                 w.play.hint(starter)
                 jump(3.1)
             elif stage == 3.1:

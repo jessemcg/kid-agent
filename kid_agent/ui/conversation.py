@@ -6,7 +6,7 @@ import signal
 from typing import Callable
 from uuid import uuid4
 
-from gi.repository import Adw, Gio, GLib, Gtk, Pango, Vte
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
 from .common import ask, background, button, clear, conversation_layout, flow_add, scrolled, text, vbox
@@ -48,6 +48,53 @@ class AnswerText(Gtk.TextView):
         return False
 
 
+class ReadOnlyTerminal(Vte.Terminal):
+    def __init__(self):
+        super().__init__(hexpand=True, vexpand=True, input_enabled=False, focusable=True,
+                         allow_hyperlink=False, scrollback_lines=2500)
+        self.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
+                             ['Read-only Pi terminal', 'Select text and press Control+C to copy.'])
+
+        actions = Gio.SimpleActionGroup()
+        copy = Gio.SimpleAction.new('copy', None)
+        copy.connect('activate', self._copy_selection)
+        copy.set_enabled(False)
+        self.connect('selection-changed', lambda terminal: copy.set_enabled(terminal.get_has_selection()))
+        actions.add_action(copy)
+        select_all = Gio.SimpleAction.new('select-all', None)
+        select_all.connect('activate', lambda *_: self.select_all())
+        actions.add_action(select_all)
+        self.insert_action_group('pi-output', actions)
+
+        menu = Gio.Menu()
+        menu.append('Copy', 'pi-output.copy')
+        menu.append('Select All', 'pi-output.select-all')
+        self.set_context_menu_model(menu)
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect('key-pressed', self._key_pressed)
+        self.add_controller(keys)
+
+    def _copy_selection(self, *_):
+        if selection := self.get_text_selected(Vte.Format.TEXT):
+            self.get_clipboard().set(selection)
+
+    def _key_pressed(self, _controller, key, _code, state):
+        mods = state & Gtk.accelerator_get_default_mod_mask()
+        ctrl, shift = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+        if Gdk.keyval_to_lower(key) == Gdk.KEY_c and mods in (ctrl, ctrl | shift):
+            self.activate_action('pi-output.copy', None)
+        elif key == Gdk.KEY_a and mods == ctrl:
+            self.activate_action('pi-output.select-all', None)
+        elif key in (Gdk.KEY_Tab, Gdk.KEY_KP_Tab, Gdk.KEY_ISO_Left_Tab) and mods in (0, shift):
+            # VTE consumes Tab even in read-only mode. Move GTK focus instead.
+            if root := self.get_root():
+                backward = key == Gdk.KEY_ISO_Left_Tab or mods == shift
+                root.emit('move-focus', Gtk.DirectionType.TAB_BACKWARD if backward else Gtk.DirectionType.TAB_FORWARD)
+        elif key in (Gdk.KEY_Escape, Gdk.KEY_Menu) or (key == Gdk.KEY_F10 and mods == shift):
+            return False  # Let GTK dismiss popovers and VTE open its context menu.
+        return True  # No typing or paste shortcuts; VTE input stays disabled for all other paths.
+
+
 @dataclass(eq=False, frozen=True)
 class Presentation:
     question: str | None
@@ -56,12 +103,15 @@ class Presentation:
 
 
 class Conversation:
-    def __init__(self, window, submit, reset, *, initial, followup, reset_label, heading=None, context=None, explore=False):
+    def __init__(self, window, submit, reset, *, initial, followup, reset_label,
+                 page_title=None, heading=None, context=None, explore=False):
         self.window, self.submit_callback, self.reset_callback = window, submit, reset
         self.initial, self.followup = initial, followup
         self.explore, self.compact, self.read_position = explore, False, 0
         box = self.box = vbox(7)
-        self.widget = conversation_layout(box)
+        self.widget = conversation_layout(box, has_page_title=page_title is not None)
+        if page_title is not None:
+            box.append(page_title)
         self.stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         self.tabs = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START)
         if explore:
@@ -82,6 +132,9 @@ class Conversation:
         self.card.set_valign(Gtk.Align.START)
         self.card.set_hexpand(True)
         self.card.append(self.answer)
+        self.answer_note = text('', 'dim-label')
+        self.answer_note.set_visible(False)
+        self.card.append(self.answer_note)
         self.references = Gtk.MenuButton(label='References', halign=Gtk.Align.START,
                                          always_show_arrow=False, visible=False)
         self.references.add_css_class('reference-pill')
@@ -110,6 +163,8 @@ class Conversation:
         self.references.set_popover(self.reference_popover)
         self.card.append(self.references)
         self.sources = ()
+        self.picture_reference = None
+        self.picture_reserved = self.narrow_picture = False
         self.answer_area = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         self.answer_area.append(self.card)
         self.picture_area = vbox(6)
@@ -187,7 +242,7 @@ class Conversation:
         self.show_terminal_placeholder()
         self.empty_answer()
         self.set_choices(())
-        self._set_picture()
+        self.clear_picture()
         self.update()
 
     @property
@@ -197,6 +252,7 @@ class Conversation:
     def empty_answer(self):
         self.answer.get_buffer().set_text('Your conversation will appear here.')
         self.answer.add_css_class('dim-label')
+        self.answer_note.set_visible(False)
         if self.explore:
             self.answer_area.set_visible(False)
 
@@ -207,8 +263,15 @@ class Conversation:
         self.terminal_area.append(desc)
 
     def narrow(self, value):
+        self.narrow_picture = value
         self.answer_area.set_orientation(Gtk.Orientation.VERTICAL if value else Gtk.Orientation.HORIZONTAL)
-        self.picture_area.set_size_request(-1 if value else PHOTO_SIZE, -1)
+        self._picture_layout()
+
+    def _picture_layout(self):
+        has_picture = self.picture_area.get_first_child() is not None
+        wide = not self.narrow_picture
+        self.picture_area.set_size_request(PHOTO_SIZE if wide else -1, -1)
+        self.picture_area.set_visible(has_picture or (wide and self.picture_reserved))
 
     def set_compact(self, compact):
         if not self.explore or compact == self.compact:
@@ -314,7 +377,8 @@ class Conversation:
         buf.place_cursor(buf.get_start_iter())
         return buf
 
-    def render(self, turn, answer, *, sources=(), status='', choices=(), photo=None, on_ready=None, prepare_answer=None):
+    def render(self, turn, answer, *, sources=(), status='', choices=(), on_ready=None, prepare_answer=None,
+               unchecked_note='', picture_job=None):
         if turn is not self.active:
             return
         self.status.set_label('Putting the answer together…')
@@ -342,83 +406,107 @@ class Conversation:
             except Exception:
                 self.fail(turn, 'render')
                 return
-            self._present(turn, buf, sources=sources, status=status, choices=labels, photo=photo, on_ready=on_ready)
+            rows = sources() if callable(sources) else sources
+            start_picture = picture_job(''.join(line for line, _ in spans)) if picture_job else None
+            self._present(turn, buf, sources=rows, status=status, choices=labels, on_ready=on_ready,
+                          note='' if rows else unchecked_note, start_picture=start_picture)
 
         background(prepare, display)
 
-    def _present(self, turn, buf, *, sources=(), status='', choices=(), photo=None, on_ready=None):
+    def _present(self, turn, buf, *, sources=(), status='', choices=(), on_ready=None, note='', start_picture=None):
         self.answer.set_buffer(buf)
         self.answer.remove_css_class('dim-label')
         self.answer_area.set_visible(True)
         self.displayed, self.active = turn, None
         self.set_choices(choices)
         self.reference_popover.popdown()
+        self.clear_picture(reserve=start_picture is not None)
+        clear(self.reference_list)
         self.sources = sources
-        self._set_picture(notice=photo)
+        for source in sources:
+            self._reference(f"{source['title']}\n{source['url']}")
+        self.references.set_visible(bool(sources))
+        self.answer_note.set_label(note)
+        self.answer_note.set_visible(bool(note))
         self.status.set_label(status)
         if on_ready:
             on_ready()
         self.stack.set_visible_child_name('answer')
         self.update()
         self._read_from_start(turn)
+        if start_picture is not None:
+            start_picture()
 
     def _read_from_start(self, turn):
         adjustment = self.answer_scroll.get_vadjustment()
         adjustment.set_value(0)
         self.read_position += 1
         position = self.read_position
-        # Wait for the newly visible reader to allocate before using the card's position.
+        frames = 0
+        # A new wrapped buffer can need another allocation before the reader
+        # has a scroll range. Don't chase layouts or a reader who has moved.
         def after_layout():
+            nonlocal frames
             if (position == self.read_position and turn is self.displayed and not self.busy
-                    and self.stack.get_visible_child_name() == 'answer'):
+                    and self.stack.get_visible_child_name() == 'answer' and adjustment.get_value() == 0):
                 ok, bounds = self.card.compute_bounds(self.reading)
                 if ok:
-                    adjustment.set_value(bounds.get_y())
+                    target = bounds.get_y()
+                    if frames < 4 and target > adjustment.get_upper() - adjustment.get_page_size():
+                        frames += 1
+                        self.reading.add_tick_callback(frame)
+                    else:
+                        adjustment.set_value(target)
             return False
         def frame(*_):
             GLib.idle_add(after_layout)
             return False
         self.reading.add_tick_callback(frame)
 
-    def show_picture(self, turn, item, pixbuf):
-        if turn is self.displayed:
-            self._set_picture(item if pixbuf else None, pixbuf, notice='The picture couldn’t load.' if not pixbuf else None)
+    def show_picture(self, turn, item, pixbuf, *, on_display=None):
+        if (turn is None or turn is not self.displayed or self.busy or self.closed or pixbuf is None
+                or self.picture_area.get_first_child() is not None):
+            return False
+        frame = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN)
+        frame.add_css_class('conversation-photo')
+        frame.set_child(Gtk.Box(width_request=PHOTO_SIZE, height_request=PHOTO_SIZE))
+        pic = Gtk.Picture.new_for_pixbuf(pixbuf)
+        pic.set_alternative_text(item['alt'])
+        pic.set_content_fit(Gtk.ContentFit.CONTAIN if item.get('diagram') else Gtk.ContentFit.COVER)
+        pic.set_can_shrink(True)
+        frame.add_overlay(pic)
+        frame.set_measure_overlay(pic, False)
+        if on_display is not None:
+            def mapped(widget):
+                widget.disconnect(signal_id)
+                on_display()
+            signal_id = pic.connect('map', mapped)
+        self.picture_area.append(frame)
+        self.picture_area.append(self._credit(item.get('caption', item['alt'])))
+        self._picture_layout()
+        if item.get('source'):
+            credit = ' · '.join(item[key] for key in ('credit', 'license') if item.get(key))
+            self.picture_reference = self._reference('\n'.join(filter(None, (f"Picture: {item.get('title', item['alt'])}",
+                                                       credit, item.get('license_url'), item['source']))))
+            self.references.set_visible(True)
+        return True
 
-    def _set_picture(self, item=None, pixbuf=None, notice=None):
+    def _reference(self, value):
+        label = text(value)
+        label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_selectable(True)
+        self.reference_list.append(label)
+        return label
+
+    def clear_picture(self, *, reserve=False):
         clear(self.picture_area)
-        self.picture_area.set_visible(bool(item or notice))
-        has_picture = bool(item and pixbuf)
-        self.picture_area.set_halign(Gtk.Align.END if has_picture else Gtk.Align.FILL)
-        if has_picture:
-            # Fill the right column on wide layouts; keep the same square and
-            # right edge when the image stacks below the answer on narrow ones.
-            frame = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN)
-            frame.add_css_class('conversation-photo')
-            frame.set_child(Gtk.Box(width_request=PHOTO_SIZE, height_request=PHOTO_SIZE))
-            pic = Gtk.Picture.new_for_pixbuf(pixbuf)
-            pic.set_alternative_text(item['alt'])
-            pic.set_content_fit(Gtk.ContentFit.COVER)
-            pic.set_can_shrink(True)
-            frame.add_overlay(pic)
-            frame.set_measure_overlay(pic, False)
-            self.picture_area.append(frame)
-            self.picture_area.append(self._credit(item['alt']))
-
-        elif notice:
-            self.picture_area.append(self._credit(notice, 'dim-label'))
-        clear(self.reference_list)
-        entries = [f"{s['title']}\n{s['url']}" for s in self.sources]
-        if item and pixbuf:
-            credit = f"Picture: {item['alt']}\n{item['credit']} · {item['license']}"
-            if item.get('license_url'):
-                credit += f"\n{item['license_url']}"
-            entries.append(f"{credit}\n{item['source']}")
-        for entry in entries:
-            label = text(entry)
-            label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            label.set_selectable(True)
-            self.reference_list.append(label)
-        self.references.set_visible(bool(entries))
+        self.picture_area.set_halign(Gtk.Align.END)
+        self.picture_reserved = reserve
+        self._picture_layout()
+        if self.picture_reference is not None:
+            self.reference_list.remove(self.picture_reference)
+            self.picture_reference = None
+        self.references.set_visible(bool(self.sources))
 
     @staticmethod
     def _credit(value, style=None):
@@ -453,15 +541,9 @@ class Conversation:
 
     def _terminal_start(self, stamp, bridge):
         clear(self.terminal_area)
-        terminal = Vte.Terminal(hexpand=True, vexpand=True, input_enabled=False, focusable=False, scrollback_lines=2500)
+        terminal = ReadOnlyTerminal()
         terminal.set_size(29, 5)  # Minimum starting grid, not the window's reading height.
         terminal.set_scroll_on_output(False)
-        terminal.update_property([Gtk.AccessibleProperty.LABEL], ['Read-only Pi terminal'])
-        # No hyperlinks, context menu, drag/drop, paste shortcuts, or PTY input.
-        terminal.set_allow_hyperlink(False)
-        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.connect('key-pressed', lambda *_: True)
-        terminal.add_controller(keys)
         self.terminal_area.append(scrolled(terminal))  # VTE supplies the scrollback adjustment; GTK shows overflow only.
         # VTE paints its own canvas; CSS on the rounded card alone isn't enough.
         def apply_colors(widget, *_):
@@ -640,7 +722,8 @@ class Conversation:
         self.set_choices(())
         self.reference_popover.popdown()
         self.sources = ()
-        self._set_picture()
+        self.clear_picture()
+        clear(self.reference_list)
         self.update()
         if not self.explore:
             self.entry.grab_focus()

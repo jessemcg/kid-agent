@@ -1,26 +1,29 @@
-"""Child-facing bounded topic search over the pinned trusted MCP adapter."""
-import ipaddress
-import json
-import os
-from pathlib import Path
+"""Screen public subjects and deliver at most one English Wikipedia article."""
+from dataclasses import dataclass
+from html.parser import HTMLParser
 import re
-import selectors
-import shutil
-import signal
-import subprocess
-import time
-from urllib.parse import urlsplit
+from time import monotonic
 
-from ..agent.pi import trusted_agent
-from ..paths import run_dir, xdg
+from . import wikimedia as web
 
-VERSION = '0.48.0'
-MAX = 128 * 1024
+# Also shared by Learn, Play, Create and the suggestion filter. Keep this
+# question screen separate from the stricter rules for outgoing public topics.
 SENSITIVE = re.compile(r'\b(?:suicide|kill myself|self.harm|porn|nudes?|sex|sexual|rape|gore|murder|shooting|bomb|terror|explosive|drug|fentanyl|my (?:full )?name|my (?:school|teacher|address|phone|password|mom|dad)|i am \d{1,2}|i live|i go to|abuse|credit card|address|phone number|password|social security|home alone)\b', re.I)
 PRIVATE = re.compile(r'@|https?://|www\.|\d{3}[- ().]+\d{3}|[\x00-\x1f\x7f]')
+UNSUITABLE = re.compile(r'\b(?:nsfw|nudity|naked|pornograph\w*|erotic|fetish|lingerie|pinup|blood(?:y)?|corpse|cadaver|'
+                        r'mutilat\w*|behead\w*|execution|dissection|graphic violence|sexually explicit)\b', re.I)
+_STOP = frozenset('a an and are as at be by can for from in into is it its of on or the to under with about '
+                  'photo photos photograph picture image diagram illustration drawing view shows showing visible '
+                  'does do how what why which when where who works this that these those'.split())
+_QUESTION_START = re.compile(r'^(?:what|why|how|where|who|when|which|please|tell me|explain|can you|could you|'
+                             r'do(?:es)? (?:a|an|the|you)|(?:is|are) (?:a|an|the|there))\b', re.I)
 
 
 class SearchError(ValueError):
+    pass
+
+
+class SearchThrottled(SearchError):
     pass
 
 
@@ -28,169 +31,127 @@ def sensitive(text):
     return bool(SENSITIVE.search(text) or PRIVATE.search(text))
 
 
+def unsuitable(text):
+    # The harmless astronomical term appears in the lead of Lunar eclipse.
+    return sensitive(text) or bool(UNSUITABLE.search(re.sub(r'\bblood moons?\b', 'lunar eclipse', text, flags=re.I)))
+
+
 def topic(query):
-    if not isinstance(query, str) or not 3 <= len(query) <= 120 or not re.fullmatch(r"[\w .,?'’()–-]+", query) or sensitive(query) or re.search(r'\d{3,}', query):
-        raise SearchError('That topic is not sent to search. Ask a trusted adult if it is personal or sensitive.')
-    return ' '.join(query.split())
+    if (isinstance(query, str) and 3 <= len(query) <= 120 and not unsuitable(query)
+            and re.fullmatch(r"[\w ’'–-]+", query) and not re.search(r'\d{3,}|_', query)):
+        query = ' '.join(query.split())
+        if (3 <= len(query) and len(query.split()) <= 10 and words(query) and not _QUESTION_START.search(query)
+                and not re.search(r'\b(?:my|me|our|we|us|i)\b', query, re.I)):
+            return query
+    raise SearchError('Use a short public topic, not a whole question or private details.')
 
 
-def installed():
-    paths = [xdg('DATA', '.local/share') / 'kid-agent-tools/search/node_modules/.bin/pi-web-access-mcp',
-             trusted_agent() / 'npm/node_modules/.bin/pi-web-access-mcp',
-             Path.home() / '.pi/agent/npm/node_modules/.bin/pi-web-access-mcp']
-    found = shutil.which('pi-web-access-mcp')
-    if found:
-        paths.append(Path(found))
-    for path in paths:
-        if not path.is_file():
+def word_sequence(value):
+    result = []
+    for word in re.findall(r'[^\W\d_]{2,}', value.casefold()):
+        if word in _STOP:
             continue
-        path = path.resolve()
-        try:
-            meta = json.loads((path.parent.parent / 'package.json').read_bytes())
-            if meta['name'] == 'pi-web-access' and meta['version'] == VERSION:
-                return path
-        except (OSError, KeyError, ValueError):
-            continue
-    raise SearchError(f'Tavily adapter is missing. Install Pi Web Access {VERSION} explicitly; see Installation & Updates.')
+        if len(word) > 3 and word.endswith('s') and not word.endswith(('ss', 'us', 'is')):
+            word = word[:-1]
+        if word.startswith('germinat'):
+            word = 'germinate'
+        result.append('moon' if word == 'lunar' else word)
+    return result
 
 
-class Client:
-    def __init__(self, program, cwd, env):
-        node = shutil.which('node')
-        if not node:
-            raise SearchError('Node.js is missing; offline Play still works.')
-        self.p = subprocess.Popen([node, str(program)], cwd=cwd, env=env, start_new_session=True,
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
-        self.seq, self.buffer = 0, bytearray()
-        self.deadline = time.monotonic() + 28
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        try:
-            os.killpg(self.p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        self.p.wait(timeout=3)
-        self.p.stdin.close()
-        self.p.stdout.close()
-
-    def send(self, method, params=None, request=None):
-        message = {'jsonrpc': '2.0', 'method': method}
-        if params is not None:
-            message['params'] = params
-        if request is not None:
-            message['id'] = request
-        self.p.stdin.write(json.dumps(message).encode() + b'\n')
-
-    def request(self, method, params):
-        self.seq += 1
-        self.send(method, params, self.seq)
-        with selectors.DefaultSelector() as sel:
-            sel.register(self.p.stdout, selectors.EVENT_READ)
-            for _ in range(20):
-                while b'\n' not in self.buffer:
-                    remaining = self.deadline - time.monotonic()
-                    if remaining <= 0 or not sel.select(remaining):
-                        raise SearchError('Tavily search timed out.')
-                    part = self.p.stdout.read(8192)
-                    if not part or len(self.buffer) + len(part) > MAX:
-                        raise SearchError('Tavily adapter did not return a bounded response.')
-                    self.buffer.extend(part)
-                end = self.buffer.index(10)
-                response = json.loads(self.buffer[:end])
-                del self.buffer[:end+1]
-                if response.get('id') == self.seq:
-                    if 'error' in response:
-                        raise SearchError('Tavily adapter rejected the request.')
-                    return response['result']
-        raise SearchError('Tavily adapter sent too many unrelated messages.')
+def words(value):
+    return frozenset(word_sequence(value))
 
 
-def as_text(result):
-    content = result.get('content')
-    if not isinstance(content, list) or len(content) != 1 or content[0].get('type') != 'text' or not isinstance(content[0].get('text'), str):
-        raise SearchError('Unrecognized Tavily adapter response.')
-    text = content[0]['text']
-    lower = text.lower()
-    if result.get('isError') or re.search(r'(?im)^\*\*error|^tavily (?:search failed|api error|api key)', text):
-        if any(x in lower for x in ('quota', 'rate limit', '429', '432', '433', 'credits', 'usage limit')):
-            raise SearchError('Tavily quota or rate limit reached.')
-        if any(x in lower for x in ('api key', '401', '403', 'unauthorized', 'credential')):
-            raise SearchError('Tavily credentials are missing or not accepted.')
-        if 'timeout' in lower or 'timed out' in lower:
-            raise SearchError('Tavily search timed out.')
-        raise SearchError('Tavily search failed.')
-    return text
+class _PlainText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.hidden = None
+
+    def handle_starttag(self, tag, _attrs):
+        if self.hidden:
+            return
+        if tag in ('script', 'style', 'template'):
+            self.hidden = tag
+        elif tag in ('p', 'br', 'div', 'li', 'tr'):
+            self.parts.append(' ')
+
+    def handle_endtag(self, tag):
+        if self.hidden == tag:
+            self.hidden = None
+        elif not self.hidden and tag in ('p', 'div', 'li', 'tr'):
+            self.parts.append(' ')
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
 
 
-def allowed_url(raw):
-    try:
-        url = urlsplit(raw)
-        if (url.scheme not in ('https', 'http') or not url.hostname or url.username or url.password or url.port not in (80, 443, None)
-                or not re.fullmatch(r'[a-z0-9.-]+', url.hostname) or '.' not in url.hostname or url.hostname.endswith(('.local', '.localhost', '.internal'))):
-            return False
-        try:
-            ipaddress.ip_address(url.hostname)
-        except ValueError:
-            return True
-    except ValueError:
-        pass
-    return False
+def plain(value, cap):
+    if not isinstance(value, str):
+        return ''
+    parser = _PlainText()
+    parser.feed(value[:cap * 12])
+    parser.close()
+    return ' '.join(''.join(c if c.isprintable() else ' ' for c in ''.join(parser.parts)).split())[:cap].strip()
 
 
-def parse(text, full, query):
-    head, sep, parts = full.partition('\n### ')
-    found = re.search(r'(?m)^\*\*Provider:\*\* tavily\s*$', head)
-    if not found or not head.startswith(f'## Results for: "{query}"\n'):
-        raise SearchError('Unrecognized Tavily source format.')
-    if not sep:
-        return []
-    records = []
-    for row in parts.split('\n### '):
-        title, _, rest = row.partition('\n')
-        url, _, snippet = rest.partition('\n')
-        url = url.strip()
-        if not allowed_url(url) or not 1 <= len(title) <= 220 or len(url) > 1500:
-            raise SearchError('Tavily did not return valid source entries.')
-        # Match the displayed adapter source entries against the retrieved data, not the summary.
-        if not re.search(r'(?m)^\s*' + re.escape(url) + r'\s*$', text):
-            raise SearchError('Tavily source references did not agree.')
-        snippet = ' '.join(snippet.strip().split())[:700]
-        if snippet and not sensitive(title + ' ' + snippet):
-            records.append({'title': title, 'url': url, 'snippet': snippet})
-    if len(parts.split('\n### ')) > 5:
-        raise SearchError('Tavily returned too many source entries.')
-    return records
+@dataclass(frozen=True)
+class Article:
+    page_id: int
+    title: str
+    url: str
+    excerpt: str
+    match: str = ''
 
 
-def search(query, *, program=None, environment=None):
+def _rank(row):
+    value = row.get('index')
+    return value if type(value) is int and 1 <= value <= 3 else 4
+
+
+def _article(row, wanted):
+    page_id = row.get('pageid')
+    if (not web.page_id(page_id) or row.get('ns') != 0 or 'missing' in row or 'invalid' in row
+            or (isinstance(props := row.get('pageprops'), dict) and 'disambiguation' in props)):
+        return None
+    url = web.https_url(row.get('canonicalurl'), {web.WIKIPEDIA})
+    title = plain(row.get('title'), 220)
+    intro = plain(row.get('extract'), 930)
+    if not url or not url.path.startswith('/wiki/') or url.query or not title or unsuitable(title) or unsuitable(intro):
+        return None
+    snippet = plain(row.get('snippet'), 350)
+    section = plain(row.get('sectionsnippet') or row.get('sectiontitle'), 180)
+    if unsuitable(snippet):
+        snippet = ''
+    if unsuitable(section):
+        section = ''
+    # A snippet alone is not a relevance signal when the title and intro are
+    # available: arbitrary mentions in unrelated pages are common search hits.
+    core = words(f'{title} {intro or snippet}')
+    if len(wanted & core) < max(min(2, len(wanted)), (len(wanted) + 1) // 2) or not (intro or snippet):
+        return None
+    match = ' · '.join(part for part in (section, snippet) if part and part.casefold() not in intro.casefold())
+    excerpt = (intro + ('\nSearch match: ' + match if match and intro else ''))[:1200].strip() if intro else snippet[:1200]
+    return Article(page_id, title, url.geturl(), excerpt, match)
+
+
+def search(query, *, deadline=None, allowed=lambda: True):
     query = topic(query)
-    source = environment if environment is not None else os.environ
-    allowed = {'PATH', 'HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'LANG', 'LC_ALL', 'PI_CODING_AGENT_DIR',
-               'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'SSL_CERT_FILE'}
-    env = {k: v for k, v in source.items() if k in allowed or k.startswith('TAVILY_')}
-    with run_dir('search') as cwd:
-        try:
-            with Client(program or installed(), cwd, env) as client:
-                client.request('initialize', {'protocolVersion': '2024-11-05', 'capabilities': {},
-                                              'clientInfo': {'name': 'kid-agent', 'version': '0.1'}})
-                client.send('notifications/initialized')
-                result = client.request('tools/call', {'name': 'web_search', 'arguments': {
-                    'query': query, 'numResults': 5, 'includeContent': False, 'provider': 'tavily'}})
-                text = as_text(result)
-                if not re.search(r'(?im)^\*\*Provider:\*\* tavily\s*$', text):
-                    raise SearchError('Tavily was not confirmed as the search provider.')
-                if 'No results found.' in text or 'No sources returned.' in text:
-                    return []
-                ref = re.search(r'(?m)^Full search results are stored as responseId "([a-zA-Z0-9_-]{6,70})"\.', text)
-                if not ref:
-                    raise SearchError('Unrecognized Tavily response ID format.')
-                full = as_text(client.request('tools/call', {'name': 'get_search_content', 'arguments': {
-                    'responseId': ref[1], 'queryIndex': 0, 'offset': 0, 'limit': 14000}}))
-                return parse(text, full, query)
-        except SearchError:
-            raise
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise SearchError('Tavily adapter could not be used or returned an unrecognized format.') from exc
+    deadline = min(deadline if deadline is not None else float('inf'), monotonic() + 8)
+    try:
+        data = web.api(web.WIKIPEDIA, dict(generator='search', gsrsearch=query, gsrnamespace=0, gsrlimit=3,
+                       gsrprop='snippet|sectionsnippet|sectiontitle', prop='info|pageprops|extracts', inprop='url',
+                       redirects=1, ppprop='disambiguation', exintro=1, explaintext=1, exlimit=3, exchars=930), deadline, allowed)
+        wanted = words(query)
+        for row in sorted(web.pages(data), key=_rank)[:3]:
+            if (article := _article(row, wanted)) is not None:
+                return article if allowed() and monotonic() < deadline else None
+        return None
+    except web.Throttled as exc:
+        raise SearchThrottled('Wikipedia is temporarily throttled.') from exc
+    except TimeoutError as exc:
+        raise SearchError('Wikipedia lookup timed out.') from exc
+    except (*web.NETWORK_ERRORS, TypeError) as exc:
+        raise SearchError('Wikipedia lookup could not be completed.') from exc

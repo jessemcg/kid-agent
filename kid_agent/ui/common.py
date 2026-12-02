@@ -1,8 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix='kid-io')
+PAGE_TOP_INSET = 22
 
 
 def background(function, done):
@@ -40,6 +41,17 @@ def text(value='', style=None):
     return label
 
 
+def view_title(view):
+    label = text({'learn': 'What are you curious about?',
+                  'play': 'Pick a game.',
+                  'create': 'Make your own game.'}[view], 'title-1')
+    label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    label.set_accessible_role(Gtk.AccessibleRole.HEADING)
+    label.add_css_class('view-title')
+    label.add_css_class(f'{view}-title')
+    return label
+
+
 def icon(name, size):
     image = Gtk.Image.new_from_icon_name(name)
     image.set_pixel_size(size)
@@ -55,7 +67,7 @@ def scrolled(child):
 
 
 def section(child):
-    child.set_margin_top(22)
+    child.set_margin_top(PAGE_TOP_INSET)
     child.set_margin_bottom(22)
     child.set_margin_start(18)
     child.set_margin_end(18)
@@ -63,11 +75,11 @@ def section(child):
     return scrolled(clamp)
 
 
-def conversation_layout(child):
+def conversation_layout(child, *, has_page_title=False):
     """Clamp a conversation without putting its composer in a scroller."""
     child.set_margin_start(14)
     child.set_margin_end(14)
-    child.set_margin_top(8)
+    child.set_margin_top(PAGE_TOP_INSET if has_page_title else 8)
     child.set_margin_bottom(8)
     return Adw.Clamp(maximum_size=880, tightening_threshold=670, vexpand=True, child=child)
 

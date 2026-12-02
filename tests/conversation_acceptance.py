@@ -17,8 +17,12 @@ from tests.local_provider import MODEL, PLAIN_MODEL, provider
 
 modules()
 gi.require_version('GdkPixbuf', '2.0')
-from gi.repository import Adw, GdkPixbuf, Gio, GLib, Gtk, Vte
-from kid_agent.learn.turn import Evidence
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Vte
+from kid_agent.learn import wikimedia as web
+from kid_agent.learn.pictures import Picture
+from kid_agent.learn.suggestions import THEMES
+from kid_agent.learn.turn import UNCHECKED
+from tests.wiki_fixtures import ECLIPSE, PHASE, commons, pages, raster, wiki
 from kid_agent.ui import conversation as ui, learn as learn_ui
 from kid_agent.ui.window import App, Window
 
@@ -35,6 +39,20 @@ LONG_ANSWER = '\n\n'.join(['A crescent is the part of the lit side we see. ' * 3
 def content(conv):
     buf = conv.answer.get_buffer()
     return buf.get_text(*buf.get_bounds(), False)
+
+
+def descendants(widget):
+    child = widget.get_first_child()
+    while child:
+        yield child
+        yield from descendants(child)
+        child = child.get_next_sibling()
+
+
+def picture_fixture(identity, title='A fixture image', size=(440, 210)):
+    return Picture({'alt': title, 'title': title + '.png', 'source': f'https://commons.wikimedia.org/wiki/File:{identity}.png',
+                    'credit': 'Fixture Artist', 'license': 'CC BY 4.0', 'license_url': 'https://creativecommons.org/licenses/by/4.0/'},
+                   pixbuf(*size), frozenset({identity}))
 
 
 def pixbuf(width, height):
@@ -77,10 +95,11 @@ class ConversationAcceptance(unittest.TestCase):
             sleep(.01)
         self.fail(message or self.learn.status.get_label() or 'GTK condition timed out')
 
-    def fixture(self, reply, model=MODEL, **options):
+    def fixture(self, reply, model=MODEL, *, mode='articles', **options):
         source, requests = self.scope.enter_context(provider(reply, **options))
         self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
-        self.window.set_preferences(Preferences(online=True, tavily=True, tutor=model, eligible_models=(model,),
+        self.scope.enter_context(patch.object(web, 'api', return_value=pages()))
+        self.window.set_preferences(Preferences(online=True, wikipedia=mode, tutor=model, eligible_models=(model,),
                                                 tutor_thinking='medium' if model == MODEL else 'off'))
         return requests
 
@@ -94,26 +113,30 @@ class ConversationAcceptance(unittest.TestCase):
     def test_real_pi_reasoning_latest_answer_and_late_photo(self):
         def reply(body, seq):
             if seq == 1:
-                return '', [('search_topic', {'query': 'lunar phases'})]
+                return '', [('search_topic', {'query': 'lunar phases'}),
+                            ('search_topic', {'query': 'lunar eclipse', 'visual_focus': 'Earth shadow'})]
             return {2: ('# 🌙 Moon phases\n**Sunlight** reaches half the Moon [1].', []),
                     3: (LONG_ANSWER + ' [9]', []), 4: ('', [])}.get(seq, ('Do not publish after Stop.', []))
 
-        requests = self.fixture(reply, reasoning=True, reasoning_sample=SAMPLE, reasoning_delay=1.15)
-        self.scope.enter_context(patch.object(learn_ui, 'Evidence', lambda enabled, question: Evidence(enabled, question, lambda _: [
-            {'title': 'Fixture Moon source', 'url': 'https://example.org/moon', 'snippet': 'Sunlight reaches half the Moon.'}])))
+        requests = self.fixture(reply, reasoning=True, reasoning_sample=SAMPLE, reasoning_delay=1.15, mode='articles-and-pictures')
+        self.scope.enter_context(patch.object(web, 'api', side_effect=[pages(wiki(PHASE)), pages(wiki(ECLIPSE))]))
         fetch_started, release, fetched = Event(), Event(), Event()
-        def fetch(_):
+        stale = picture_fixture('stale-moon')
+        def fetch(*_, **_options):
             fetch_started.set()
             release.wait(20)
-            return pixbuf(440, 210)
-        self.scope.enter_context(patch.object(learn_ui, 'fetch', fetch))
+            return stale
+        self.scope.enter_context(patch.object(learn_ui, 'find_picture', fetch))
         self.scope.callback(release.set)
+        run_background = learn_ui.background
+        def observe(task, done):
+            def delivered(value, error):
+                done(value, error)
+                if value is stale:
+                    fetched.set()
+            run_background(task, delivered)
+        self.scope.enter_context(patch.object(learn_ui, 'background', observe))
         c = self.learn
-        show = c.show_picture
-        def observed(*args):
-            show(*args)
-            fetched.set()
-        self.scope.enter_context(patch.object(c, 'show_picture', observed))
 
         self.send(QUESTION)
         self.wait(lambda: c.terminal and SAMPLE in (c.terminal.get_text_format(Vte.Format.TEXT) or ''))
@@ -134,12 +157,14 @@ class ConversationAcceptance(unittest.TestCase):
         label = c.reference_list.get_first_child()
         self.wait(lambda: label.get_mapped() and label.get_width() >= 240,
                   'Reference text should have a readable allocated width in the open popup')
-        self.assertIn('https://example.org/moon', label.get_label())
+        self.assertIn(PHASE.url, label.get_label())
+        self.assertIn(ECLIPSE.url, label.get_next_sibling().get_label())
+        self.assertFalse(c.answer_note.get_visible())
         self.assertTrue(label.get_selectable())
         self.assertFalse(label.get_selection_bounds()[0])
         c.references.popdown()
         self.assertNotIn(SAMPLE, content(c))
-        self.assertEqual(c.picture_area.get_first_child().get_label(), 'Looking for a picture…')
+        self.assertIsNone(c.picture_area.get_first_child())
         c.entry.set_text('A draft')
         pid = c.pid
         c.stack.set_visible_child_name('pi')
@@ -159,6 +184,8 @@ class ConversationAcceptance(unittest.TestCase):
         for old in (QUESTION, 'Moon phases', 'Fixture Moon source', '[9]', SAMPLE):
             self.assertNotIn(old, content(c))
         self.assertFalse(c.picture_area.get_visible())
+        self.assertEqual(c.answer_note.get_label(), UNCHECKED)
+        self.assertTrue(c.answer_note.get_visible())
         scroll = c.answer_scroll.get_vadjustment()
         def at_new_card():
             ok, bounds = c.card.compute_bounds(c.reading)
@@ -170,7 +197,8 @@ class ConversationAcceptance(unittest.TestCase):
         self.wait(fetched.is_set)
         self.assertFalse(c.references.get_visible())
         self.assertEqual(c.stack.get_visible_child_name(), 'pi')
-        self.assertFalse(c.picture_area.get_visible())
+        self.assertIsNone(c.picture_area.get_first_child())
+        self.assertFalse(self.window.learn.seen_pictures)
         c.stack.set_visible_child_name('answer')
         self.assert_long_layout()
 
@@ -183,6 +211,53 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertFalse(c.spinner.get_spinning())
         self.assertEqual(c.choice_labels, choices)
         self.assertEqual(len(requests), 4)
+
+    def test_pi_session_copies_selection_without_accepting_input(self):
+        requests = self.fixture(lambda *_: ('Fixture reply to copy.', []), reasoning=True)
+        self.send(QUESTION)
+        self.wait(lambda: 'Fixture reply to copy.' in content(self.learn))
+        c = self.learn
+        c.stack.set_visible_child_name('pi')
+        terminal = c.terminal
+        self.wait(lambda: 'Fixture reply to copy.' in (terminal.get_text_format(Vte.Format.TEXT) or ''))
+        self.assertTrue(terminal.grab_focus())
+        self.assertFalse(terminal.get_input_enabled())
+        self.assertFalse(terminal.get_allow_hyperlink())
+        menu = terminal.get_context_menu_model()
+        def attrs(name):
+            return [menu.get_item_attribute_value(i, name, None).get_string() for i in range(menu.get_n_items())]
+        self.assertEqual(attrs('label'), ['Copy', 'Select All'])
+        copy, select_all = attrs('action')
+        controller, = [obj for obj in terminal.observe_controllers() if isinstance(obj, Gtk.EventControllerKey)
+                       and obj.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE]
+        ctrl, shift = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+        pid = c.pid
+        with patch.object(terminal, 'get_clipboard') as lookup:
+            terminal.activate_action(copy, None)
+            lookup.assert_not_called()
+            self.assertTrue(terminal.activate_action(select_all, None))
+            self.assertTrue(terminal.get_has_selection())
+            selected = terminal.get_text_selected(Vte.Format.TEXT)
+            self.assertIn('Fixture reply to copy.', selected)
+            terminal.activate_action(copy, None)
+            clipboard = lookup.return_value
+            clipboard.set.assert_called_once_with(selected)
+            for key, mods in ((Gdk.KEY_c, ctrl), (Gdk.KEY_C, ctrl | shift)):
+                clipboard.reset_mock()
+                self.assertTrue(controller.emit('key-pressed', key, 0, mods))
+                clipboard.set.assert_called_once_with(selected)
+            clipboard.reset_mock()
+            for key, mods in ((Gdk.KEY_v, ctrl), (Gdk.KEY_V, ctrl | shift), (Gdk.KEY_Insert, shift), (Gdk.KEY_Return, 0)):
+                self.assertTrue(controller.emit('key-pressed', key, 0, mods))
+            clipboard.assert_not_called()
+            self.assertFalse(controller.emit('key-pressed', Gdk.KEY_F10, 0, shift))
+            for key, mods in ((Gdk.KEY_Tab, 0), (Gdk.KEY_ISO_Left_Tab, shift)):
+                self.assertTrue(terminal.grab_focus())
+                self.assertTrue(controller.emit('key-pressed', key, 0, mods))
+                self.assertIsNot(self.window.get_focus(), terminal)
+        self.assertFalse(c.busy)
+        self.assertEqual(c.pid, pid)
+        self.assertEqual(len(requests), 1)
 
     def assert_long_layout(self):
         c = self.learn
@@ -277,7 +352,6 @@ class ConversationAcceptance(unittest.TestCase):
             return f'Fog explanation number {i}.\n\n## Explore next\n' + '\n'.join('- ' + q for q in next_questions), []
 
         requests = self.fixture(reply, reasoning=True)
-        self.scope.enter_context(patch.object(learn_ui, 'fetch', return_value=pixbuf(440, 210)))
         self.window.preferences.save()  # only into the fixture's XDG config
         self.window.quit()
         self.open_window()
@@ -313,8 +387,8 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertNotIn('Explore next', content(c))
 
         tap_twice()
-        self.wait(lambda: c.choice_labels == FOG_1 and c.references.get_visible())
-        self.assertIn('Mar Mkrtchyan', c.reference_list.get_last_child().get_label())
+        self.wait(lambda: c.choice_labels == FOG_1)
+        self.assertFalse(c.picture_area.get_visible())
         pid = c.pid
         self.assertTrue(content(c).startswith(STARTERS[0] + '\n\nFog explanation number 1.'))
         self.assertEqual(roles, ['starters', 'answer'])
@@ -324,6 +398,8 @@ class ConversationAcceptance(unittest.TestCase):
         self.wait(lambda: c.choice_labels == FOG_2)
         self.assertEqual(c.pid, pid)
         self.assertTrue(content(c).startswith(FOG_1[0] + '\n\nFog explanation number 2.'))
+        self.assertFalse(c.picture_area.get_visible())
+        self.assertFalse(c.references.get_visible())
         self.assertEqual(c.entry.get_text(), 'An unrelated draft')
         self.assertEqual(roles, ['starters', 'answer', 'answer'])
         for index, prompt in ((1, STARTERS[0]), (2, FOG_1[0])):
@@ -355,14 +431,190 @@ class ConversationAcceptance(unittest.TestCase):
         release.set()
         self.wait(lambda: len(c.choice_labels) == 3)
         self.assertFalse(set(STARTERS) & set(c.choice_labels))
+        self.assert_learn_title()
         self.assertEqual(roles, ['starters', 'answer', 'answer', 'answer', 'starters'])
         self.assertNotIn('Why do lakes form fog?', str(requests[-1]['messages']))
-        self.assertNotEqual(requests[-1]['messages'][-1], requests[0]['messages'][-1])
+        def requested_themes(request):
+            prompt = request['messages'][-1]['content'][0]['text']
+            self.assertTrue(prompt.startswith('Themes: '))
+            return set(prompt.removeprefix('Themes: ').split('; '))
+        initial, after_reset = requested_themes(requests[0]), requested_themes(requests[-1])
+        self.assertEqual(len(initial | after_reset), 6)  # The second request receives three new topics.
+
+    def test_unsourced_picture_is_unique_across_reset_and_failed_followup(self):
+        def reply(body, _):
+            if not body.get('tools'):
+                return json.dumps(STARTERS), []
+            tail = body['messages'][-1]
+            if tail['role'] == 'tool':
+                return 'A fixture answer about a crescent Moon.', []
+            if 'incomplete' in str(tail['content']):
+                return '', []
+            return '', [('search_topic', {'query': 'crescent moon'})]
+
+        requests = self.fixture(reply, mode='articles-and-pictures')
+        c, w = self.learn, self.window
+        image = commons(10, 'Crescent moon.png')
+        calls = []
+
+        def api(host, params, *rest):
+            calls.append((host, params))
+            return pages(image) if host == web.COMMONS else pages()
+
+        with patch.object(web, 'api', side_effect=api), \
+                patch.object(web, 'download', return_value=(raster(), 'image/png')) as download:
+            self.send(QUESTION)
+            self.wait(c.references.get_visible)
+            self.assertIn('Picture: Crescent moon.png', c.reference_list.get_first_child().get_label())
+            self.assertEqual(c.answer_note.get_label(), UNCHECKED)
+            self.assertTrue(c.answer_note.get_visible())
+            self.assertFalse(c.sources)
+            frame = c.picture_area.get_first_child()
+            self.send('An incomplete follow-up')
+            self.wait(lambda: not c.busy)
+            self.assertIs(c.picture_area.get_first_child(), frame)
+            self.assertTrue(c.answer_note.get_visible())
+            c.reset_button.emit('clicked')
+            self.wait(lambda: w.learn.running is None)
+            self.send(QUESTION)
+            self.wait(lambda: len(calls) == 4 and w.learn.picture_cancel is None)
+            self.assertIsNone(c.picture_area.get_first_child())
+            self.assertFalse(c.references.get_visible())
+            self.assertEqual(c.picture_area.get_visible(), not c.narrow_picture)
+            download.assert_called_once()
+            for mode in ('off', 'articles'):
+                w.set_preferences(Preferences(online=True, wikipedia=mode, tutor=MODEL, eligible_models=(MODEL,)))
+                self.send(QUESTION)
+                self.wait(lambda: not c.busy)
+                self.assertFalse(c.picture_area.get_visible())
+                self.assertTrue(c.answer_note.get_visible())
+            self.assertEqual([p['gsrsearch'] for _, p in calls], ['crescent moon'] * 5)
+            before = len(requests)
+            c.entry.set_text('Where is my address on the Moon?')
+            c.send()
+            self.assertIn('This question was not sent online', content(c))
+            self.assertIsNone(c.picture_area.get_first_child())
+            self.assertEqual((len(requests), len(calls)), (before, 5))
+
+    def test_picture_publication_preserves_open_references_and_revoke_preserves_articles(self):
+        def reply(body, _):
+            if body['messages'][-1]['role'] == 'tool':
+                return LONG_ANSWER + '\n\n## Explore next\n- Why do purple robots dance?\n- How does a crescent grow?\n- What is a lunar eclipse?', []
+            return '', [('search_topic', {'query': 'lunar phases', 'visual_focus': 'crescent moon'}),
+                        ('search_topic', {'query': 'lunar eclipse'})]
+
+        self.fixture(reply, mode='articles-and-pictures')
+        c, w = self.learn, self.window
+        entered, release = Event(), Event()
+        jobs = []
+        self.scope.callback(release.set)
+        self.scope.enter_context(patch.object(web, 'api', side_effect=[pages(wiki(PHASE)), pages(wiki(ECLIPSE))]))
+
+        def find(ctx, seen, allowed):
+            jobs.append((ctx, allowed))
+            entered.set()
+            release.wait(10)
+            p = picture_fixture('phase', title='Fixture phases diagram')
+            return Picture(dict(p.metadata, diagram=True), p.pixbuf, p.identities)
+
+        self.scope.enter_context(patch.object(learn_ui, 'find_picture', find))
+        c.narrow(False)
+        self.send(QUESTION)
+        self.wait(lambda: entered.is_set() and c.answer.get_width() > 0)
+        self.assertEqual(c.stack.get_visible_child_name(), 'answer')
+        self.assertTrue(c.entry.get_sensitive() and c.choices.get_sensitive())
+        self.assertEqual([a.page_id for a in jobs[0][0].articles], [PHASE.page_id, ECLIPSE.page_id])
+        self.assertNotIn('robot', jobs[0][0].answer_words)
+        self.assertIsNone(c.picture_area.get_first_child())
+        c.narrow(True)
+        self.assertFalse(c.picture_area.get_visible())
+        c.narrow(False)
+        self.wait(lambda: c.picture_area.get_width() == 215)
+        c.references.popup()
+        self.wait(c.reference_popover.get_mapped)
+        first = c.reference_list.get_first_child()
+        second = first.get_next_sibling()
+        self.assertIn(PHASE.url, first.get_label())
+        self.assertIn(ECLIPSE.url, second.get_label())
+        focus = w.get_focus()
+        adj = c.answer_scroll.get_vadjustment()
+        adj.set_value(adj.get_value() + 50)
+        width, y = c.answer.get_width(), adj.get_value()
+        release.set()
+        self.wait(lambda: c.picture_reference is not None and c.picture_area.get_first_child().get_width() == 215)
+        self.assertEqual(c.answer.get_width(), width)
+        self.assertEqual(adj.get_value(), y)
+        self.assertIs(w.get_focus(), focus)
+        self.assertIs(c.reference_list.get_first_child(), first)
+        self.assertIs(first.get_next_sibling(), second)
+        self.assertIs(second.get_next_sibling(), c.picture_reference)
+        self.assertTrue(c.reference_popover.get_mapped())
+        self.assertEqual(len([a for a in descendants(c.picture_area) if isinstance(a, Gtk.Picture)]), 1)
+        self.assertEqual(c.picture_area.get_first_child().get_last_child().get_content_fit(), Gtk.ContentFit.CONTAIN)
+        w.set_preferences(Preferences(online=True, wikipedia='articles', tutor=MODEL, eligible_models=(MODEL,)))
+        self.assertFalse(c.picture_area.get_visible())
+        self.assertIsNone(c.picture_reference)
+        self.assertIs(c.reference_list.get_last_child(), second)
+        self.assertTrue(c.reference_popover.get_mapped())
+        self.assertIn(LAST, content(c))
+
+    def test_pending_picture_never_publishes_after_revoke_reset_or_close(self):
+        def reply(body, _):
+            if not body.get('tools'):
+                return json.dumps(STARTERS), []
+            if body['messages'][-1]['role'] == 'tool':
+                return 'The Moon changes its apparent shape.', []
+            return '', [('search_topic', {'query': 'lunar phases'})]
+
+        self.fixture(reply, mode='articles-and-pictures')
+        c, w = self.learn, self.window
+        self.scope.enter_context(patch.object(web, 'api', return_value=pages(wiki(PHASE))))
+        started, release, returned = Event(), Event(), Event()
+        self.scope.callback(release.set)
+        picture = picture_fixture('stale')
+        permitted = []
+
+        def find(ctx, seen, allowed):
+            permitted.append(allowed)
+            started.set()
+            release.wait(8)
+            return picture
+
+        run_background = learn_ui.background
+        def observe(task, done):
+            def delivered(value, error):
+                done(value, error)
+                if value is picture:
+                    returned.set()
+            run_background(task, delivered)
+
+        self.scope.enter_context(patch.object(learn_ui, 'find_picture', find))
+        self.scope.enter_context(patch.object(learn_ui, 'background', observe))
+        wide = w.preferences
+
+        def revoke():
+            w.set_preferences(Preferences(online=True, wikipedia='articles', tutor=MODEL, eligible_models=(MODEL,)))
+            w.set_preferences(wide)  # Re-enabling cannot resurrect the canceled job.
+
+        for invalidate in (revoke, w.learn.reset, w.learn.close):
+            started.clear()
+            release.clear()
+            returned.clear()
+            self.send(QUESTION)
+            self.wait(started.is_set)
+            self.assertTrue(permitted[-1]())
+            invalidate()
+            self.assertFalse(permitted[-1]())
+            release.set()
+            self.wait(returned.is_set)
+            self.assertIsNone(c.picture_area.get_first_child())
+            self.assertIsNone(c.picture_reference)
+            self.assertFalse(w.learn.seen_pictures)
+        self.assertTrue(c.closed)
 
     def test_starter_cancellation_during_startup_and_eligibility_change(self):
         c, w = self.learn, self.window
         requests = self.fixture(lambda *_: ('A plain explanation about fog.', []))
-        self.scope.enter_context(patch.object(learn_ui, 'fetch', side_effect=OSError('Fixture image unavailable')))
         entered, release = Event(), Event()
         self.scope.callback(release.set)
         jobs = []
@@ -382,7 +634,8 @@ class ConversationAcceptance(unittest.TestCase):
             c.entry.set_text('Why does fog drift?')
             c.send_button.emit('clicked')
             self.assertTrue(jobs[0][0].is_set())
-            self.wait(lambda: c.displayed is not None and c.picture_area.get_first_child().get_label() == 'The picture couldn’t load.')
+            self.wait(lambda: c.displayed is not None and c.answer_note.get_visible())
+            self.assertIsNone(c.picture_area.get_first_child())
             answer_choices = c.choice_labels
             release.set()
             self.wait(lambda: w.learn.running is None)
@@ -431,6 +684,22 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertEqual(c.choice_labels, ())
             self.assertEqual(len(requests), 1)
 
+    def test_offline_resets_cover_all_starter_themes(self):
+        c = self.learn
+        offering = {question: name for name, questions in THEMES for question in questions}
+        seen = []
+        previous = set()
+        for _ in range((len(THEMES) + 2) // 3):
+            themes = [offering[question] for question in c.choice_labels]
+            self.assertEqual(len(set(themes)), 3)
+            self.assertFalse(set(themes) & previous)
+            self.assertIsNone(c.terminal)
+            seen.extend(themes)
+            previous = set(themes)
+            c.reset_button.emit('clicked')
+        self.assertEqual(set(seen[:len(THEMES)]), {name for name, _ in THEMES})
+        self.assertFalse(c.finding.get_visible())
+
     def test_offline_missing_pi_and_timeout_use_local_starters_without_retry(self):
         w, c = self.window, self.learn
         previous = c.choice_labels
@@ -453,6 +722,62 @@ class ConversationAcceptance(unittest.TestCase):
                 self.assertFalse(set(c.choice_labels) & set(previous))
                 failed.assert_called_once()
                 self.assertIsNone(c.terminal)
+
+    def assert_view_title(self, root, message):
+        titles = [widget for widget in descendants(root) if widget.get_mapped() and widget.has_css_class('title-1')]
+        self.assertEqual(len(titles), 1)
+        title = titles[0]
+        self.assertIsInstance(title, Gtk.Label)
+        self.assertEqual(title.get_label(), message)
+        self.assertTrue(title.has_css_class('view-title'))
+        self.assertEqual(title.get_accessible_role(), Gtk.AccessibleRole.HEADING)
+        self.assertFalse(title.get_focusable())
+        self.assertTrue(title.get_wrap())
+        self.assertEqual(title.get_xalign(), 0)
+        layout = title.get_layout()
+        self.assertEqual(layout.get_text(), message)
+        self.assertFalse(layout.is_ellipsized())
+        width, height = layout.get_pixel_size()
+        self.assertLessEqual(width, title.get_width())
+        self.assertLessEqual(height, title.get_height())
+        return title
+
+    def assert_learn_title(self, *, wrapped=None):
+        c = self.learn
+        title = self.assert_view_title(c.widget, 'What are you curious about?')
+        self.assertIs(title.get_next_sibling(), c.tab_row)
+        if wrapped is not None:
+            self.assertEqual(title.get_layout().get_line_count() > 1, wrapped)
+        bounds = title.compute_bounds(c.box)[1]
+        row = c.tab_row.compute_bounds(c.box)[1]
+        self.assertEqual((bounds.get_x(), bounds.get_width()), (row.get_x(), row.get_width()))
+        self.assertLessEqual(bounds.get_y() + bounds.get_height(), row.get_y())
+        self.assertTrue(c.tabs.get_mapped())
+        self.assertTrue(c.reset_button.get_mapped())
+        self.assertEqual([widget.get_label() for widget in descendants(c.tabs) if isinstance(widget, Gtk.Label)],
+                         ['Answer', 'Pi session'])
+        self.assertEqual(c.reset_button.get_label(), 'Reset')
+
+    def test_view_titles_align_and_create_has_one_heading_per_screen(self):
+        w = self.window
+        learn_title = self.learn.box.get_first_child()
+        self.wait(lambda: learn_title.get_width() > 0)
+        top = learn_title.compute_bounds(w.stack)[1].get_y()
+        w.stack.set_visible_child_name('play')
+        self.wait(lambda: w.play.widget.get_width() > 0 and w.play.widget.get_mapped())
+        play_title = self.assert_view_title(w.stack, 'Pick a game.')
+        self.assertEqual(play_title.compute_bounds(w.stack)[1].get_y(), top)
+        w.stack.set_visible_child_name('create')
+        self.wait(lambda: w.create.selection.get_width() > 0 and w.create.selection.get_mapped())
+        picker_title = self.assert_view_title(w.stack, 'Make your own game.')
+        self.assertEqual(picker_title.compute_bounds(w.stack)[1].get_y(), top)
+        w.create.select(None)
+        self.wait(lambda: w.create.conversation.answer.get_width() > 0 and w.create.details.get_mapped())
+        editor_title = self.assert_view_title(w.stack, 'Make your own game.')
+        self.assertIsNot(picker_title, editor_title)
+        self.assertTrue(editor_title.is_ancestor(w.create.conversation.reading))
+        w.create.conversation.stack.set_visible_child_name('pi')
+        self.assertFalse(editor_title.get_mapped())  # the Create title remains inside Answer
 
     @unittest.skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires a desktop without forced window tiling')
     def test_learn_geometry_and_keyboard_action(self):
@@ -479,6 +804,7 @@ class ConversationAcceptance(unittest.TestCase):
                 self.wait(lambda: (w.get_width(), w.get_height(), c.compact) == (width, height, compact))
                 self.assertIs(c.explore_group.get_parent(), c.reading if compact else c.box)
                 self.assertFalse(c.answer_area.get_visible())
+                self.assert_learn_title(wrapped=large)
                 self.assertIs(c.reset_button.get_parent(), c.tabs.get_parent())
                 self.assertLessEqual(c.tab_row.measure(Gtk.Orientation.HORIZONTAL, -1).minimum, width - 28)
                 tab = c.tabs.compute_bounds(c.tab_row)[1]
@@ -503,14 +829,25 @@ class ConversationAcceptance(unittest.TestCase):
                 c.show_local(LONG_ANSWER, choices=c.choice_labels, from_choice=True)
                 self.wait(lambda: c.answer_scroll.get_vadjustment().get_upper() > 800)
                 self.assertEqual(c.explore_shortcut.get_visible(), compact)
+                self.assertGreaterEqual(c.answer_scroll.get_height(), 100)
+                self.assert_learn_title(wrapped=large)
                 if compact:
                     adj = c.answer_scroll.get_vadjustment()
                     self.wait(lambda: abs(adj.get_value() - c.card.compute_bounds(c.reading)[1].get_y()) < 1)
                     adj.set_value(adj.get_upper())
                     self.assertGreater(adj.get_value(), 0)
+                    shortcut = c.explore_shortcut.compute_bounds(c.reading)[1]
+                    self.assertGreaterEqual(shortcut.get_y(), adj.get_value() - 1)
+                    self.assertLessEqual(shortcut.get_y() + shortcut.get_height(), adj.get_value() + adj.get_page_size() + 1)
                     c.explore_shortcut.emit('clicked')
                     self.assertEqual(adj.get_value(), 0)
                     self.assertIs(w.get_focus(), c.choices.get_first_child().get_child())
+                    entry_bounds = c.composer.compute_bounds(c.reading)[1]
+                    entry_bottom = entry_bounds.get_y() + entry_bounds.get_height()
+                    adj.set_value(max(0, entry_bottom - adj.get_page_size()))
+                    self.assertLessEqual(adj.get_value(), entry_bounds.get_y())
+                    self.assertGreaterEqual(adj.get_value() + adj.get_page_size(), entry_bottom - 1)
+                    self.assert_learn_title(wrapped=large)
                 focused = c.choices.get_first_child().get_child()
                 w.set_focus_visible(True)
                 self.assertTrue(focused.grab_focus())
@@ -532,8 +869,34 @@ class ConversationAcceptance(unittest.TestCase):
                 self.assertAlmostEqual(photo_bounds.get_x() + photo_bounds.get_width(),
                                        ask_bounds.get_x() + ask_bounds.get_width(), delta=1)
 
+                # Hold a loopback reply so we can measure the terminal with the busy status visible.
+                release = Event()
+                def reply(*_, release=release):
+                    release.wait(15)
+                    return 'A readable fixture reply.', []
+                requests = self.fixture(reply)
+                self.scope.callback(release.set)
+                c.entry.set_text('Keep this draft')
+                c.choices.get_first_child().get_child().emit('clicked')
+                self.wait(lambda: len(requests) == 1 and c.terminal and c.terminal.get_mapped()
+                          and c.terminal.get_height() > 0)
+                self.assertTrue(c.spinner.get_spinning())
+                self.assertGreaterEqual(c.terminal.get_row_count(), 3)
+                self.assertGreaterEqual(c.terminal.get_column_count(), 29)
+                self.assert_learn_title(wrapped=large)
+                c.stack.set_visible_child_name('answer')
+                self.assert_learn_title(wrapped=large)
+                self.assertIn(LAST, content(c))
+                c.stack.set_visible_child_name('pi')
+                release.set()
+                self.wait(lambda: 'A readable fixture reply.' in content(c))
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(c.entry.get_text(), 'Keep this draft')
+                self.assert_learn_title(wrapped=large)
+
     def test_refused_start_unknown_rejection_and_render_failure(self):
         c = self.learn
+        self.window.set_preferences(Preferences(wikipedia='articles-and-pictures'))
         self.assertFalse(c.answer_area.get_visible())
         before = c.choice_labels
         c.entry.set_text('An unrelated draft')
@@ -546,6 +909,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(c.stack.get_visible_child_name(), 'answer')
         self.assertFalse(c.spinner.get_spinning())
         self.assertEqual(c.entry.get_text(), QUESTION)
+        self.assertIsNone(c.bridge)
         self.window.set_preferences(Preferences(online=True, tutor=MODEL, eligible_models=(MODEL,)))
         with patch.object(ui, 'Bridge', side_effect=OSError('not installed')):
             self.send(QUESTION)

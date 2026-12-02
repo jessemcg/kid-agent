@@ -5,16 +5,10 @@ from ..games.catalog import Approval, Plan, plain
 from ..games.files import FileBroker, snapshot
 from ..learn.search import sensitive
 from .assets import gallery
-from .common import ask, background, button, clear, flow_add, info, open_folder, section, text, vbox
+from .common import ask, background, button, clear, flow_add, info, open_folder, section, text, vbox, view_title
 from .conversation import Conversation
 
 STEPS = '1  Idea  →  2  Plan  →  3  Make it  →  4  Try it'
-
-
-def title():
-    header = text('What should your game do?', 'title-1')
-    header.add_css_class('create-title')
-    return header
 
 
 class Create:
@@ -29,7 +23,7 @@ class Create:
         self.widget.add_named(section(self.selection), 'projects')
         self.steps = text(STEPS, 'heading')
         heading = vbox(12)
-        heading.append(title())
+        heading.append(view_title('create'))
         heading.append(self.steps)
         self.project_name = text('', 'title-2')
         heading.append(self.project_name)
@@ -49,7 +43,7 @@ class Create:
     def show_choices(self):
         self.widget.set_visible_child_name('projects')
         clear(self.selection)
-        self.selection.append(title())
+        self.selection.append(view_title('create'))
         self.selection.append(text(STEPS, 'heading'))
         picker = vbox(10)
         self.selection.append(picker)

@@ -8,10 +8,8 @@ from unittest.mock import patch
 from kid_agent.agent import pi
 from kid_agent.games.catalog import Approval, GameCatalog, Plan
 from kid_agent.games.files import FileBroker, fingerprint, snapshot, validate
-from kid_agent.learn import search, pictures
-from kid_agent.learn.turn import Evidence
 from kid_agent.paths import encode
-from kid_agent.settings import Preferences
+from kid_agent.settings import Preferences, WIKIPEDIA_MODES
 from kid_agent.ui.markdown import parts
 
 PLAN = Plan('Jumping frogs', 'Catch the star.', 'Press Space to jump.', 'Press Space and see the frog jump.', 'Add a frog and a star.')
@@ -101,23 +99,6 @@ class GameTests(unittest.TestCase):
 
 
 class LearnTests(unittest.TestCase):
-    def test_evidence_limits_and_filters(self):
-        evidence = Evidence(True, 'Why is the Moon round?', lambda query: [{'title':'NASA', 'url':'https://science.nasa.gov/moon/', 'snippet': 'The Moon is nearly spherical.'}])
-        for _ in range(2):
-            self.assertEqual(evidence.call('search_topic', {'query':'lunar shape'})[0]['id'], 1)
-        with self.assertRaisesRegex(ValueError, 'Two-search'):
-            evidence.call('search_topic', {'query':'lunar shape'})
-        picture = evidence.call('picture_options', {'query':'lunar craters'})
-        self.assertEqual([item['id'] for item in picture], ['moon'])
-        self.assertNotIn('url', picture[0])
-        with self.assertRaises(ValueError):
-            evidence.call('choose_picture', {'id':'https://other.test/image.jpg'})
-        self.assertIn('crater', evidence.call('choose_picture', {'id':'moon'}))
-        with self.assertRaisesRegex(ValueError, 'not sent'):
-            search.topic('My address is 123 Testing Drive')
-        with self.assertRaisesRegex(ValueError,'Personal'):
-            Evidence(True, 'what is my school address?').call('search_topic', {'query':'safe words'})
-
     def test_renderer_never_loads_links_or_numeric_cites(self):
         spans = parts('# Hi\n\n**Sun** and *moon* [1] [9]\n\n![remote](https://wrong.test/anything)\n\n[Some label](https://wrong.test/)\n\n`is code`\n\n> a quote\n\n1. house')
         result = ''.join(value for value, _ in spans)
@@ -142,49 +123,31 @@ class LearnTests(unittest.TestCase):
             path.write_bytes(encode({'schema':9}))
             with self.assertRaises(ValueError):
                 Preferences.load()
+            with self.assertRaises(ValueError):
+                p.save()
             self.assertEqual(path.read_bytes(), encode({'schema':9}))
 
     def test_legacy_settings_default_to_off_and_new_efforts_round_trip(self):
         with TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'XDG_CONFIG_HOME': home}):
             path = Path(home) / 'kid-agent/settings.json'
             path.parent.mkdir(mode=0o700)
-            legacy = encode({'schema': 1, 'age': 11, 'tutor': 'test/old'})
+            old = dict(age=11, online=True, tutor='test/old', planner='test/plan', builder='test/build',
+                       eligible_models=('test/old', 'test/plan', 'test/build'), tutor_thinking='medium',
+                       planner_thinking='high', builder_thinking='max')
+            legacy = encode({'schema': 1, **old, **dict.fromkeys(('web_pictures', 'brave_pictures', 'tavily', 'tavily_pictures'), True)})
             path.write_bytes(legacy)
-            self.assertEqual(Preferences.load().tutor_thinking, 'off')
+            self.assertEqual(Preferences.load(), Preferences(**old))
             self.assertEqual(path.read_bytes(), legacy)
-            updated = Preferences(tutor='test/old', tutor_thinking='medium', planner_thinking='high', builder_thinking='max')
-            updated.save()
-            self.assertEqual(Preferences.load(), updated)
+            for mode in WIKIPEDIA_MODES:
+                updated = Preferences(tutor=old['tutor'], tutor_thinking='medium', wikipedia=mode)
+                updated.save()
+                self.assertEqual(Preferences.load(), updated)
+                self.assertFalse(updated.authorized(updated.tutor))  # consent doesn't enable a Tutor
+                self.assertEqual((updated.articles, updated.pictures), (mode != 'off', mode == 'articles-and-pictures'))
             with self.assertRaisesRegex(ValueError, 'Invalid reasoning'):
                 Preferences(tutor_thinking='--tools')
             with self.assertRaisesRegex(ValueError, 'Choose at least one'):
                 Preferences(online=True, eligible_models=('test/old',))
-
-    def test_reviewed_weather_and_owl_picture_matches_are_specific(self):
-        index = pictures.pictures()
-        for question, expected in (
-                ('Why does fog hug the ground?', ['fog']),
-                ('What makes raindrops fall?', ['rain']),
-                ('Can a cloud turn into snow?', ['snow']),
-                ('How do owls fly so quietly?', ['owl']),
-                ('What is the red planet?', ['mars']),
-                ('How is the Moon different from Mars?', ['moon', 'mars']),
-                ('Why do some animals have stripes?', []),
-                ('Why do red leaves turn blue?', []),
-                ('Does a snowball melt?', [])):
-            with self.subTest(question=question):
-                self.assertEqual([p['id'] for p in pictures.matches(question, index)], expected)
-        evidence = Evidence(False, 'Why do owls have large eyes?')
-        self.assertEqual([p['id'] for p in evidence.call('picture_options', {'query': 'great grey owl'})], ['owl'])
-        evidence.call('choose_picture', {'id': 'owl'})
-        self.assertEqual(evidence.picture['credit'], 'Lisa Hupp / U.S. Fish and Wildlife Service')
-
-    def test_picture_unknown_host_is_rejected_without_network(self):
-        moon = dict(pictures.pictures()['moon'], url='https://unknown.example/image.jpg')
-        with patch('kid_agent.learn.pictures.HTTPSConnection') as network:
-            with self.assertRaisesRegex(ValueError, 'not approved'):
-                pictures.fetch(moon)
-            network.assert_not_called()
 
 
 class PiDiscoveryTests(unittest.TestCase):
@@ -225,7 +188,9 @@ class PiDiscoveryTests(unittest.TestCase):
                     path.touch(mode=0o700)
                 program = pi.executable()
                 self.assertEqual(program, str(managed / 'pi'))
-                env = pi.agent_env(home / 'isolated', program)
+                with patch.dict(os.environ, TAVILY_API_KEY='test-key'):
+                    env = pi.agent_env(home / 'isolated', program)
+                self.assertNotIn('TAVILY_API_KEY', env)
                 self.assertEqual(env['PATH'].split(os.pathsep), [str(managed), str(normal_bin)])
                 self.assertEqual(env['PI_CODING_AGENT_DIR'], str(home / 'isolated'))
                 self.assertNotIn('PI_SESSION_FILE', env)

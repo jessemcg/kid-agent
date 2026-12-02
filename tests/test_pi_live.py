@@ -11,6 +11,8 @@ from uuid import uuid4
 from kid_agent.agent.bridge import Bridge
 from kid_agent.agent.policy import ROLES
 from kid_agent.learn.starters import generate
+from kid_agent.learn.turn import Evidence
+from tests.wiki_fixtures import ECLIPSE, PHASE
 from tests.local_provider import MODEL, provider
 
 
@@ -24,14 +26,16 @@ class PiLive(unittest.TestCase):
             if tail['role'] == 'tool':
                 return '# The Moon\nLight reaches one side at a time. What happens next?', []
             if turn == 2:
-                return '', [('picture_options', {'query': 'lunar phases'})]
+                return '', [('search_topic', {'query': 'lunar phases'}),
+                            ('search_topic', {'query': 'lunar eclipse', 'visual_focus': 'Earth shadow'})]
             return '**Moonlight** is reflected sunlight.', []
 
         events = queue.Queue()
         tool_calls = []
+        evidence = Evidence(lambda: True, 'Synthetic comparison', lambda q, **_: PHASE if q == 'lunar phases' else ECLIPSE)
         def tool(name, args):
             tool_calls.append((name, args))
-            return [{'id': 'moon'}]
+            return evidence.call(name, args)
         with provider(reply, reasoning=True) as (source, requests):
             themes = ('clouds and weather', 'animal adaptations', 'light and color')
             choices = generate(MODEL, 10, themes, ('Never include this old question?',), threading.Event(),
@@ -70,7 +74,14 @@ class PiLive(unittest.TestCase):
                 self.assertIn('The Moon', end[3])
                 self.assertIn(b'Extensions', output)
                 self.assertIn(b'bridge', output)
-                self.assertEqual(tool_calls, [('picture_options', {'query': 'lunar phases'})])
+                self.assertEqual(tool_calls, [('search_topic', {'query': 'lunar phases'}),
+                                              ('search_topic', {'query': 'lunar eclipse', 'visual_focus': 'Earth shadow'})])
+                provided = [str(m['content']) for m in requests[2]['messages'] if m['role'] == 'tool']
+                self.assertEqual(len(provided), 2)
+                for text, article in zip(provided, (PHASE, ECLIPSE), strict=True):
+                    self.assertIn(article.excerpt, text)
+                    self.assertIn(article.url, text)
+                self.assertEqual([s['url'] for s in evidence.sources], [PHASE.url, ECLIPSE.url])
                 self.assertEqual(requests[1].get('reasoning_effort'), 'medium')
                 names = sorted(t['function']['name'] for t in requests[1]['tools'])
                 self.assertEqual(names, sorted(ROLES['learn-tutor']))
@@ -83,7 +94,7 @@ class PiLive(unittest.TestCase):
                 self.assertEqual(requests[-1]['reasoning_effort'], 'medium')
                 self.assertIn(value, str(requests[-1]['messages']))
                 self.assertNotIn('Themes:', str(requests[-1]['messages']))
-                self.assertEqual(len(requests), 4)  # starters, two Tutor turns and one tool call
+                self.assertEqual(len(requests), 4)  # both tool results reached the same follow-on request
             finally:
                 bridge.close()
                 p.kill()

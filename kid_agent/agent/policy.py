@@ -13,9 +13,8 @@ def string(limit):
 ROLES = {
     'learn-starters': {},
     'learn-tutor': {
-        'search_topic': ('Search a general educational topic for a few attributed snippets.', obj(query=string(120))),
-        'picture_options': ('Find approved picture IDs matching a general topic.', obj(query=string(120))),
-        'choose_picture': ('Select a relevant picture from the approved IDs returned this turn.', obj(id=string(40))),
+        'search_topic': ('Consult one English Wikipedia article by short public topic. Optionally name the specific visual teaching point.',
+                         {**obj(query=string(120), visual_focus=string(120)), 'required': ['query']}),
     },
     'play-guide': {},
     'create-planner': {

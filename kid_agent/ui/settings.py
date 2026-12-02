@@ -1,7 +1,7 @@
 from gi.repository import Adw, Gtk
 
 from ..agent.pi import PiError, models
-from ..settings import Preferences, THINKING_LEVELS
+from ..settings import Preferences, THINKING_LEVELS, WIKIPEDIA_MODES
 from .common import ask, background, button, section, text, vbox
 
 
@@ -77,9 +77,13 @@ class Settings:
         selection = {getattr(self.old, field) for field in self.MODEL_FIELDS} - {''}
         self.eligible = self.switch(online, 'I verified these specific model accounts and terms for this use',
                                     bool(selection and selection.issubset(self.eligible_models)), self.changed_eligibility)
-        online.add_row(Adw.ActionRow(title='Tavily via Pi Web Access',
-            subtitle='Tavily receives short search topics, not the conversation or the child’s age. Its terms restrict input about children and its privacy policy says it is not intended for under-18s. Keep it off unless the applicable account terms explicitly allow this use. Approved image hosts receive image requests; pictures are not saved.', subtitle_lines=0))
-        self.tavily = self.switch(online, 'I verified Tavily eligibility; allow Tavily search', self.old.tavily)
+        wiki = Adw.ComboRow(title='Wikipedia for Learn',
+            subtitle='Wikimedia receives short screened topics and ordinary connection data, not the child’s age, full question, draft, answer or history. Commons is not curated for children; filtering is not a guarantee.',
+            model=Gtk.StringList.new(['Off', 'Articles only', 'Articles and pictures']))
+        wiki.set_selected(WIKIPEDIA_MODES.index(self.old.wikipedia))
+        wiki.connect('notify::selected', self.changed)
+        online.add_row(wiki)
+        self.wikipedia = wiki
 
         self.fill_models({}, None, loading=True)
         self.changed()
@@ -177,8 +181,9 @@ class Settings:
     def value(self):
         selections = {f: self.model_choice(f) for f in self.MODEL_FIELDS}
         efforts = {f'{f}_thinking': THINKING_LEVELS[effort.get_selected()] for f, (_, effort) in self.efforts.items()}
-        return Preferences(age=self.age.get_value_as_int(), online=self.online.get_active(), tavily=self.tavily.get_active(),
-                           eligible_models=self.eligible_models, **selections, **efforts)
+        return Preferences(age=self.age.get_value_as_int(), online=self.online.get_active(),
+                           wikipedia=WIKIPEDIA_MODES[self.wikipedia.get_selected()], eligible_models=self.eligible_models,
+                           **selections, **efforts)
 
     def show_feedback(self, message):
         self.feedback.set_label(message)

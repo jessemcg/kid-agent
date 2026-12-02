@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 from queue import Queue
+from random import Random
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -9,8 +10,8 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
-from kid_agent.learn import pictures, starters
-from kid_agent.learn.suggestions import fill_starters, split_followups, starter_questions, themed_starters, validate
+from kid_agent.learn import starters
+from kid_agent.learn.suggestions import StarterRotation, THEMES, THEME_WORDS, fill_starters, split_followups, starter_questions, validate
 
 
 class Suggestions(unittest.TestCase):
@@ -32,31 +33,40 @@ class Suggestions(unittest.TestCase):
         self.assertEqual(starter_questions(json.dumps(['How do seeds grow?', 'How do seeds grow?', 'What is fog?'])),
                          ('How do seeds grow?', 'What is fog?'))
 
-    def test_reviewed_rotation_varies_and_blocked_topic_is_not_offered(self):
-        recent = []
-        previous = ()
-        for rotation in range(16):
-            themes, fallback = themed_starters(rotation)
-            self.assertEqual(len(set(themes)), 3)
-            self.assertNotEqual(themes, previous)
-            questions = fill_starters((), fallback, recent[-12:])
-            self.assertEqual(len(questions), 3)
-            self.assertFalse(set(questions) & set(recent[-12:]))
-            recent.extend(questions)
-            previous = themes
-        themes, fallback = themed_starters(2, unrelated_to='Where is my address on the Moon?')
-        self.assertFalse(any(theme.startswith('space') for theme in themes))
-        self.assertFalse(any('Moon' in q for q in fallback))
+    def test_starter_deck_covers_all_themes_and_rotates_reviewed_questions(self):
+        self.assertEqual(len(THEMES), len(THEME_WORDS))
+        bank = dict(THEMES)
+        self.assertEqual(len(bank), 29)
+        self.assertTrue({'history', 'computers', 'math concepts', 'engineering concepts', 'children’s books'}
+                        <= {theme.split(' (', 1)[0] for theme in bank})
+        for seed in range(5):
+            with self.subTest(seed=seed):
+                rotation = StarterRotation(Random(seed))
+                recent, drawn = [], []
+                previous = set()
+                for _ in range(len(bank)):  # Three complete decks, including groups that cross a boundary.
+                    themes, fallback = rotation.draw()
+                    self.assertEqual(len(set(themes)), 3)
+                    self.assertFalse(set(themes) & previous)
+                    questions = fill_starters((), fallback, recent[-12:])
+                    offset = len(drawn)
+                    self.assertEqual(questions, tuple(bank[theme][(offset + i) // len(bank)] for i, theme in enumerate(themes)))
+                    recent.extend(questions)
+                    drawn.extend(themes)
+                    previous = set(themes)
+                for start in range(0, len(drawn), len(bank)):
+                    self.assertEqual(set(drawn[start:start + len(bank)]), bank.keys())
+                self.assertEqual(len(set(recent)), 87)
 
-    def test_each_theme_starts_with_a_uniquely_illustrated_question(self):
-        index = pictures.pictures()
-        expected = (('fog', 'owl', 'prism'), ('seed', 'wave', 'drum'),
-                    ('moon', 'canyon', 'gear'), ('bee', 'iceberg', 'nautilus'))
-        for rotation, ids in enumerate(expected):
-            _, fallback = themed_starters(rotation)
-            choices = fill_starters((), fallback)
-            selected = tuple(tuple(item['id'] for item in pictures.matches(q, index)) for q in choices)
-            self.assertEqual(selected, tuple((i,) for i in ids))
+    def test_shuffled_launches_differ_and_a_blocked_topic_is_not_offered(self):
+        decks = [StarterRotation(Random(seed)) for seed in (0, 1)]
+        self.assertNotEqual(decks[0].draw()[0], decks[1].draw()[0])
+        self.assertNotEqual(decks[0].draw()[0], decks[1].draw()[0])
+        deck, control = [StarterRotation(Random(2)) for _ in range(2)]
+        self.assertEqual(deck.draw(), control.draw())
+        fallback = deck.unrelated('Where is my address on the Moon?')
+        self.assertFalse(set(dict(THEMES)[next(name for name, _ in THEMES if name.startswith('space'))]) & set(fallback))
+        self.assertEqual(deck.draw(), control.draw())
 
     def test_followup_heading_is_structural_and_only_final_section_is_removed(self):
         body = ('## Fog forms when moist air cools.\r\n\r\n> ## Explore next\r\n> What is this quote?\r\n\r\n'

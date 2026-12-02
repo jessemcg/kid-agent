@@ -2,7 +2,7 @@ from gi.repository import Adw, Gtk
 
 from ..games.files import snapshot
 from .assets import decode
-from .common import background, button, clear, flow_add, icon, section, text, vbox
+from .common import background, button, clear, flow_add, icon, section, text, vbox, view_title
 from .conversation import Conversation
 
 
@@ -10,9 +10,7 @@ class Play:
     def __init__(self, window):
         self.window = window
         page = vbox(18)
-        label = text('Choose a game.', 'title-1')
-        label.add_css_class('play-title')
-        page.append(label)
+        page.append(view_title('play'))
         page.append(text('Play right away, or make a copy and change the rules.'))
         self.cards = vbox(13)
         page.append(self.cards)

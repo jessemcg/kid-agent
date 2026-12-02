@@ -118,3 +118,36 @@ images downloaded and passed the app’s existing validation on Home. A loopback
 Tutor preview displayed the real seedling photo with credit and license URL in
 References. No-match answers now omit the picture panel; an actual failed
 fetch still shows a message. The 28 automated and seven GTK tests passed.
+
+## Wikipedia evidence and Commons pictures — 2026-12-01
+
+These checks supersede the historical Tavily and catalog workflows above. A
+separate checkout, locked Python environment and temporary HOME/XDG data were
+used on Home. No hosted Tutor or child data was used.
+
+- Offline `kid-agent --check` and 40 automated tests passed, including the
+  loopback Pi bridge with two distinct excerpts in one model round and the
+  opt-in public Wikimedia smoke. The latter returned the phase and eclipse
+  articles and decoded suitable credited thumbnails for germination stages,
+  a waxing crescent, a lunar eclipse, and snare wires. File choices are not
+  pinned; the smoke checks meaning, decoding and attribution.
+- Twelve GTK conversation cases passed on the existing desktop bus. A held
+  picture job left both article references and the answer usable; publication
+  appended exactly one picture credit without rebuilding the open popover
+  or changing text width, scroll position or focus. Narrow mode held no
+  blank area. Reset, follow-ups, revocation and close canceled stale work.
+  A valid picture did not remove the unsourced label. The optional fixed-size
+  sweep could not be measured reliably under the local compositor's tiling.
+- Settings and the full GUI fixture passed. Both Create preview games handled
+  Space and returned with Escape. The live document portal mount ID was
+  unchanged. The loopback fixtures establish the multi-article workflow, not
+  how often a hosted Tutor chooses a second article well.
+
+### Representative article pictures
+
+With the public topic `daytime` and visual focus `sunlight on one half of Earth`,
+the earlier exact-match rules returned no image. The updated picker displayed
+the article's sunrise photograph in a disposable GTK window and showed the
+correct credit and license in References. Fixtures also covered an already-seen
+lead, an unrelated embedded image, and one broader Commons fallback. The 44-test
+unit/loopback/public-API suite and 12 standard GTK conversation cases passed.
