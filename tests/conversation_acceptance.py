@@ -358,6 +358,7 @@ class ConversationAcceptance(unittest.TestCase):
         w, c = self.window, self.learn
         self.assertTrue(c.entry.get_sensitive())
         self.assertTrue(c.finding.get_visible())
+        self.assertEqual(c.explore_heading.get_label(), 'Pick a question')
         self.assertFalse(c.answer_area.get_visible())
         self.assertTrue(c.reset_button.get_mapped())
         self.assertIs(c.reset_button.get_parent(), c.tabs.get_parent())
@@ -388,6 +389,7 @@ class ConversationAcceptance(unittest.TestCase):
 
         tap_twice()
         self.wait(lambda: c.choice_labels == FOG_1)
+        self.assertEqual(c.explore_heading.get_label(), 'Explore next')
         self.assertFalse(c.picture_area.get_visible())
         pid = c.pid
         self.assertTrue(content(c).startswith(STARTERS[0] + '\n\nFog explanation number 1.'))
@@ -431,6 +433,7 @@ class ConversationAcceptance(unittest.TestCase):
         release.set()
         self.wait(lambda: len(c.choice_labels) == 3)
         self.assertFalse(set(STARTERS) & set(c.choice_labels))
+        self.assertEqual(c.explore_heading.get_label(), 'Pick a question')
         self.assert_learn_title()
         self.assertEqual(roles, ['starters', 'answer', 'answer', 'answer', 'starters'])
         self.assertNotIn('Why do lakes form fog?', str(requests[-1]['messages']))

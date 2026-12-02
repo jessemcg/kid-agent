@@ -14,9 +14,9 @@ still use the same Pi session. Switching tabs doesn't submit a message or clear 
 draft. If a turn fails, the last complete answer stays available; Kid Agent never
 retries it automatically.
 
-- **Learn**: Tap one of three **Explore next** questions to ask it immediately,
+- **Learn**: Under **Pick a question**, tap a starter to ask it immediately,
   or type your own and press Enter or **Ask**. Tapping a question leaves any draft
-  alone. Suggestions above the reader change with each answer. On narrow or short
+  alone. After each answer, **Explore next** offers follow-up questions above the reader. On narrow or short
   windows they scroll with the answer; **↑ Explore next** at the end takes you back
   to the first pill. **Reset**, beside the Answer and Pi session tabs, immediately
   clears the conversation and draft and gets new starter questions. Larger,

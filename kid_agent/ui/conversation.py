@@ -176,7 +176,9 @@ class Conversation:
         self.choice_labels = ()
         if explore:
             self.explore_group = vbox(5)
-            self.explore_group.append(text('Explore next', 'heading'))
+            self.explore_group.set_margin_top(8)
+            self.explore_heading = text('Pick a question', 'heading')
+            self.explore_group.append(self.explore_heading)
             self.finding = text('Finding questions…', 'dim-label')
             self.finding.set_accessible_role(Gtk.AccessibleRole.STATUS)
             self.finding.set_visible(False)
@@ -304,6 +306,7 @@ class Conversation:
         self.send_button.set_sensitive(can_edit)
         self.choices.set_sensitive(can_edit)
         if self.explore:
+            self.explore_heading.set_label('Explore next' if self.displayed else 'Pick a question')
             self.explore_shortcut.set_visible(bool(self.compact and self.displayed and self.choice_labels))
         else:
             self.stop_button.set_sensitive(self.busy and not self.stop_requested)

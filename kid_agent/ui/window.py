@@ -25,8 +25,8 @@ CSS = b'''
   background-color: transparent; background-image: none; }
 .explore-choices > flowboxchild { padding: 0; }
 .question-pill {
-  min-height: 32px; padding: 0 10px; border-radius: 999px; font-weight: normal;
-  color: @window_fg_color; background-image: none; border: 1px solid @kid_learn_blue;
+  min-height: 32px; padding: 3px 14px; border-radius: 999px; font-weight: normal;
+  color: @window_fg_color; background-image: none; border: none; box-shadow: none;
   background-color: mix(@window_bg_color, @kid_learn_blue, .22);
 }
 .question-pill:hover { background-color: mix(@window_bg_color, @kid_learn_blue, .32); }
