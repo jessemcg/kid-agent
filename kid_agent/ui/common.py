@@ -31,7 +31,9 @@ def button(label, action, *, suggest=False):
 def flow_add(flow, widget):
     # A wrapping row of actions should tab to the button, not a grid cell
     # with no selection/activation semantics of its own.
-    flow.append(Gtk.FlowBoxChild(child=widget, focusable=False))
+    wrapper = Gtk.FlowBoxChild(child=widget, focusable=False)
+    wrapper.add_css_class('action-wrapper')
+    flow.append(wrapper)
 
 
 def text(value='', style=None):
@@ -76,7 +78,7 @@ def section(child):
 
 
 def conversation_layout(child, *, has_page_title=False):
-    """Clamp a conversation without putting its composer in a scroller."""
+    """Use the same margins and title alignment for conversation pages."""
     child.set_margin_start(14)
     child.set_margin_end(14)
     child.set_margin_top(PAGE_TOP_INSET if has_page_title else 8)
@@ -89,10 +91,10 @@ def clear(box):
         box.remove(first)
 
 
-def ask(parent, heading, body, yes_label, agreed):
+def ask(parent, heading, body, yes_label, agreed, *, cancel_label='Go back', cancelled=None):
     old = parent.get_focus()
     dialog = Adw.AlertDialog(heading=heading, body=body)
-    dialog.add_response('cancel', 'Go back')
+    dialog.add_response('cancel', cancel_label)
     dialog.add_response('yes', yes_label)
     dialog.set_response_appearance('yes', Adw.ResponseAppearance.DESTRUCTIVE)
     dialog.set_default_response('cancel')
@@ -100,8 +102,11 @@ def ask(parent, heading, body, yes_label, agreed):
     def chosen(_, result):
         if dialog.choose_finish(result) == 'yes':
             agreed()
-        elif old and old.get_root():
-            old.grab_focus()
+        else:
+            if cancelled:
+                cancelled()
+            if old and old.get_mapped():
+                old.grab_focus()
     dialog.choose(parent, None, chosen)
 
 
@@ -113,4 +118,10 @@ def info(parent, heading, body):
 
 
 def open_folder(path):
-    Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)
+    if not Gio.AppInfo.launch_default_for_uri(path.as_uri(), None):
+        raise OSError('The file manager did not open.')
+
+
+def trash_folder(path):
+    if not Gio.File.new_for_path(str(path)).trash(None):
+        raise OSError('Desktop Trash is unavailable.')

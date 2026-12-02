@@ -57,8 +57,13 @@ It is not a sandbox against another program running as the same Linux user.
   targets of text writes. Snapshot validation uses directory file descriptors,
   count and byte caps, and verifies local entry references. The approval binds
   the exact plan, project, base revision, file fingerprint and worker model.
-  Previews are disposable player snapshots; Keep checks the base again and
+  Previews are disposable player snapshots; Save game checks the base again and
   publishes a new revision atomically. Previous files are never overwritten.
+  The only bundled game is first installed as an owned, kept Snake project.
+  Library initialization is locked and marked so deleting it does not reseed it.
+  Files and Delete are native app actions, not model tools. Delete checks the
+  expected revision under the project lock and moves the whole project to
+  desktop Trash; there is no permanent-delete fallback.
 - The player is a separate process with isolated temporary HOME/config/cache,
   no game-to-host IPC, an ephemeral NetworkSession and a private `kidgame:`
   origin, with a resource allowlist and Content-Security-Policy. External

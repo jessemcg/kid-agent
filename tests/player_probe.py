@@ -1,6 +1,6 @@
 """Developer-only player capability/network check on an existing Linux desktop.
 
-Press Space once, inspect the reported statuses, then Escape. A local HTTP
+Press Space or click Run checks, inspect the statuses, then go back. A local HTTP
 listener verifies no request arrives even though the fixture tries a fetch
 and an external top-level navigation. No user data or remote traffic.
 """
@@ -12,15 +12,15 @@ from kid_agent.player.launch import Player
 
 HTML = b'''<!doctype html><html><head><meta charset="utf-8"><title>Player capability probe</title>
 <link rel="stylesheet" href="style.css"></head><body><main><h1>Player capability probe</h1>
-<p>Press Space to check capabilities.</p><p id="output">Waiting for Space</p>
+<p>Press Space or click Run checks.</p><button id="run">Run checks</button><p id="output">Waiting to start</p>
 </main><script type="module" src="game.js"></script></body></html>'''
 STYLE = b'body { font: 24px system-ui; background: #183451; color: #fff; padding: 2em } p { white-space: pre-line }'
 JS = '''const target = EXTERNAL;
 const canvas = () => document.createElement('canvas');
 const result = document.getElementById('output');
 let started = false;
-addEventListener('keydown', async e => {
-    if (e.code !== 'Space' || started) return;
+async function run() {
+    if (started) return;
     started = true;
     const report = t => result.textContent += t + '\\n';
     result.textContent = '';
@@ -38,7 +38,9 @@ addEventListener('keydown', async e => {
     catch { report('External fetch: blocked'); }
     report('External navigation attempted; if you see this, it was blocked.');
     location.href = target;
-});'''
+}
+addEventListener('keydown', e => { if (e.code === 'Space') run(); });
+document.querySelector('#run').addEventListener('click', run);'''
 
 
 def main():

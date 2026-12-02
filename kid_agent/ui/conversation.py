@@ -9,7 +9,7 @@ from uuid import uuid4
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
-from .common import ask, background, button, clear, conversation_layout, flow_add, scrolled, text, vbox
+from .common import background, button, clear, conversation_layout, flow_add, scrolled, text, vbox
 from .markdown import append, parts, tag_buffer
 
 PHOTO_SIZE = 215
@@ -104,28 +104,24 @@ class Presentation:
 
 class Conversation:
     def __init__(self, window, submit, reset, *, initial, followup, reset_label,
-                 page_title=None, heading=None, context=None, explore=False):
+                 page_title, composer_heading=None, context=None, explore=False):
         self.window, self.submit_callback, self.reset_callback = window, submit, reset
         self.initial, self.followup = initial, followup
         self.explore, self.compact, self.read_position = explore, False, 0
         box = self.box = vbox(7)
-        self.widget = conversation_layout(box, has_page_title=page_title is not None)
-        if page_title is not None:
-            box.append(page_title)
+        self.widget = conversation_layout(box, has_page_title=True)
+        box.append(page_title)
         self.stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         self.tabs = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START)
-        if explore:
-            self.tab_row = Gtk.Box(spacing=6)
-            self.tab_row.append(self.tabs)
-            box.append(self.tab_row)
-        else:
-            box.append(self.tabs)
+        self.tab_row = Gtk.Box(spacing=6)
+        self.tab_row.append(self.tabs)
+        box.append(self.tab_row)
         box.append(self.stack)
-
+        self.composer_group = vbox(5 if explore else 8)
+        self.composer_group.set_margin_top(8)
+        box.insert_child_after(self.composer_group, self.tab_row)
         self.reading = vbox(12)
         self.reading.set_margin_bottom(8)
-        if heading:
-            self.reading.append(heading)
         self.answer = AnswerText()
         self.card = vbox()
         self.card.add_css_class('conversation-card')
@@ -176,8 +172,7 @@ class Conversation:
                                    min_children_per_line=1, max_children_per_line=3)
         self.choice_labels = ()
         if explore:
-            self.explore_group = vbox(5)
-            self.explore_group.set_margin_top(8)
+            self.explore_group = self.composer_group
             self.explore_heading = text('Pick a question', 'heading')
             self.explore_group.append(self.explore_heading)
             self.finding = text('Finding questions…', 'dim-label')
@@ -187,7 +182,6 @@ class Conversation:
             self.choices.set_halign(Gtk.Align.START)
             self.choices.add_css_class('explore-choices')
             self.explore_group.append(self.choices)
-            box.insert_child_after(self.explore_group, self.tab_row)
             self.explore_shortcut = button('↑ Explore next', self._return_to_choices)
             self.explore_shortcut.set_halign(Gtk.Align.START)
             self.explore_shortcut.set_visible(False)
@@ -211,12 +205,20 @@ class Conversation:
         status_row.append(self.status)
         status_row.set_visible(False)
         box.append(status_row)
-        placeholder = 'Your own question…' if explore else 'Write here…'
-        self.entry = Gtk.Entry(placeholder_text=placeholder, max_length=6000, hexpand=True)
-        self.entry.update_property([Gtk.AccessibleProperty.LABEL], ['Your own question' if explore else 'Your message'])
+        self.entry = Gtk.Entry(placeholder_text='Your own question…' if explore else '',
+                               max_length=6000, hexpand=True, width_chars=4)
+        self.entry.update_property([Gtk.AccessibleProperty.LABEL], ['Your own question' if explore else 'Your game idea'])
         self.entry.connect('activate', self.send)
         self.send_button = button(initial, self.send, suggest=True)
         self.reset_button = button(reset_label, self.request_reset, suggest=explore)
+        self.tabs.remove_css_class('linked')
+        self.tabs.add_css_class('conversation-tabs')
+        self.tabs.set_valign(Gtk.Align.CENTER)
+        self.tabs.get_layout_manager().set_spacing(8)
+        self.tabs.set_hexpand(True)
+        self.composer = Gtk.Box(spacing=6)
+        self.composer.append(self.entry)
+        self.composer.append(self.send_button)
         if explore:
             self.reset_button.set_tooltip_text('Clear this chat and get new questions.')
             self.reset_button.get_child().set_wrap(False)
@@ -224,32 +226,23 @@ class Conversation:
             for action in (self.send_button, self.reset_button):
                 actions.add_widget(action)
                 action.set_valign(Gtk.Align.CENTER)
-            self.tabs.remove_css_class('linked')
-            self.tabs.add_css_class('learn-tabs')
-            self.tabs.set_valign(Gtk.Align.CENTER)
-            self.tabs.get_layout_manager().set_spacing(8)
-            tab_height = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
-            tab_height.add_widget(self.reset_button)
-            for tab in self.tabs:
-                tab.add_css_class('flat')
-                tab_height.add_widget(tab)
-            self.tabs.set_hexpand(True)
             self.tab_row.append(self.reset_button)
-            self.entry.set_width_chars(4)
-            self.composer = Gtk.Box(spacing=6)
-            self.composer.append(self.entry)
-            self.composer.append(self.send_button)
-            self.explore_group.append(self.composer)
-            self._space_learn_content()
             self.stop_button = None
         else:
-            box.append(self.entry)
-            self.buttons = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5, max_children_per_line=3)
-            self.buttons.add_css_class('conversation-actions')
-            box.append(self.buttons)
+            self.composer_group.append(composer_heading)
             self.stop_button = button('Stop', self.stop)
-            for item in (self.send_button, self.stop_button, self.reset_button):
-                flow_add(self.buttons, item)
+            self.status.set_hexpand(True)
+            self.status.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            status_row.append(self.stop_button)
+            self.entry.connect('changed', lambda *_: self._create_actions())
+        self.composer_group.append(self.composer)
+        tab_height = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+        if explore:
+            tab_height.add_widget(self.reset_button)
+        for tab in self.tabs:
+            tab.add_css_class('flat')
+            tab_height.add_widget(tab)
+        self._space_composer()
 
         self.terminal = self.bridge = self.pid = self.cancellable = None
         self.epoch = self.turn = 0  # Pi connection and protocol turn only
@@ -271,8 +264,7 @@ class Conversation:
         self.answer.get_buffer().set_text('Your conversation will appear here.')
         self.answer.add_css_class('dim-label')
         self.answer_note.set_visible(False)
-        if self.explore:
-            self.answer_area.set_visible(False)
+        self.answer_area.set_visible(False)
 
     def show_terminal_placeholder(self):
         clear(self.terminal_area)
@@ -291,21 +283,21 @@ class Conversation:
         self.picture_area.set_size_request(PHOTO_SIZE if wide else -1, -1)
         self.picture_area.set_visible(has_picture or (wide and self.picture_reserved))
 
-    def _space_learn_content(self):
+    def _space_composer(self):
         # Wide: both pages follow the composer. Compact: the composer scrolls
         # inside Answer, while the terminal follows the tab row directly.
         gap = 16 if self.compact else 24
         outside = gap - self.box.get_spacing()
         self.stack.set_margin_top(0 if self.compact else outside)
-        self.explore_group.set_margin_bottom(gap - self.reading.get_spacing() if self.compact else 0)
+        self.composer_group.set_margin_bottom(gap - self.reading.get_spacing() if self.compact else 0)
         self.terminal_area.set_margin_top(outside if self.compact else 0)
 
     def set_compact(self, compact):
-        if not self.explore or compact == self.compact:
+        if compact == self.compact:
             return
         self.compact = compact
-        self._space_learn_content()
-        group = self.explore_group
+        self._space_composer()
+        group = self.composer_group
         focus = self.window.get_focus()
         restore = focus and focus.is_ancestor(group)
         group.get_parent().remove(group)
@@ -335,10 +327,15 @@ class Conversation:
             self.explore_heading.set_label('Explore next' if self.displayed else 'Pick a question')
             self.explore_shortcut.set_visible(bool(self.compact and self.displayed and self.choice_labels))
         else:
-            self.stop_button.set_sensitive(self.busy and not self.stop_requested)
+            self._create_actions()
         self.reset_button.set_sensitive(self.allow_new)
         self.spinner.set_visible(self.busy)
         self.spinner.set_spinning(self.busy)
+
+    def _create_actions(self):
+        self.stop_button.set_visible(self.busy)
+        self.stop_button.set_sensitive(self.busy and not self.stop_requested)
+        self.reset_button.set_visible(bool(self.entry.get_text() or self.busy or self.displayed))
 
     def send(self, *_):
         if not self.send_button.get_sensitive():
@@ -370,11 +367,7 @@ class Conversation:
         self.choices.set_visible(bool(self.choice_labels))
 
     def request_reset(self, *_):
-        if not self.explore and (self.entry.get_text() or self.busy or self.displayed):
-            ask(self.window, 'Start fresh?', 'The current conversation, draft and any unfinished work will be cleared.',
-                'Start fresh', self.reset_callback)
-        else:
-            self.reset_callback()
+        self.reset_callback()
 
     def start(self, question=None, *, on_failure=None, status=None, from_choice=False):
         """Accept a turn before any async staging, startup or bridge acknowledgement."""
@@ -382,9 +375,15 @@ class Conversation:
             return None
         self.active = Presentation(question, on_failure, from_choice)
         self.stop_requested = False
+        self.status.set_label(status or ('Pi is working…' if self.ready else 'Starting Pi…'))
+        if self.stop_button:
+            focus = self.window.get_focus()
+            if focus and focus.is_ancestor(self.composer_group):
+                self.stop_button.set_visible(True)
+                self.stop_button.set_sensitive(True)
+                self.stop_button.grab_focus()
         if question is not None and not from_choice:
             self.entry.set_text('')
-        self.status.set_label(status or ('Pi is working…' if self.ready else 'Starting Pi…'))
         self.stack.set_visible_child_name('pi')
         self.update()
         return self.active
@@ -410,7 +409,7 @@ class Conversation:
                unchecked_note='', picture_job=None):
         if turn is not self.active:
             return
-        self.status.set_label('Putting the answer together…')
+        self.status.set_label('Putting the answer together…' if self.explore else 'Finishing…')
 
         def prepare():
             markdown, labels = prepare_answer(answer) if prepare_answer else (answer, choices)
@@ -609,7 +608,8 @@ class Conversation:
     def _terminal_start(self, stamp, bridge):
         clear(self.terminal_area)
         terminal = ReadOnlyTerminal()
-        terminal.set_size(29, 5)  # Minimum starting grid, not the window's reading height.
+        # Create's status row also holds Stop; leave it room at the minimum height.
+        terminal.set_size(*((29, 5) if self.explore else (24, 3)))
         terminal.set_scroll_on_output(False)
         self.terminal_area.append(scrolled(terminal))  # VTE supplies the scrollback adjustment; GTK shows overflow only.
         # VTE paints its own canvas; CSS on the rounded card alone isn't enough.

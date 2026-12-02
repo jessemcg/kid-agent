@@ -16,7 +16,6 @@ ROLES = {
         'search_topic': ('Consult one English Wikipedia article by short public topic. Optionally name the specific visual teaching point.',
                          {**obj(query=string(120), visual_focus=string(120)), 'required': ['query']}),
     },
-    'play-guide': {},
     'create-planner': {
         'offer_choices': ('Offer two short choices for the single question in your answer.', obj(first=string(70), second=string(70))),
         'offer_plan': ('Offer the plan for the child to review and approve.',

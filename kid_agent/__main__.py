@@ -14,21 +14,19 @@ def modules():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='kid-agent')
-    parser.add_argument('--check', action='store_true', help='Check packages and bundled starter games without opening a window')
+    parser.add_argument('--check', action='store_true', help='Check packages and bundled resources without opening a window or initializing the game library')
     args = parser.parse_args(argv)
     try:
         modules()
         if args.check:
-            from .games.catalog import GameCatalog
-            from .games.files import snapshot
+            from .games.catalog import check_sample
             from .agent.policy import ROLES, prompt
             from .learn.starter_catalog import CardDeck
             from ctypes import CDLL
             import markdown_it
             CDLL('libseccomp.so.2')
-            for game in GameCatalog().starters():
-                snapshot(game.files)
-                print(f'{game.title}: files verified')
+            check_sample()
+            print('Snake: files verified')
             for role in ROLES:
                 prompt(role, 10)
             if len(CardDeck().cards()) != 3:

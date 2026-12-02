@@ -1,4 +1,55 @@
-# First-release acceptance
+# Kid Agent acceptance
+
+## Current checks: Create first, play what you made
+
+Use a disposable checkout and its paired `project-env` environment. Keep
+HOME and XDG app data temporary; run GTK checks on the existing local desktop
+bus. Record `findmnt -M "$XDG_RUNTIME_DIR/doc" -o ID,TARGET,FSTYPE` before
+and after. Do not run a second portal session against the live runtime directory.
+
+- Run `kid-agent --check` with fresh HOME/XDG paths and check it creates no
+  settings or projects. `tests.test_library` covers one-time concurrent load,
+  recovery on either side of sample publication, bad bundles, legacy projects,
+  stale revisions, linked paths, lock conflicts, Trash failure, and no reseed.
+- Run `python -m tests.gui_acceptance` with fixture models. In both previews
+  and the saved shelf game, press Space or use **Jump**, check that the score
+  changes, then return with **Esc** or **Back to games**. The fixture exercises
+  **Files** and **Delete…** on synthetic games. For native Trash, set
+  `KID_GUI_REAL_TRASH=1` and use a private `TMPDIR` on the same filesystem as HOME;
+  the fixture verifies
+  the project, both Snake revisions, covers and credit in its temporary Trash.
+- Run the unit, conversation, settings and player suites listed in the README.
+  Inspect Learn → Create → Play navigation, the composer, terminal and Stop
+  at wide and compact sizes, including 320 × 405 with larger text. Check
+  light/dark/high contrast, focus, and hover at the button and wrapper edges.
+
+### Home results — 2026-12-02
+
+- Disposable checkout and paired managed Python environment: read-only `--check`,
+  49 passing unit/loopback tests (two opt-in external checks skipped), 15 passing
+  conversation cases (the optional fixed-geometry case was not counted), and
+  settings acceptance passed. A legacy Pong project made with the previous
+  bundle loaded with its original manifest and files unchanged.
+- The GUI fixture preserved drafts and the planner session across revisits,
+  made exactly one new project, and saved a second Snake revision under the same
+  ID. Both isolated previews and the saved shelf game registered **Jump**
+  (0 → 1) and returned through **Back to games**. Files dispatched one directory
+  URI. Cancel and Trash failure preserved the draft, then native Trash moved
+  the whole Snake project. Removing the last game focused **Create a game**.
+  Deleting an unfinished project from My games preserved the unrelated editor draft.
+- Desktop inspection covered wide and 320 × 405 layouts with larger text,
+  light/dark/high contrast, forced hover on Files and Modify, and GTK keyboard
+  focus state. The compact Pi screen kept the read-only terminal and Stop above
+  the navigation. Injected Space/Escape did not reliably reach the Wayland
+  player; the preview and player capability tests used the accessible buttons.
+  The player probe confirmed local Canvas, WebGL2, Web Audio and Wasm and
+  no requests to the loopback listener. The live document portal mount ID
+  did not change. No real games, settings or hosted services were used.
+
+The records below describe earlier app versions, including retired Play hints,
+Pong as a bundled sample, and starter copies. They are not current workflows.
+
+## First-release acceptance
 
 Executed locally on **Home**, Ubuntu 26.04 / GNOME Wayland, managed Python
 3.13.12, WebKitGTK 2.52, and Pi 1.7.0. Fedora, Ubuntu 24.04, ARM64 and other

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from kid_agent.agent import pi
-from kid_agent.games.catalog import Approval, GameCatalog, Plan
+from kid_agent.games.catalog import Approval, GameCatalog, Plan, SNAKE_ID
 from kid_agent.games.files import FileBroker, fingerprint, snapshot, validate
 from kid_agent.paths import encode
 from kid_agent.settings import Preferences
@@ -23,15 +23,15 @@ class GameTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.catalog = GameCatalog(self.root / 'projects')
 
-    def test_blank_remix_approval_keep_restore_and_start_immutability(self):
-        starter = next(self.catalog.starters())
-        starting = snapshot(starter.files)
-        for template in (None, starter):
-            game = self.catalog.create(template)
+    def test_blank_and_owned_sample_approval_keep_restore(self):
+        snake, = self.catalog.projects(kept_only=True)[0]
+        starting = snapshot(snake.files)
+        blank = self.catalog.create(PLAN.title)
+        for game, count in ((blank, 1), (snake, 2)):
             before = snapshot(game.files)
             approval = Approval.bind(game, before, 'test/builder', PLAN)
             self.assertEqual(before, self.catalog.base(approval))
-            self.assertEqual(self.catalog.projects(kept_only=True)[0], [] if template is None else [previous])
+            self.assertEqual(len(self.catalog.projects(kept_only=True)[0]), count)
             worker = FileBroker(before)
             worker.call('write_file', {'path': 'index.html','text': GAME['index.html'].decode()})
             self.assertEqual(snapshot(game.files), before)
@@ -44,10 +44,12 @@ class GameTests(unittest.TestCase):
             updated = self.catalog.keep(Approval.bind(previous, snapshot(previous.files), 'test/builder', PLAN), GAME)
             restored = self.catalog.restore(updated.id, updated.revision, previous.revision)
             self.assertEqual(restored.revision, previous.revision)
-            self.assertEqual(snapshot(starter.files), starting)
+            self.assertEqual(snapshot(snake.files), starting)
             data = self.catalog.read(game.id)[1]
             self.assertEqual(data['revisions'][restored.revision]['playtest'], 'manual')
-            self.assertNotIn('license', data if template is None else data['revisions'][restored.revision])
+            self.assertNotIn('license', data['revisions'][restored.revision])
+            self.assertEqual(previous.id, game.id)
+            self.assertEqual(data['provenance'].get('license'), 'CC0-1.0' if game.id == SNAKE_ID else None)
 
     def test_conflict_and_failed_publish_leave_previous_revision(self):
         game = self.catalog.create()

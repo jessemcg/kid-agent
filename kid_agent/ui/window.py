@@ -5,7 +5,7 @@ from ..games.files import snapshot
 from ..paths import APP_ID, RESOURCES
 from ..player.launch import Player
 from ..settings import Preferences
-from .common import ask, background, button, info
+from .common import ask, background, button, info, trash_folder
 from .create import Create
 from .learn import Learn
 from .play import Play
@@ -24,8 +24,9 @@ CSS = b'''
 button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }
 .picture-enlarge-badge { margin: 8px; padding: 5px; border-radius: 99px; color: white; background: rgba(0,0,0,.7); }
 .picture-viewer { padding: 8px 16px 16px; }
-.conversation-actions > flowboxchild:hover, .explore-choices > flowboxchild:hover {
-  background-color: transparent; background-image: none; }
+flowboxchild.action-wrapper:hover { background-color: transparent; background-image: none; }
+.project-navigation > button { padding-left: 10px; padding-right: 10px; }
+.game-cover { border-radius: 7px; background-color: alpha(currentColor, .08); }
 .explore-choices > flowboxchild { padding: 0; }
 .question-pill {
   min-height: 32px; padding: 3px 14px; border-radius: 999px; font-weight: normal;
@@ -35,11 +36,13 @@ button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }
 .question-pill:hover { background-color: mix(@window_bg_color, @kid_learn_blue, .32); }
 .question-pill:active { background-color: mix(@window_bg_color, @kid_learn_blue, .42); }
 .question-pill:disabled { opacity: .55; }
-.question-pill:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
-.learn-tabs button { min-width: 0; font-weight: bold; border-radius: 8px; }
-.learn-tabs button:not(:checked) label { opacity: .65; }
-.learn-tabs button:checked { background-color: alpha(currentColor, .10); }
-.learn-tabs button:checked:hover { background-color: alpha(currentColor, .15); }
+.question-pill:focus-visible, flowboxchild.action-wrapper button:focus-visible {
+  outline: 2px solid currentColor; outline-offset: -3px;
+}
+.conversation-tabs button { min-width: 0; font-weight: bold; border-radius: 8px; }
+.conversation-tabs button:not(:checked) label { opacity: .65; }
+.conversation-tabs button:checked { background-color: alpha(currentColor, .10); }
+.conversation-tabs button:checked:hover { background-color: alpha(currentColor, .15); }
 .view-title { padding-bottom: 5px; border-bottom: 3px solid; }
 .learn-title { border-bottom-color: @kid_learn_blue; }
 .play-title { border-bottom-color: #2b966b; }
@@ -59,7 +62,8 @@ class Window(Adw.ApplicationWindow):
             self.settings_error = f'Could not read preferences: {exc}'
         self.catalog = GameCatalog()
         self.player = None
-        self.launching = False
+        self.game_operations = set()
+        self.launching = self.stop_launching = False
         self.closing = False
         self.launch_generation = 0
         self.dialog_settings = None
@@ -68,9 +72,10 @@ class Window(Adw.ApplicationWindow):
         self.play = Play(self)
         self.create = Create(self)
         for name, title, illustration, obj in [('learn', 'Learn', 'system-help-symbolic', self.learn),
-                                              ('play', 'Play', 'applications-games-symbolic', self.play),
-                                              ('create', 'Create', 'document-edit-symbolic', self.create)]:
+                                              ('create', 'Create', 'document-edit-symbolic', self.create),
+                                              ('play', 'Play', 'applications-games-symbolic', self.play)]:
             self.stack.add_titled_with_icon(obj.widget, name, title, illustration)
+        self.stack.connect('notify::visible-child-name', self._view_changed)
         main = Adw.ToolbarView()
         header = Adw.HeaderBar()
         title = Adw.WindowTitle(title='Kid Agent')
@@ -118,7 +123,11 @@ class Window(Adw.ApplicationWindow):
         current = self.get_current_breakpoint()
         self.learn.conversation.narrow(current in (narrow, tight))
         self.learn.conversation.set_compact(current is not None)
-        self.create.conversation.narrow(current in (narrow, tight))
+        self.create.layout(narrow=current in (narrow, tight), compact=current is not None)
+
+    def _view_changed(self, *_):
+        if self.stack.get_visible_child_name() == 'play' and not self.play.generation:
+            self.play.refresh()
 
     def set_preferences(self, value):
         old = self.preferences
@@ -132,32 +141,86 @@ class Window(Adw.ApplicationWindow):
 
     def about(self, *_):
         Adw.AboutDialog(application_name='Kid Agent', application_icon=APP_ID, version='0.1.0',
-                        comments='Learn something. Play a game. Make one of your own.',
+                        comments='Learn something. Make a game. Play what you made.',
                         website='https://github.com/jessemcg/kid-agent', license_type=Gtk.License.GPL_3_0_ONLY).present(self)
 
     def installation(self, *_):
-        info(self, 'Installation & updates', 'Offline starters are included. You do not need Pi to play them.\n\nStandalone installation: close Kid Agent before running kid-agent-update. Use kid-agent-update --rollback to return to the previous release.\n\nFor optional Pi, see the installation guide in the Kid Agent README. Wikipedia articles and pictures for Learn need no extra installation or key. Nothing is installed or updated on startup.')
+        info(self, 'Installation & updates', 'Snake is included as an editable example. You do not need Pi to play saved games.\n\nStandalone installation: close Kid Agent before running kid-agent-update. Use kid-agent-update --rollback to return to the previous release.\n\nFor optional Pi, see the installation guide in the Kid Agent README. Wikipedia articles and pictures for Learn need no extra installation or key. Nothing is installed or updated on startup.')
+
+    def game_busy(self, key):
+        return key in self.game_operations
+
+    def begin_game(self, key):
+        if self.closing or self.game_busy(key):
+            return False
+        self.game_operations.add(key)
+        return True
+
+    def end_game(self, key):
+        self.game_operations.discard(key)
+
+    def delete_game(self, game, focus):
+        editing = self.create.game and self.create.game.id == game.id
+        if (self.launching or self.player or (editing and self.create.opening)
+                or (self.create.staging and not self.create.game) or not self.begin_game(game.id)):
+            info(self, 'This game is busy', 'Try deleting it again when it is ready.')
+            return
+        body = 'All saved versions of this game will move to the Trash together.'
+        if not game.kept or (editing and self.create.unsaved()):
+            body += ' The unfinished idea for this game will also be removed from Kid Agent.'
+        focus.grab_focus()
+
+        def finished(_, error):
+            self.end_game(game.id)
+            if self.closing:
+                return
+            focus.set_sensitive(True)
+            if error:
+                if focus.get_mapped():
+                    focus.grab_focus()
+                info(self, 'Could not move the game to Trash', str(error))
+                return
+            self.create.deleted(game)
+            if self.play.generation:
+                self.play.refresh(deleted=game.id)
+
+        def remove():
+            focus.set_sensitive(False)
+            background(lambda: self.catalog.delete(game.id, game.revision, trash_folder), finished)
+
+        ask(self, f'Delete “{game.title}”?', body, 'Move to Trash', remove,
+            cancel_label='Keep game', cancelled=lambda: self.end_game(game.id))
 
     def play_game(self, game, focus):
-        if self.player or self.launching:
+        if self.player or self.launching or not self.begin_game(game.id):
             return
         self.launching = True
         focus.set_sensitive(False)
+
+        def load():
+            with self.catalog.access(game.id, game.revision) as current:
+                if not current.kept:
+                    raise ValueError('Save the game in Create before playing it here.')
+                return snapshot(current.files)
+
         def ready(value, error):
             self.launching = False
             focus.set_sensitive(True)
-            if self.closing:
-                return
-            if error:
-                info(self, 'This game is not ready', str(error))
-            else:
-                self.launch_player(value, game.title, focus)
-        background(lambda: snapshot(game.files), ready)
+            if self.closing or error:
+                self.end_game(game.id)
+                if not self.closing:
+                    info(self, 'This game is not ready', str(error))
+            elif not self.launch_player(value, game.title, focus, release=lambda: self.end_game(game.id)):
+                self.end_game(game.id)
 
-    def launch_player(self, files, title, restore, callback=None):
+        background(load, ready)
+
+    def launch_player(self, files, title, restore, callback=None, *, release=None):
         if self.player or self.launching or self.closing:
-            return
+            return False
+
         self.launching = True
+        self.stop_launching = False
         self.launch_generation += 1
         generation = self.launch_generation
         self.stop_player.set_visible(True)
@@ -168,13 +231,18 @@ class Window(Adw.ApplicationWindow):
         def ended(code):
             if generation != self.launch_generation or self.closing:
                 return False
+            if self.stop_launching:
+                code = -99
             self.player = None
-            self.launching = False
+            self.launching = self.stop_launching = False
             self.stack.set_sensitive(True)
             self.stop_player.set_visible(False)
+            self.stop_player.set_sensitive(True)
             self.present()
             if restore.get_root():
                 restore.grab_focus()
+            if release:
+                release()
             if callback:
                 callback(code)
             if code > 0 and not callback:
@@ -195,23 +263,25 @@ class Window(Adw.ApplicationWindow):
                 ended(2)
             else:
                 self.player = player
+                if self.stop_launching:
+                    player.stop()
         background(lambda: Player(files, title, finished), started)
+        return True
 
     def stop_game(self, *_):
         if self.player:
             self.player.stop()
-        elif self.launching:
-            self.launch_generation += 1
-            self.launching = False
-            self.stop_player.set_visible(False)
-            self.stack.set_sensitive(True)
+        elif self.launching and self.stop_player.get_visible():
+            # Keep the gate until the requested stop's helper has been reaped.
+            self.stop_launching = True
+            self.stop_player.set_sensitive(False)
+            self.stop_player.set_label('Stopping…')
 
     def close_requested(self, *_):
         if self.closing:
             return False
         conv = self.learn.conversation
-        if self.create.unsaved() or conv.busy or conv.entry.get_text() or any(
-                hint.busy or hint.entry.get_text() for hint in self.play.hints):
+        if self.create.unsaved() or conv.busy or conv.entry.get_text():
             ask(self, 'Close Kid Agent?', 'Unfinished conversations and previews will be cleared. Kept games stay safe.',
                 'Close Kid Agent', self.quit)
             return True
@@ -228,7 +298,6 @@ class Window(Adw.ApplicationWindow):
         self.learn.close()
         self.create.generation += 1
         self.create.conversation.close()
-        self.play.close()
         if self.player:
             self.player.stop()
 

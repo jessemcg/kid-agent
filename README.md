@@ -1,8 +1,8 @@
 # Kid Agent
 
-Learn something. Play a game. Make one of your own. Kid Agent is a GTK 4 /
-libadwaita desktop app. **Play is offline**. Learn, optional hints, and game
-planning/building use an explicitly selected Pi model. A submission opens
+Learn something. Make a game. Play what you made. Kid Agent is a GTK 4 /
+libadwaita desktop app. **Play is offline**. Learn and game planning/building
+use explicitly selected Pi models. A submission opens
 **Pi session** with a spinner and the real, read-only terminal. It shows Pi’s native startup logo
 and lists the extensions loaded for this child session, not the parent’s extensions.
 The scrollbar appears only when the session has scrollback. It shows any
@@ -29,13 +29,20 @@ retries it automatically.
   detail but can show a broader illustration of the article instead. Tap the picture
   to see the full image in a larger viewer; press **Esc** or **Close** to return
   to the same spot in the answer. Enlarging it does not download another image.
-- **Play**: Start with Snake or two-player Pong. **Esc** or **Back to games**
-  returns to the same card. **Make it mine** copies a starter into Create.
-- **Create**: Start a small project, share an idea, review the plan, and choose
-  **Make this game**. **Try it** opens the build's own offline player. When you
-  return, **Keep this version** puts the game on the Play shelf. **Versions**
-  can restore a previously kept version. **Files** and **Game pictures** let
-  you inspect source and local assets. No feature automatically shares a game.
+- **Create**: Type a game idea and choose **Send**. Nothing is sent or created
+  just by opening Create or typing. Review the plan and choose **Make this game**
+  to start building. **Try it** opens an isolated offline preview. After a
+  successful manual try, **Save game** puts the game on the Play shelf or updates
+  its existing card. **My games** opens your saved and unfinished projects.
+  **New game** opens a fresh idea box without changing the saved game.
+  **Files** opens the selected project's current saved folder in the system file
+  manager. **Start over** clears the idea but stays on the same project.
+- **Play**: Play saved games without a model, or choose **Modify** to open that
+  same game in Create. **Esc** or **Back to games** returns to the originating
+  card. The library starts with one editable Snake example, credited to Steven
+  Lambert. **Delete…** moves the whole project, including previous versions, to
+  desktop Trash after confirmation. No permanent-delete fallback; deleting
+  Snake does not make it reappear. No feature automatically shares a game.
 
 ## Maintained checkout (Jesse)
 
@@ -180,9 +187,10 @@ KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
 ```
 
 The application, icon and documentation use GPL-3.0-only (`LICENSE`). The
-starter games are Steven Lambert's **Basic Snake** and **Basic Pong**, licensed
-CC0-1.0. Each original notice, revision, digest and adaptation note lives under
-[`kid_agent/resources/starters/`](kid_agent/resources/starters/). The original
-starter thumbnails and initial blank game template are also dedicated CC0-1.0.
+bundled Snake example is adapted from Steven Lambert’s **Basic Snake**, licensed
+CC0-1.0. Its [upstream notice](kid_agent/resources/starters/snake/UPSTREAM.txt)
+and provenance are kept with the example project. The bundled cover and blank
+game template are also dedicated CC0-1.0. Existing projects, including those
+previously made from Basic Pong or Basic Snake, are not replaced or migrated.
 Independent child creations do not receive this application's license. Online
 Learn pictures may be copyrighted; see the credit and reuse terms in References.

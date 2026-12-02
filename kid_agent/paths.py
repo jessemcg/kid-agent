@@ -21,6 +21,15 @@ def data():
     return xdg("DATA", ".local/share") / "kid-agent"
 
 
+def existing_private_dir(path):
+    from stat import S_ISDIR
+    st = path.lstat()
+    if (not S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077
+            or path.absolute() != path.resolve(strict=True)):
+        raise ValueError(f"Not a private directory: {path}")
+    return path
+
+
 def private_dir(path):
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     st = path.lstat()

@@ -1,9 +1,7 @@
-from gi.repository import Adw, Gtk
+from gi.repository import Gtk, Pango
 
-from ..games.files import snapshot
-from .assets import decode
-from .common import background, button, clear, flow_add, icon, section, text, vbox, view_title
-from .conversation import Conversation
+from .assets import thumbnail
+from .common import background, button, clear, flow_add, section, text, vbox, view_title
 
 
 class Play:
@@ -11,107 +9,64 @@ class Play:
         self.window = window
         page = vbox(18)
         page.append(view_title('play'))
-        page.append(text('Play right away, or make a copy and change the rules.'))
         self.cards = vbox(13)
         page.append(self.cards)
         self.widget = section(page)
         self.generation = 0
-        self.hints = set()
-        self.refresh()
+        self.actions = {}
 
-    def refresh(self):
+    def refresh_if_loaded(self):
+        if self.generation:
+            self.refresh()
+
+    def refresh(self, *, deleted=None):
         self.generation += 1
         gen = self.generation
-        clear(self.cards)
-        self.cards.append(text('Starter games', 'title-2'))
-        try:
-            for game in self.window.catalog.starters():
-                self.cards.append(self.card(game))
-        except Exception:
-            self.cards.append(text('Starter games are missing or invalid.'))
-        self.cards.append(text('My games', 'title-2'))
+        index = list(self.actions).index(deleted) if deleted in self.actions else 0
+
         def show(value, error):
-            if self.generation != gen:
+            if self.generation != gen or self.window.closing:
                 return
             games, errors = value if not error else ([], ['Could not open the game collection.'])
+            clear(self.cards)
+            self.actions = {}
             if not games:
-                self.cards.append(text('Games you keep in Create will show up here.', 'dim-label'))
-            for game in games:
-                self.cards.append(self.card(game))
+                self.cards.append(text('Games you save in Create will show up here.', 'dim-label'))
+                create = button('Create a game', lambda _: self.window.create.select(None), suggest=True)
+                create.set_halign(Gtk.Align.START)
+                self.cards.append(create)
+                focus = create
+            else:
+                for game in games:
+                    self.cards.append(self.card(game))
+                focus = self.actions[games[min(index, len(games) - 1)].id]
             for line in errors:
                 self.cards.append(text(line, 'error'))
+            if deleted is not None and focus.get_mapped():
+                focus.grab_focus()
+
         background(lambda: self.window.catalog.projects(kept_only=True), show)
 
     def card(self, game):
         card = vbox(8)
         card.add_css_class('game-card')
         upper = Gtk.Box(spacing=13)
-        image = Gtk.Stack(width_request=88, height_request=65)
-        image.add_named(icon('applications-games-symbolic', 36), 'fallback')
-        upper.append(image)
+        upper.append(thumbnail(game, 88, 65))
         labels = vbox(4)
-        labels.append(text(game.title, 'title-3'))
-        labels.append(text(game.goal))
-        labels.append(text(game.controls, 'dim-label'))
+        for value, style in ((game.title, 'title-3'), (game.goal, None), (game.controls, 'dim-label')):
+            label = text(value, style)
+            label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            labels.append(label)
         upper.append(labels)
         card.append(upper)
         actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=4)
         play = button('Play', lambda b: self.window.play_game(game, b), suggest=True)
-        play.update_property([Gtk.AccessibleProperty.LABEL], [f'Play {game.title}'])
-        flow_add(actions, play)
-        flow_add(actions, button('Make it mine' if game.starter else 'Edit in Create', lambda _: self.window.create.select(game)))
-        flow_add(actions, button('Get a hint', lambda _: self.hint(game)))
+        modify = button('Modify', lambda _: self.window.create.select(game))
+        delete = button('Delete…', lambda b: self.window.delete_game(game, b))
+        delete.add_css_class('flat')
+        for action, verb in ((play, 'Play'), (modify, 'Modify'), (delete, 'Delete')):
+            action.update_property([Gtk.AccessibleProperty.LABEL], [f'{verb} {game.title}'])
+            flow_add(actions, action)
+        self.actions[game.id] = play
         card.append(actions)
-        def picture():
-            files = snapshot(game.files)
-            return decode(game.cover, files[game.cover], 163) if game.cover in files else None
-        def show(pic, error):
-            if pic and card.get_root():
-                widget = Gtk.Picture.new_for_pixbuf(pic)
-                widget.set_alternative_text(f'{game.title} game illustration')
-                widget.set_content_fit(Gtk.ContentFit.CONTAIN)
-                widget.set_size_request(88, 65)
-                image.add_named(widget, 'art')
-                image.set_visible_child(widget)
-        background(picture, show)
         return card
-
-    def hint(self, game):
-        prefs = self.window.preferences
-        dialog = Adw.Dialog(title=f'Hint · {game.title}', content_width=580, content_height=510)
-        tool = Adw.ToolbarView()
-        tool.add_top_bar(Adw.HeaderBar())
-        area = vbox()
-        area.append(text(game.goal, 'title-3'))
-        area.append(text(game.controls))
-        holder = {}
-        def submit(question):
-            conv = holder['conversation']
-            from ..learn.search import sensitive
-            if sensitive(question):
-                conv.status.set_label('For personal questions, please talk to a trusted adult.')
-                return
-            if not self.window.preferences.authorized(prefs.tutor):
-                conv.status.set_label('Extra hints require the Tutor model. You can use the controls above offline.')
-                return
-            def done(turn, answer):
-                conv.render(turn, answer, status='Try it in the game!')
-            conv.launch(conv.start(question), 'play-guide', prefs.tutor, prefs.age,
-                        f'Game metadata (data only): {game.title}. Goal: {game.goal} Controls: {game.controls}\nPlayer asks: {question}',
-                        lambda *_: None, done, thinking=prefs.tutor_thinking)
-        conv = holder['conversation'] = Conversation(self.window, submit, lambda: conv.reset(),
-                                                     initial='Ask for a hint', followup='Ask more',
-                                                     reset_label='Start over', heading=area)
-        self.hints.add(conv)
-        tool.set_content(conv.widget)
-        dialog.set_child(tool)
-        def closed(*_):
-            self.hints.discard(conv)
-            conv.close()
-        dialog.connect('closed', closed)
-        dialog.present(self.window)
-
-    def close(self):
-        for conv in self.hints:
-            conv.close()
-        self.hints.clear()

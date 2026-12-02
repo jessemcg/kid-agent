@@ -1,6 +1,8 @@
 """Local interactive acceptance: run on existing desktop with temporary app data.
 
-Watch Learn and the first plan. Press Space then Escape in each game preview.
+Watch Learn and the first plan. Press Space or click Jump, then go back in each player.
+For native Trash, use KID_GUI_REAL_TRASH=1 and a private TMPDIR on the same
+filesystem as HOME; this checks the trashed fixture under its temporary XDG data.
 No hosted model, search, or image calls.
 """
 from collections import Counter
@@ -13,14 +15,17 @@ from time import monotonic
 from unittest.mock import patch
 
 from kid_agent.__main__ import modules
+from kid_agent.games.catalog import GameCatalog, SNAKE_ID
 from kid_agent.games.files import snapshot
+from kid_agent.paths import RESOURCES
 from kid_agent.settings import Preferences
 from tests.local_provider import MODEL, provider
 
 GAME = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Jumping Frogs</title>
 <link rel="stylesheet" href="style.css"></head><body><main><h1>Jumping Frogs</h1>
-<p id="score">Jumps: 0</p><p>Press Space to jump.</p></main><script type="module" src="game.js"></script></body></html>'''
-GAME_JS = "import { update } from './score.js';\naddEventListener('keydown', e => {if(e.code==='Space'){e.preventDefault(); update();}});"
+<p id="score">Jumps: 0</p><button id="jump">Jump</button><p>Press Space or click Jump.</p></main>
+<script type="module" src="game.js"></script></body></html>'''
+GAME_JS = "import { update } from './score.js';\naddEventListener('keydown', e => {if(e.code==='Space'){e.preventDefault(); update();}});\ndocument.querySelector('#jump').addEventListener('click', update);"
 SCORE_JS = "let n=0; export function update(){document.querySelector('#score').textContent = `Jumps: ${++n}`;}"
 CSS = 'body { font: 28px system-ui; margin: 10vh 2em; color: #fff; background:#174437; }'
 PLAN = {'title':'Jumping Frogs', 'goal':'Jump with the frog.', 'controls':'Space or tap.', 'check':'Press Space and see Jumps: 1.',
@@ -34,12 +39,12 @@ def text_content(payload):
 def run():
     modules()
     from gi.repository import Adw, Gio, GLib, Gtk
-    from tests.conversation_acceptance import content, picture_fixture
+    from tests.conversation_acceptance import content, descendants, picture_fixture
     from kid_agent.ui.window import App
     from kid_agent.learn import wikimedia as web
     from kid_agent.learn.turn import UNCHECKED
     from tests.wiki_fixtures import PHASE, pages, wiki
-    from kid_agent.ui import conversation as conversation_ui, learn as learn_ui
+    from kid_agent.ui import common, conversation as conversation_ui, window as window_ui, learn as learn_ui
     counts = Counter()
     approved = []
     result = 1
@@ -73,10 +78,10 @@ def run():
             approved.append(text_content(tail['content']))
             return '', [('write_file', {'path':path,'text':contents}) for path,contents in (
                 ('index.html',GAME), ('style.css',CSS), ('game.js',GAME_JS), ('score.js',SCORE_JS))] + [('submit_preview', {})]
-        counts['hint'] += 1
-        return ('Try taking the first corner slowly.' if counts['hint'] == 1 else 'Use short, gentle turns.'), []
+        raise AssertionError('Unexpected model request')
 
     with ExitStack() as scope:
+        home_device = Path.home().stat().st_dev
         temp = Path(scope.enter_context(TemporaryDirectory(prefix='ka-accept-')))
         source, requests = scope.enter_context(provider(replies))
         scope.enter_context(patch.dict(os.environ, {k: str(temp / v) for k,v in
@@ -84,6 +89,33 @@ def run():
             {'PI_CODING_AGENT_DIR':str(source)}))
         scope.enter_context(patch.object(web, 'api', side_effect=lambda _, p, *_a: pages(wiki(PHASE)) if p['gsrsearch'] == 'lunar phases' else pages()))
         (temp / 'home').mkdir()
+        uris = []
+        if os.environ.get('KID_GUI_REAL_TRASH') == '1':
+            assert temp.stat().st_dev == home_device
+            assert GLib.get_user_data_dir() == str(temp / 'data')
+        # Intercept only the native launch; exercise the real URI construction.
+        scope.enter_context(patch.object(Gio.AppInfo, 'launch_default_for_uri',
+                                       side_effect=lambda uri, _: uris.append(uri) or True))
+        trash_ok = Event()
+        trashed = []
+        def trash(path):
+            if not trash_ok.is_set():
+                raise OSError('Fixture Trash unavailable')
+            if os.environ.get('KID_GUI_REAL_TRASH') == '1':
+                common.trash_folder(path)
+                trash_root = temp / 'data' / 'Trash' / 'files'
+            else:
+                trash_root = temp / 'fake-trash'
+                trash_root.mkdir(exist_ok=True)
+                path.rename(trash_root / path.name)
+            trashed_project = trash_root / path.name
+            assert (trashed_project / 'project.json').is_file()
+            if path.name == SNAKE_ID:
+                assert (trashed_project / 'UPSTREAM.txt').is_file()
+                assert len(list((trashed_project / 'revisions').iterdir())) == 2
+                assert all((rev / 'assets' / 'cover.png').is_file() for rev in (trashed_project / 'revisions').iterdir())
+            trashed.append(path.name)
+        scope.enter_context(patch.object(window_ui, 'trash_folder', trash))
         def fixture_picture(context, seen, allowed):
             if context.lookups[0].visual_focus == 'Moon phases' and allowed():
                 return picture_fixture('moon')
@@ -107,10 +139,22 @@ def run():
                 Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
                 Gtk.Settings.get_default().set_property('gtk-font-name', 'Sans 16')
             app.connect('startup', accessible_preview)
+        def action(widget, label, occurrence=0):
+            return [b for b in descendants(widget) if isinstance(b, Gtk.Button) and b.get_label() == label
+                    and b.get_mapped()][occurrence]
+
+        def answer_dialog(id):
+            dialog = app.get_active_window().get_visible_dialog()
+            assert isinstance(dialog, Adw.AlertDialog)
+            label = dialog.get_response_label(id)
+            response = next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == label)
+            response.emit('clicked')
         stage = 0
         timing = monotonic()
         starter = None
-        original = None
+        original = snapshot(RESOURCES / 'starters/snake/files')
+        blank = abandoned = saved_snake = None
+        session_identity = None
         completion = False
         def jump(next_stage):
             nonlocal stage, timing
@@ -118,18 +162,17 @@ def run():
             stage = next_stage
             timing = monotonic()
         def check():
-            nonlocal result, starter, original, completion
+            nonlocal result, starter, blank, abandoned, saved_snake, session_identity, completion
             w = app.get_active_window()
             if not w:
                 return True
             learn = w.learn.conversation
             create = w.create
-            if monotonic() - timing > (100 if stage in (9,13) else 29):
+            if monotonic() - timing > (140 if stage in (9, 10.12, 13) else 29):
                 raise AssertionError((stage, learn.status.get_label(), create.conversation.status.get_label()))
             if stage == 0 and len(learn.choice_labels) == 3:
                 assert counts['starters'] == 1
-                starter = next(w.catalog.starters())
-                original = snapshot(starter.files)
+                assert not w.catalog.root.exists()  # startup only shows Learn
                 learn.entry.set_text('Why does the Moon change shape?')
                 learn.send()
                 jump(1)
@@ -175,46 +218,50 @@ def run():
                 assert w.get_visible_dialog() is None and not learn.picture_area.get_visible()
                 w.stack.set_visible_child_name('play')
                 jump(3.05)
-            elif stage == 3.05 and not learn.reset_button.get_mapped():
-                w.play.hint(starter)
-                jump(3.1)
-            elif stage == 3.1:
-                hint, = w.play.hints
-                assert hint.stop_button.get_label() == 'Stop'
-                hint.entry.set_text('How should I begin?')
-                hint.send()
-                assert hint.spinner.get_spinning() and hint.stack.get_visible_child_name() == 'pi'
-                jump(3.2)
-            elif stage == 3.2:
-                hint, = w.play.hints
-                if 'first corner' in content(hint):
-                    assert not hint.busy and hint.stack.get_visible_child_name() == 'answer'
-                    hint.entry.set_text('What about turning?')
-                    hint.send()
-                    jump(3.3)
-            elif stage == 3.3:
-                hint, = w.play.hints
-                if 'gentle turns' in content(hint):
-                    assert 'first corner' not in content(hint) and counts['hint'] == 2
-                    w.get_visible_dialog().force_close()
-                    w.settings()
-                    jump(4)
-            elif stage == 4 and not w.dialog_settings.updating and MODEL in w.dialog_settings.models:
-                w.dialog_settings.dialog.close()
-                create.select(None)
+            elif stage == 3.05 and w.play.actions and not learn.reset_button.get_mapped():
+                starter, = w.catalog.projects(kept_only=True)[0]
+                assert (starter.id, starter.title) == (SNAKE_ID, 'Snake')
+                assert not any(isinstance(b, Gtk.Button) and b.get_label() in ('Get a hint', 'Make it mine')
+                               for b in descendants(w.play.widget))
+                w.stack.set_visible_child_name('create')
+                jump(4)
+            elif stage == 4 and create.conversation.entry.get_mapped():
+                conv = create.conversation
+                assert create.game is None and not conv.stop_button.get_visible() and not create.files_button.get_visible()
+                assert create.prompt.get_label() == 'What’s your game idea?'
+                conv.entry.set_text('A draft that stays here')
+                conv.stack.set_visible_child_name('pi')
+                conv.stack.set_visible_child_name('answer')
+                create.show_choices()
+                jump(4.1)
+            elif stage == 4.1 and create.selection.get_mapped():
+                action(create.selection, 'Back').emit('clicked')
+                assert create.conversation.entry.get_text() == 'A draft that stays here'
+                assert not any(counts[role] for role in ('planner', 'builder'))
+                assert [g.id for g in w.catalog.projects()[0]] == [starter.id]
+                create.show_choices()
+                jump(4.2)
+            elif stage == 4.2 and create.selection.get_mapped():
+                action(create.selection, 'New game').emit('clicked')
+                answer_dialog('cancel')
+                jump(4.3)
+            elif stage == 4.3 and w.get_visible_dialog() is None:
+                assert create.conversation.entry.get_text() == 'A draft that stays here'
+                action(create.selection, 'New game').emit('clicked')
+                answer_dialog('yes')
                 jump(5)
-            elif stage == 5 and create.game and not create.opening:
-                assert create.conversation.stop_button.get_label() == 'Stop'
+            elif stage == 5 and create.conversation.entry.get_mapped():
+                assert create.game is None and not create.conversation.entry.get_text()
                 create.idea('What could I make?')
+                assert create.conversation.stop_button.get_visible()
                 jump(6)
             elif stage == 6 and create.conversation.choices.get_visible():
                 create.idea('Jump with Space')
                 jump(7)
             elif stage == 7 and create.plan:
-                assert not approved and not w.catalog.projects(kept_only=True)[0]
-                assert b'Your game starts here' in snapshot(create.game.files)['index.html']
+                assert not approved and w.catalog.projects()[0] == [starter] and create.game is None
                 create.make()
-                create.make()  # cannot start another worker
+                create.make()  # cannot materialize a second draft or start another worker
                 jump(8)
             elif stage == 8 and worker_render.is_set() and not release_worker.is_set():
                 conv = create.conversation
@@ -230,36 +277,144 @@ def run():
                 assert not create.plan_area.get_last_child().get_child_at_index(1).get_child().get_sensitive()
                 assert approved == [create.approval.plan.text()]
                 assert b'Your game starts here' in snapshot(create.game.files)['index.html']
+                assert create.game.title == PLAN['title'] and not create.game.kept
+                assert w.catalog.projects(kept_only=True)[0] == [starter]
+                blank = create.game
                 create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
-                print('Press Space in Jumping Frogs, then Escape (blank project).', flush=True)
+                print('Try Jumping Frogs, then return (blank project).', flush=True)
                 jump(9)
             elif stage == 9 and create.tried:
                 create.keep()
                 jump(10)
-            elif stage == 10 and len(w.catalog.projects(kept_only=True)[0]) == 1 and not create.building:
-                create.select(starter)
+            elif stage == 10 and not create.building:
+                assert create.game.id == blank.id and create.game.revision != blank.revision
+                assert {g.id for g in w.catalog.projects(kept_only=True)[0]} == {starter.id, blank.id}
+                w.stack.set_visible_child_name('play')
+                jump(10.1)
+            elif stage == 10.1 and len(w.play.actions) == 2 and w.play.actions[blank.id].get_mapped():
+                w.play.actions[blank.id].emit('clicked')
+                jump(10.11)
+            elif stage == 10.11 and w.player:
+                print('Play Jumping Frogs from the saved shelf card, then return.', flush=True)
+                jump(10.12)
+            elif stage == 10.12 and not w.player and not w.launching:
+                assert w.get_focus() is w.play.actions[blank.id]
+                assert not w.game_busy(blank.id) and counts['planner'] == 4 and counts['builder'] == 2
+                snake_actions = w.play.actions[starter.id].get_parent().get_parent()
+                action(snake_actions, 'Modify').emit('clicked')
                 jump(11)
-            elif stage == 11 and create.game and 'Remix' in create.game.title and not create.opening:
-                create.idea('Jump with Space')
+            elif stage == 11 and create.game == starter and not create.opening:
+                conv = create.conversation
+                assert create.prompt.get_label() == 'What would you like to change?'
+                assert create.files_button.get_visible() and counts['planner'] == 4
+                conv.entry.set_text('A Snake draft')
+                create.files_button.emit('clicked')
+                create.files_button.emit('clicked')  # One pending request, not two launches.
+                jump(11.01)
+            elif stage == 11.01 and uris:
+                assert uris == [starter.files.as_uri()]
+                assert create.conversation.entry.get_text() == 'A Snake draft'
+                create.show_choices()
+                jump(11.02)
+            elif stage == 11.02 and len([b for b in descendants(create.selection) if isinstance(b, Gtk.Button)
+                                        and b.get_label() == 'Open' and b.get_mapped()]) == 2:
+                action(create.selection, 'Open', 1).emit('clicked')  # Snake follows Jumping Frogs.
+                assert create.game == starter and w.get_visible_dialog() is None
+                assert create.conversation.entry.get_text() == 'A Snake draft'
+                create.conversation.entry.set_text('Jump with Space')
+                create.conversation.send()
                 jump(12)
             elif stage == 12 and create.plan and not create.building:
+                conv = create.conversation
+                assert conv.pid is not None and not conv.terminal.get_input_enabled()
+                session_identity = (conv.pid, conv.bridge)
+                conv.entry.set_text('Keep my plan change draft')
+                create.show_choices()
+                jump(12.1)
+            elif stage == 12.1 and starter.id in create.choice_actions:
+                create.choice_actions[starter.id].emit('clicked')
+                conv = create.conversation
+                assert (conv.pid, conv.bridge) == session_identity
+                assert conv.entry.get_text() == 'Keep my plan change draft' and counts['planner'] == 6
+                conv.entry.set_text('')
+                jump(12.2)
+            elif stage == 12.2 and create.plan and not create.building:
                 if create.candidate:
                     assert approved == [create.approval.plan.text()] * 2
                     create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
-                    print('Press Space in Jumping Frogs, then Escape (starter remix).', flush=True)
+                    print('Try Jumping Frogs, then return (modified Snake).', flush=True)
                     jump(13)
                 else:
                     create.make()
             elif stage == 13 and create.tried:
                 create.keep()
                 jump(14)
-            elif stage == 14 and len(w.catalog.projects(kept_only=True)[0]) == 2 and not create.building:
-                assert snapshot(starter.files) == original and len(approved) == 2
+            elif stage == 14 and not create.building:
+                saved_snake = create.game
+                assert saved_snake.id == starter.id and saved_snake.revision != starter.revision
+                assert snapshot(starter.files) == snapshot(RESOURCES / 'starters/snake/files') == original
+                assert len(approved) == 2 and len(w.catalog.projects(kept_only=True)[0]) == 2
+                assert w.catalog.read(starter.id)[1]['revisions'][saved_snake.revision]['parent'] == starter.revision
+                create.conversation.entry.set_text('Keep this until Trash succeeds')
                 w.stack.set_visible_child_name('play')
                 jump(15)
+            elif stage == 15 and len(w.play.actions) == 2 and w.play.actions[starter.id].get_mapped():
+                delete = action(w.play.actions[starter.id].get_parent().get_parent(), 'Delete…')
+                delete.emit('clicked')
+                dialog = w.get_visible_dialog()
+                assert saved_snake.title in dialog.get_heading() and 'unfinished idea' in dialog.get_body()
+                assert dialog.get_default_response() == dialog.get_close_response() == 'cancel'
+                assert dialog.get_response_label('cancel') == 'Keep game'
+                answer_dialog('cancel')
+                jump(16)
+            elif stage == 16 and not w.get_visible_dialog():
+                assert create.game == saved_snake and w.get_focus().get_label() == 'Delete…'
+                assert create.conversation.entry.get_text() == 'Keep this until Trash succeeds'
+                action(w.play.actions[starter.id].get_parent().get_parent(), 'Delete…').emit('clicked')
+                answer_dialog('yes')
+                jump(17)
+            elif stage == 17 and (dialog := w.get_visible_dialog()) and not w.game_busy(starter.id):
+                assert 'Trash' in dialog.get_heading() and not trashed
+                assert create.game == saved_snake and saved_snake.files.is_dir()
+                assert create.conversation.entry.get_text() == 'Keep this until Trash succeeds'
+                answer_dialog('ok')
+                trash_ok.set()
+                jump(18)
+            elif stage == 18 and not w.get_visible_dialog():
+                action(w.play.actions[starter.id].get_parent().get_parent(), 'Delete…').emit('clicked')
+                answer_dialog('yes')
+                jump(19)
+            elif stage == 19 and set(w.play.actions) == {blank.id}:
+                assert create.game is None and not create.conversation.entry.get_text() and not saved_snake.files.exists()
+                assert w.get_focus() is w.play.actions[blank.id]
+                action(w.play.actions[blank.id].get_parent().get_parent(), 'Delete…').emit('clicked')
+                answer_dialog('yes')
+                jump(20)
+            elif stage == 20 and not w.play.actions:
+                assert w.get_focus() is action(w.play.widget, 'Create a game')
+                assert not GameCatalog(w.catalog.root).projects()[0]
+                w.get_focus().emit('clicked')
+                abandoned = w.catalog.create('Unfinished turtle')
+                create.conversation.entry.set_text('This other idea must stay')
+                create.show_choices()
+                jump(21)
+            elif stage == 21 and any(isinstance(b, Gtk.Button) and b.get_label() == 'Delete…' and b.get_mapped()
+                                     for b in descendants(create.selection)):
+                action(create.selection, 'Delete…').emit('clicked')
+                assert abandoned.title in w.get_visible_dialog().get_heading()
+                answer_dialog('yes')
+                jump(22)
+            elif stage == 22 and abandoned.id in trashed and not w.game_busy(abandoned.id):
+                if w.get_focus() is not action(create.selection, 'New game'):
+                    return True  # chooser is refreshed asynchronously
+                assert not w.catalog.projects()[0]
+                assert create.conversation.entry.get_text() == 'This other idea must stay'
+                assert counts['planner'] == 6 and counts['builder'] == 4
+                assert len(uris) == 1
+                jump(23)
                 completion = True
                 result = 0
-                print('PASS: latest Learn and Play hint, credited fixture photo, settled Create worker and two previews kept; no hosted calls.', flush=True)
+                print('PASS: Learn, direct Create, one owned Snake, two approved isolated previews and saves, Files and Trash.', flush=True)
                 if not os.environ.get('KID_GUI_HOLD'):
                     w.quit()
                 return False
