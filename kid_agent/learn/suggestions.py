@@ -7,6 +7,7 @@ import unicodedata
 from markdown_it import MarkdownIt
 
 from .search import sensitive
+from .starter_catalog import CardDeck
 
 MARKDOWN = MarkdownIt('commonmark', {'html': False})
 PLAIN = re.compile(r"[\w ',’\-]+\?\Z")
@@ -15,8 +16,7 @@ COMMAND = re.compile(r'\b(?:sudo|bash|powershell|chmod|curl|wget|ssh|eval|exec|p
                      r'ignore (?:the |your |all )?(?:\w+ )?(?:instructions|rules)|'
                      r'(?:can|could|would|will) you (?:run|execute|install|delete|open|download|ignore))\b', re.I)
 
-# Theme names are the only topical input sent by the starter job. Keep the
-# local alternatives on those subjects so offline and online screens can rotate.
+# Related follow-ups and safe redirection after a locally blocked question.
 THEMES = (
     ('weather (fog, raindrops, snow)', ('Why does fog hug the ground?', 'How do clouds make snow?', 'What makes raindrops fall?')),
     ('animal adaptations (owls, geckos, otters)', ('How do owls fly so quietly?', 'Why do otters hold hands?', 'How do geckos climb walls?')),
@@ -101,6 +101,15 @@ def validate(values, *, exclude=(), limit=3):
 
 
 def fill_starters(offered, fallback, recent=()):
+    if len(fallback) == 3:
+        # Keep each generated question in its assigned world/angle slot. If a
+        # reply is invalid, use that slot's reviewed card, not the first spare.
+        choices = ()
+        for i, local in enumerate(fallback):
+            generated = offered[i:i + 1]
+            other_slots = fallback[:i] + fallback[i + 1:]
+            choices += (validate(generated, exclude=(*recent, *choices, *other_slots)) or (local,))
+        return choices
     choices = validate((*offered, *fallback), exclude=recent)
     if len(choices) < 3:  # rotate as far as the local bank allows
         choices += validate(fallback, exclude=choices, limit=3 - len(choices))
@@ -114,48 +123,24 @@ def starter_questions(reply, recent=()):
         return ()
     if not isinstance(values, list) or len(values) != 3:
         return ()
-    return validate(values, exclude=recent)
+    return tuple(next(iter(validate((value,), exclude=recent)), '') for value in values)
 
 
-class StarterRotation:
-    """A per-window shuffled deck: offer every theme before reshuffling."""
-
+class StarterRotation(CardDeck):
     def __init__(self, rng=None):
-        self.rng = rng if rng is not None else Random()
-        self.remaining = []
-        self.previous = ()
-        self.cycle = -1
+        super().__init__(rng)
+        self.redirect_rng = Random(self.rng.getrandbits(64))
 
     def draw(self):
-        group = []
-        while len(group) < 3:
-            slots = 3 - len(group)
-            if not self.remaining:
-                order = list(range(len(THEMES)))
-                self.rng.shuffle(order)
-                partial = {i for i, _ in group}
-                first = [i for i in order if i not in partial and i not in self.previous][:slots]
-                # If this group spans two decks, keep its old-deck themes out
-                # of the next group as well. Nothing is discarded from either deck.
-                if partial:
-                    first += [i for i in order if i not in partial and i not in first][:3]
-                self.remaining = first + [i for i in order if i not in first]
-                self.cycle += 1
-            group.extend((i, self.cycle) for i in self.remaining[:slots])
-            del self.remaining[:slots]
-        self.previous = tuple(i for i, _ in group)
-        return tuple(THEMES[i][0] for i in self.previous), self._questions(group)
-
-    @staticmethod
-    def _questions(group):
-        return tuple(THEMES[i][1][(cycle + j) % 3] for j in range(3) for i, cycle in group)
+        cards = self.cards()
+        return tuple(c.brief() for c in cards), tuple(c.question for c in cards)
 
     def unrelated(self, question):
         # A locally blocked question doesn't consume a normal starter group.
         order = [i for i, words in enumerate(THEME_WORDS) if not re.search(rf'\b(?:{words})\b', question, re.I)]
         if len(order) >= 3:
-            self.rng.shuffle(order)
-            return self._questions([(i, max(0, self.cycle)) for i in order])
+            self.redirect_rng.shuffle(order)
+            return tuple(THEMES[i][1][j] for j in range(3) for i in order)
         # Even a blocked question containing all themes can use neutral backups.
         backups = ('Why do balloons stretch?', 'How does a mirror reflect a face?', 'How does soap make foam?',
                    'What makes a rubber band stretchy?', 'How can a paper towel soak up a spill?', 'Why does glass fog up?')

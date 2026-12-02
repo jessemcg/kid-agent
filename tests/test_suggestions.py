@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from kid_agent.learn import starters
-from kid_agent.learn.suggestions import StarterRotation, THEMES, THEME_WORDS, fill_starters, split_followups, starter_questions, validate
+from kid_agent.learn.starter_catalog import ANGLES, BANK
+from kid_agent.learn.suggestions import StarterRotation, THEMES, fill_starters, split_followups, starter_questions, validate
 
 
 class Suggestions(unittest.TestCase):
@@ -29,34 +30,32 @@ class Suggestions(unittest.TestCase):
         for malformed in ('{"a":"What is fog?"}', '["What is fog?"]', 'Not JSON', '```json\n[]\n```', None):
             self.assertEqual(starter_questions(malformed), ())
         reply = json.dumps(['What is fog?', 'Where does the rain go?', 'What is my phone number?'])
-        self.assertEqual(starter_questions(reply, ('What is fog?',)), ('Where does the rain go?',))
-        self.assertEqual(starter_questions(json.dumps(['How do seeds grow?', 'How do seeds grow?', 'What is fog?'])),
-                         ('How do seeds grow?', 'What is fog?'))
+        slots = starter_questions(reply, ('What is fog?',))
+        self.assertEqual(slots, ('', 'Where does the rain go?', ''))
+        fallback = ('Could a tree grow sideways?', 'What makes clouds pink?', 'Did chess always have knights?')
+        self.assertEqual(fill_starters(slots, fallback), (fallback[0], slots[1], fallback[2]))
+        self.assertEqual(fill_starters(('How do seeds grow?', 'How do seeds grow?', fallback[0]), fallback),
+                         ('How do seeds grow?', fallback[1], fallback[2]))
 
     def test_starter_deck_covers_all_themes_and_rotates_reviewed_questions(self):
-        self.assertEqual(len(THEMES), len(THEME_WORDS))
-        bank = dict(THEMES)
-        self.assertEqual(len(bank), 29)
-        self.assertTrue({'history', 'computers', 'math concepts', 'engineering concepts', 'children’s books'}
-                        <= {theme.split(' (', 1)[0] for theme in bank})
-        for seed in range(5):
-            with self.subTest(seed=seed):
-                rotation = StarterRotation(Random(seed))
-                recent, drawn = [], []
-                previous = set()
-                for _ in range(len(bank)):  # Three complete decks, including groups that cross a boundary.
-                    themes, fallback = rotation.draw()
-                    self.assertEqual(len(set(themes)), 3)
-                    self.assertFalse(set(themes) & previous)
-                    questions = fill_starters((), fallback, recent[-12:])
-                    offset = len(drawn)
-                    self.assertEqual(questions, tuple(bank[theme][(offset + i) // len(bank)] for i, theme in enumerate(themes)))
-                    recent.extend(questions)
-                    drawn.extend(themes)
-                    previous = set(themes)
-                for start in range(0, len(drawn), len(bank)):
-                    self.assertEqual(set(drawn[start:start + len(bank)]), bank.keys())
-                self.assertEqual(len(set(recent)), 87)
+        bank = {q for rows in BANK.values() for row in rows for _, q in row}
+        self.assertEqual(len(bank), 108)
+        self.assertEqual(set(validate(bank, limit=len(bank))), bank)
+        for seed in range(20):
+            rotation = StarterRotation(Random(seed))
+            for _ in range(2):  # Exercise refills of both the angle and subject decks.
+                seen = set()
+                for _ in range(12):
+                    worlds = []
+                    for _ in range(3):
+                        cards = rotation.cards()
+                        self.assertEqual(len({c.world for c in cards}), 3)
+                        self.assertEqual(len({c.angle for c in cards}), 3)
+                        self.assertTrue(all(c.angle in ANGLES for c in cards))
+                        worlds.extend(c.world for c in cards)
+                        seen.update(c.question for c in cards)
+                    self.assertEqual(set(worlds), set(BANK))
+                self.assertEqual(seen, bank)
 
     def test_shuffled_launches_differ_and_a_blocked_topic_is_not_offered(self):
         decks = [StarterRotation(Random(seed)) for seed in (0, 1)]

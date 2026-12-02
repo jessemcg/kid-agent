@@ -20,7 +20,7 @@ gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Vte
 from kid_agent.learn import wikimedia as web
 from kid_agent.learn.pictures import Picture
-from kid_agent.learn.suggestions import THEMES
+from kid_agent.learn.starter_catalog import BANK
 from kid_agent.learn.turn import UNCHECKED
 from tests.wiki_fixtures import ECLIPSE, PHASE, commons, pages, raster, wiki
 from kid_agent.ui import conversation as ui, learn as learn_ui
@@ -712,18 +712,17 @@ class ConversationAcceptance(unittest.TestCase):
 
     def test_offline_resets_cover_all_starter_themes(self):
         c = self.learn
-        offering = {question: name for name, questions in THEMES for question in questions}
-        seen = []
-        previous = set()
-        for _ in range((len(THEMES) + 2) // 3):
-            themes = [offering[question] for question in c.choice_labels]
-            self.assertEqual(len(set(themes)), 3)
-            self.assertFalse(set(themes) & previous)
+        offering = {q: (world, angle) for world, rows in BANK.items()
+                    for angle, row in enumerate(rows) for _, q in row}
+        seen = set()
+        for _ in range(3):
+            worlds, angles = zip(*(offering[q] for q in c.choice_labels))
+            self.assertEqual(len(set(worlds)), 3)
+            self.assertEqual(len(set(angles)), 3)
             self.assertIsNone(c.terminal)
-            seen.extend(themes)
-            previous = set(themes)
+            seen.update(worlds)
             c.reset_button.emit('clicked')
-        self.assertEqual(set(seen[:len(THEMES)]), {name for name, _ in THEMES})
+        self.assertEqual(seen, set(BANK))
         self.assertFalse(c.finding.get_visible())
 
     def test_offline_missing_pi_and_timeout_use_local_starters_without_retry(self):

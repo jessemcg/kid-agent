@@ -121,9 +121,11 @@ examples for ages 8–12.
   existing age, model and effort choices are preserved.
 - Opening Learn the first time or resetting it can automatically send one
   private starter request to the currently eligible Tutor. It includes age guidance
-  and three educational themes, never the child's draft or conversation. Learn
-  shuffles 29 themes each time it opens and goes through them all before repeating
-  a theme. The 87 reviewed offline starter questions use the same rotation.
+  and three locally picked subject-and-angle briefs, never the child's draft or conversation.
+  Every starter screen draws from three different worlds and three different ways to wonder:
+  origins, comparisons, predictions, or detective clues. Every three screens cover all nine
+  worlds. The 108 reviewed subject cards are shuffled in memory and dealt once each before
+  repeating. Each has its own offline question if the Tutor cannot supply that slot.
   The helper requests reasoning Off for that one call without changing the saved
   effort. It does not use evidence tools or show a Pi session. If no Tutor is
   selected, Pi is missing, or the request fails or reaches its 10-second deadline, Learn

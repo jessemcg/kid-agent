@@ -19,7 +19,7 @@ It is not a sandbox against another program running as the same Linux user.
   make one automatic `learn-starters` request. The separate private process has
   no tools or visible terminal and is killed and reaped after completion,
   cancellation, or the 10-second deadline. The selected Tutor receives age guidance
-  and three locally picked themes, not prior questions, answers, or drafts. It
+  and three briefs (world, subject and angle) from the local catalog, not prior questions, answers, or drafts. It
   requests reasoning Off without writing settings. No retry or replacement model;
   offline and failed runs use reviewed questions. Recent starters are remembered
   only in RAM. Authorization is checked again before dispatch.
