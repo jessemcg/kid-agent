@@ -1,4 +1,4 @@
-// Trusted adapter for Pi >= 1.7. No terminal input or command registration.
+// Trusted adapter for Pi >= 1.7. Create sessions also accept native interactive input.
 import { createConnection } from "node:net";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -29,7 +29,7 @@ export default function bridge(pi: ExtensionAPI) {
         if (!turn || signal?.aborted) throw Error("No active request");
         const call = String(++toolId);
         const result = await new Promise<Frame>((resolve, reject) => {
-          const timeout = setTimeout(() => cancel("Tool deadline reached"), 45000);
+          const timeout = role === "create-worker" ? undefined : setTimeout(() => cancel("Tool deadline reached"), 45000);
           const done = () => { clearTimeout(timeout); pending.delete(call); signal?.removeEventListener("abort", abort); };
           const cancel = (reason: string) => { done(); reject(Error(reason)); };
           const abort = () => cancel("Stopped");
@@ -95,7 +95,9 @@ export default function bridge(pi: ExtensionAPI) {
       } catch { socket.destroy(); }
     });
   });
-  pi.on("input", event => event.source !== "extension" ? { action: "handled" } : { action: "continue" });
+  pi.on("input", event => event.source === 'extension' ||
+    (event.source === 'interactive' && (role === 'create-planner' || role === 'create-worker'))
+    ? { action: 'continue' } : { action: 'handled' });
   pi.on("message_end", ({ message: m }) => {
     if (current && m.role === "assistant") {
       const text = m.content.filter(c => c.type === "text").map(c => c.text).join("\n");

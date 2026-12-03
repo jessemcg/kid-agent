@@ -30,6 +30,11 @@ class BuildPlaytest:
             self.player.stop()
         self.player = None
 
+    def open_prototype(self, html):
+        if not isinstance(html, str) or not html.strip() or len(html) > 48000:
+            raise ValueError('Use one nonempty HTML document of up to 48,000 characters.')
+        return self.open({'index.html': html.encode('utf-8')})
+
     def open(self, files):
         with self.lock:
             if self.closed:

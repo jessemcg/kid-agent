@@ -3,12 +3,15 @@
 Learn something. Make a game. Play what you made. Kid Agent is a GTK 4 /
 libadwaita desktop app. **Play is offline**. Learn and game planning/building
 use explicitly selected Pi models. A submission opens
-**Pi session** with a spinner and the real, read-only terminal. It shows Pi’s native startup logo
+**Pi session** with a spinner and the real Pi terminal. It shows Pi’s native startup logo
 and lists the extensions loaded for this child session, not the parent’s extensions.
 The scrollbar appears only when the session has scrollback. It shows any
 reasoning the selected model actually exposes. To share output, select text in
-**Pi session**, then press **Ctrl+C** (or **Ctrl+Shift+C**) or choose **Copy** from
-the right-click menu. Paste it into another app; typing and pasting into Pi stay disabled.
+**Pi session**, then press **Ctrl+Shift+C** or choose **Copy** from the right-click menu.
+In Create, click the terminal and type directly into Pi while planning or building. Enter sends a message;
+Pi handles its normal shortcuts, slash commands and `!` shell commands. Shell commands run as your desktop
+user, not inside the game sandbox. Use Create's plan and build controls for results you want to review and save.
+Learn's terminal stays read-only.
 When the reply is ready, Kid Agent opens **Answer** at the start of the latest formatted turn. Follow-ups
 still use the same Pi session. Switching tabs doesn't submit a message or clear a
 draft. If a turn fails, the last complete answer stays available; Kid Agent never
@@ -30,14 +33,13 @@ retries it automatically.
   to see the full image in a larger viewer; press **Esc** or **Close** to return
   to the same spot in the answer. Enlarging it does not download another image.
 - **Create**: Type a game idea and choose **Send**. Nothing is sent or created
-  just by opening Create, typing, or switching tabs. Once the planner accepts
-  your idea, Kid Agent waits without a time limit. Choose **Stop** to cancel.
+  just by opening Create, typing, or switching tabs. Once Pi accepts a planning or building request,
+  Kid Agent waits without a time limit. Choose **Stop** to cancel. A lost connection is not retried automatically.
   If the planner asks a
   question, tap a blue button under **Pick one** or type your own answer. A tap
-  doesn't clear your draft. For new games and visual changes the planner is asked
-  to include a three-beat **Storyboard**: where you start, your move, and what changes.
-  It’s an illustrated text proposal, not a playable preview. Choose **Modify plan** to type a change
-  and press **Send** for a revised plan, or choose **Make this game**
+  doesn't clear your draft. With desktop support, the planner can open a temporary game window, try a move,
+  and use what it sees to shape the plan. Experiments do not create or save a game. Choose **Modify plan** to see three suggested changes below the plan. Tap one to request it immediately,
+  or write your own in **My change to the plan** and press Enter or **Send change** for a revised plan, or choose **Make this game**
   to start building. **Builder details** opens the full, read-only handoff;
   closing it doesn't approve the plan. Create aims for a small, finished game:
   a satisfying move or choice, a visible reaction, and a twist or reason to
@@ -46,8 +48,7 @@ retries it automatically.
   or starting a build. The ideas need no model request to appear; planning
   still needs a selected Game planner. **Plan it** (or Enter) also starts the
   guided conversation for a typed change. If you already know it, choose **Make this
-  change** instead. That needs a Game builder but no Game planner. **Start over**
-  brings back both choices on a saved game.
+  change** instead. That needs a Game builder but no Game planner. **Start over** returns to a fresh game idea without changing a saved game.
   **Try it** opens an isolated offline preview. A direct-edit preview shows what
   to try and any proposed Play card changes; **Edit this change** lets you discard
   the preview and get your instruction back. Only after a successful manual try
@@ -56,10 +57,10 @@ retries it automatically.
   The new save can carry three screened ideas from the builder; reviewed local
   ideas fill gaps and work for older and restored versions, too.
   If the saved game changed while you were building, reload the files and build
-  again. **My games** opens your saved and unfinished projects.
-  **New game** opens a fresh idea box without changing the saved game.
+  again. For a fresh idea, **Start over** is the only button below the input. Choose **Play** in the top menu to find saved games.
+  Unfinished projects are also in **Play**, with **Continue** instead of a play button.
   **Files** opens the selected project's current saved folder in the system file
-  manager. **Start over** clears the idea but stays on the same project.
+  manager.
 - **Play**: Play saved games without a model, or choose **Modify** to open that
   same game in Create. **Esc** or **Back to games** returns to the originating
   card. The library starts with one editable Snake example, credited to Steven
@@ -197,7 +198,7 @@ Web Audio, WebGL/WebGL2 and local WebAssembly depend on the system/player;
 test manually. WebGPU, proprietary codecs, CDN code, multiplayer services,
 and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
-When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner can inspect a relevant game view to inform a visual choice, without starting a build. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. This is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
+When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. This is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
 ## Development and licenses
 

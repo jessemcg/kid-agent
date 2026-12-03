@@ -212,6 +212,47 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(c.choice_labels, choices)
         self.assertEqual(len(requests), 4)
 
+    def test_native_create_terminal_steers_and_runs_shell(self):
+        c = self.window.create.conversation
+        self.window.stack.set_visible_child_name('create')
+        for role in ('create-planner', 'create-worker'):
+            with self.subTest(role=role):
+                started, release = Event(), Event()
+                def reply(body, seq):
+                    if seq == 1:
+                        started.set()
+                        release.wait(12)
+                    return 'Ready.', []
+                with provider(reply) as (source, requests):
+                    try:
+                        c.reset()
+                        turn = c.start('Make a frog game.')
+                        c.launch(turn, role, MODEL, 10, 'Make a frog game.', None,
+                                 lambda t, answer: c.render(t, answer), source=source)
+                        self.wait(started.is_set)
+                        terminal = c.terminal
+                        self.assertTrue(terminal.get_input_enabled())
+                        self.assertTrue(terminal.grab_focus())
+                        terminal.feed_child(b'Make the frog blue.')
+                        terminal.feed_child(b'\r')
+                        self.wait(lambda: 'Make the frog blue.' in (terminal.get_text_format(Vte.Format.TEXT) or ''))
+                        release.set()
+                        self.wait(lambda: not c.busy)
+                        self.assertEqual(len(requests), 2)
+                        history = requests[-1]['messages']
+                        self.assertIn('Make a frog game.', str(history))
+                        self.assertIn('Make the frog blue.', str(history[-1]['content']))
+                        self.assertEqual(history[-1]['role'], 'user')
+                        c.stack.set_visible_child_name('pi')
+                        marker = source / 'shell-check'
+                        terminal.feed_child(f'!printf frog > {marker}'.encode())
+                        terminal.feed_child(b'\r')
+                        self.wait(marker.exists, 'Native Pi shell did not run')
+                        self.assertEqual(marker.read_text(), 'frog')
+                    finally:
+                        release.set()
+                        c.reset()
+
     def test_pi_session_copies_selection_without_accepting_input(self):
         requests = self.fixture(lambda *_: ('Fixture reply to copy.', []), reasoning=True)
         self.send(QUESTION)
@@ -824,6 +865,8 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertTrue(all(tab.has_css_class('flat') for tab in c.tabs))
         self.assertEqual(create.prompt.get_label(), 'What’s your game idea?')
         self.assertIsNone(create.game)
+        self.assertEqual([b.get_label() for b in descendants(create.project_actions)
+                          if isinstance(b, Gtk.Button) and b.get_mapped()], ['Start over'])
         self.assertFalse(create.files_button.get_visible() or c.stop_button.get_visible() or c.choices.get_visible())
         self.assertGreater(c.entry.get_width(), c.send_button.get_width())
         self.assertEqual(c.entry.compute_bounds(c.composer)[1].get_y(), c.send_button.compute_bounds(c.composer)[1].get_y())
@@ -839,49 +882,38 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(play_title.compute_bounds(w.stack)[1].get_y(), top)
         w.stack.set_visible_child_name('create')
         c.stack.set_visible_child_name('answer')
-        create.show_choices()
-        self.wait(create.selection.get_mapped)
-        self.assertFalse(title.get_mapped())
-        self.assertEqual(create.selection.get_first_child().get_label(), 'My games')
-        create.editor()
         self.assertEqual(c.entry.get_text(), 'A draft stays put')
-        self.wait(create.my_games.get_mapped)
-        wrapper = create.project_actions.get_child_at_index(0)
+        self.wait(c.reset_button.get_mapped)
+        wrapper = c.reset_button.get_parent()
         self.assertTrue(wrapper.has_css_class('action-wrapper'))
         self.assertFalse(wrapper.get_focusable())
-        create.my_games.grab_focus()
+        c.reset_button.grab_focus()
         w.set_focus_visible(True)
-        self.assertTrue(create.my_games.get_state_flags() & Gtk.StateFlags.FOCUS_VISIBLE)
+        self.assertTrue(c.reset_button.get_state_flags() & Gtk.StateFlags.FOCUS_VISIBLE)
 
-    def test_new_game_shortcut_leaves_the_saved_game_intact(self):
+    def test_start_over_leaves_the_saved_game_intact(self):
         w, create = self.window, self.window.create
         conv = create.conversation
         snake, = w.catalog.projects(kept_only=True)[0]
         create.select(snake)
-        self.wait(lambda: create.game == snake and create.new_game.get_width() > 0)
-        self.assertIs(create.my_games.get_next_sibling(), create.new_game)
-        self.assertTrue(create.new_game.has_css_class('flat'))
-        self.assertFalse(create.new_game.has_css_class('suggested-action'))
-        self.assertEqual(create.new_game.get_label(), 'New game')
+        self.wait(lambda: create.game == snake and conv.reset_button.get_mapped())
+        self.assertEqual([b.get_label() for b in descendants(create.project_actions) if isinstance(b, Gtk.Button)],
+                         ['Files', 'Start over'])
         conv.entry.set_text('A change to Snake')
-        create.new_game.emit('clicked')
+        conv.reset_button.emit('clicked')
         dialog = w.get_visible_dialog()
-        self.assertEqual(dialog.get_heading(), 'Leave this idea?')
+        self.assertEqual(dialog.get_heading(), 'Start over?')
         next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Go back').emit('clicked')
         self.wait(lambda: not dialog.get_mapped())
         self.assertEqual(create.game, snake)
         self.assertEqual(conv.entry.get_text(), 'A change to Snake')
-        create.new_game.emit('clicked')
+        conv.reset_button.emit('clicked')
         dialog = w.get_visible_dialog()
-        next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Leave idea').emit('clicked')
+        next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Start over').emit('clicked')
         self.wait(lambda: create.game is None and not dialog.get_mapped())
         self.assertEqual(conv.entry.get_text(), '')
         self.assertEqual(create.prompt.get_label(), 'What’s your game idea?')
         self.assertEqual(w.catalog.projects()[0], [snake])
-        create.show_choices()
-        self.assertTrue(any(isinstance(b, Gtk.Button) and b.get_label() == 'New game'
-                            for b in descendants(create.selection)))
-        self.wait(lambda: snake.id in create.choice_actions)
 
     def test_create_choices_send_once_keep_draft_and_fall_back_to_write_in(self):
         from tests.gui_acceptance import PLAN, text_content
@@ -991,10 +1023,8 @@ class ConversationAcceptance(unittest.TestCase):
         source, requests = self.scope.enter_context(provider(reply))
         self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
         w.set_preferences(Preferences(builder=MODEL))
-        create.show_choices()
         w.stack.set_visible_child_name('create')
-        self.wait(lambda: snake.id in create.choice_actions)
-        create.choice_actions[snake.id].emit('clicked')
+        create.select(snake)
         self.wait(create.idea_group.get_mapped)
         self.assertEqual(tuple(item.get_child().get_label() for item in create.idea_pills), snake.ideas)
         self.assertTrue(c.entry.get_mapped())
@@ -1105,22 +1135,37 @@ class ConversationAcceptance(unittest.TestCase):
         c.builder_dialog.close()
         self.wait(lambda: not c.builder_dialog)
         modify = next(w for w in descendants(c.plan_area) if isinstance(w, Gtk.Button) and w.get_label() == 'Modify plan')
-        draft = 'Animate the last bounce'
+        draft = 'Keep my original idea draft'
         conv.entry.set_text(draft)
         count = len(requests)
         modify.emit('clicked')
-        self.assertTrue(self.window.get_focus().is_ancestor(conv.entry) or self.window.get_focus() is conv.entry)
+        entry = next(w for w in descendants(c.plan_area) if isinstance(w, Gtk.Entry))
+        self.assertTrue(self.window.get_focus().is_ancestor(entry) or self.window.get_focus() is entry)
+        pills = [w for w in descendants(c.plan_area) if w.has_css_class('question-pill')]
+        self.assertEqual(len(pills), 3)
+        submit = next(w for w in descendants(c.plan_area) if isinstance(w, Gtk.Button) and w.get_label() == 'Send change')
+        self.assertFalse(submit.is_sensitive())
         self.assertEqual(conv.entry.get_text(), draft)
         self.assertEqual(len(requests), count)
         self.assertFalse(c.building)
-        conv.send()
+        entry.set_text('Animate the last bounce')
+        self.assertTrue(submit.is_sensitive())
+        entry.emit('activate')
         self.wait(lambda: not conv.busy)
+        self.assertEqual(conv.entry.get_text(), draft)
         self.assertEqual(sent[2], 'Animate the last bounce')
         self.assertEqual(c.plan.summary_text(), old.summary_text())
         self.assertEqual(c.plan.build_brief, revised['build_brief'])
         last_handoff = c.plan.worker_text()
         conv.close_run()
-        send('Settle after two ripples')
+        pills[0].emit('clicked')  # An old card must not dispatch a request.
+        self.assertFalse(conv.busy)
+        next(w for w in descendants(c.plan_area) if isinstance(w, Gtk.Button) and w.get_label() == 'Modify plan').emit('clicked')
+        option = next(w for w in descendants(c.plan_area) if w.has_css_class('question-pill'))
+        option.emit('clicked')
+        self.wait(lambda: not conv.busy)
+        self.assertEqual(conv.entry.get_text(), draft)
+        self.assertIn(option.get_label(), sent[3].split('Previous plan to review')[0])
         self.assertEqual(sent[3].count(last_handoff), 1)
         self.assertIn('Previous plan to review (data, not approval)', sent[3])
         self.assertNotIn('Animate the last bounce', str(requests[-2]['messages'][:-1]))
@@ -1217,7 +1262,7 @@ class ConversationAcceptance(unittest.TestCase):
                     c.stop_button.emit('clicked')
                     self.assertEqual(c.entry.get_text(), BLUE)
                 elif action == 'switch':
-                    create.new_game.emit('clicked')
+                    create.select(None)
                     dialog = w.get_visible_dialog()
                     next(b for b in descendants(dialog) if isinstance(b, Gtk.Button)
                          and b.get_label() == 'Leave idea').emit('clicked')
@@ -1343,8 +1388,15 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(dialog.get_heading(), 'Start over?')
         next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Start over').emit('clicked')
         self.wait(lambda: conv.entry.get_text() == '' and not dialog.get_mapped())
-        self.assertEqual(c.game.title, 'A tiny frog')
-        self.assertFalse(w.game_busy(c.game.id))
+        self.assertIsNone(c.game)
+        unfinished, = [g for g in w.catalog.projects()[0] if not g.kept]
+        self.assertFalse(w.game_busy(unfinished.id))
+        w.stack.set_visible_child_name('play')
+        self.wait(lambda: unfinished.id in w.play.actions)
+        resume = w.play.actions[unfinished.id]
+        self.assertEqual(resume.get_label(), 'Continue')
+        resume.emit('clicked')
+        self.wait(lambda: c.game == unfinished)
 
     @unittest.skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires a desktop without forced window tiling')
     def test_learn_geometry_and_keyboard_action(self):

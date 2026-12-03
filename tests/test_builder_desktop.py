@@ -21,7 +21,7 @@ class BuilderDesktopTests(unittest.TestCase):
     def test_staged_game_visible_to_worker_extension(self):
         self.check_game_view('create-worker')
 
-    def test_existing_game_visible_to_planner_extension(self):
+    def test_planner_opens_and_plays_prototype_from_scratch(self):
         self.check_game_view('create-planner')
 
     def check_game_view(self, role):
@@ -33,13 +33,15 @@ class BuilderDesktopTests(unittest.TestCase):
         html = b'''<html><button onclick="this.textContent='Acorn collected'">Collect acorn</button></html>'''
         broker = FileBroker({'index.html': html}, playtest=playtest.open)
         planner = role == 'create-planner'
-        if planner:
-            broker.call('open_playtest', {})  # Fixture opens a view; planner has no staging tools.
-        def reply(body, n):
+        def tool(name, args):
             if planner:
-                n += 1
-                if n == 4:
-                    return 'I see the Collect acorn button.', []
+                self.assertEqual(name, 'open_prototype')
+                return playtest.open_prototype(args['html'])
+            return broker.call(name, args)
+
+        def reply(body, n):
+            if planner and n == 1:
+                return '', [('open_prototype', {'html': html.decode()})]
             if n == 1:
                 return '', [('open_playtest', {})]
             if n == 2:
@@ -59,7 +61,7 @@ class BuilderDesktopTests(unittest.TestCase):
             target.parent.mkdir(parents=True)
             target.symlink_to(package.resolve(), target_is_directory=True)
             events = Queue()
-            bridge = Bridge(role, MODEL, 10, None if planner else broker.call, lambda *args: events.put(args), source=source)
+            bridge = Bridge(role, MODEL, 10, tool, lambda *args: events.put(args), source=source)
             master, slave = pty.openpty()
             try:
                 child = subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm'},
@@ -87,9 +89,7 @@ class BuilderDesktopTests(unittest.TestCase):
                     self.assertIn('offer_plan', tools(0))
                     self.assertNotIn('open_playtest', tools(0))
                     self.assertNotIn('write_file', tools(0))
-                    self.assertIn('computer_use_linux_get_app_state', tools(1))
-                    self.assertIn('Collect acorn', json.dumps(requests[-1]['messages'][-1]['content']))
-                    return
+                    self.assertIn('open_prototype', tools(0))
                 self.assertIn('computer_use_linux_get_app_state', tools(2), requests[2]['messages'][-1]['content'])
                 self.assertIn('Back to games', json.dumps(requests[-1]['messages'][-1]['content']))
                 self.assertIn('Acorn collected', json.dumps(requests[-1]['messages'][-1]['content']))

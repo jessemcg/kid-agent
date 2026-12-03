@@ -1,17 +1,19 @@
 """Guided plans and explicit saved-game edits share a preview and save lifecycle."""
+from uuid import uuid4
+
 from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
 from ..agent.limits import check_submit
 from ..agent.policy import worker_tools
 from ..games.catalog import Approval, BLANK, DirectChange, Plan, StaleBase
 from ..games.files import FileBroker, snapshot
-from ..games.ideas import split_reply
+from ..games.ideas import choose, split_reply
 from ..games.metadata import plain
 from ..learn.search import sensitive
 from ..player.launch import BuildPlaytest
 from .assets import thumbnail
 from .common import (ask, background, button, clear, flow_add, info, open_folder, pill, pill_flow,
-                     scrolled, section, text, vbox, view_title)
+                     scrolled, text, vbox, view_title)
 from .conversation import AnswerText, Conversation
 from .markdown import append, tag_buffer
 
@@ -25,12 +27,8 @@ class Create:
         self.preview_ideas = {}
         self.idea_key = self.first_idea = None
         self.tried = self.building = self.staging = self.opening = self.publishing = self.reload_required = False
-        self.build_project = self.build_playtest = None
-        self.generation = self.choices_generation = 0
-        self.choice_actions = {}
-        self.widget = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
-        self.selection = vbox(12)
-        self.widget.add_named(section(self.selection), 'projects')
+        self.build_project = self.build_playtest = self.plan_prototype = None
+        self.generation = 0
 
         self.heading = heading = vbox(8)
         self.project_row = Gtk.Box(spacing=8)
@@ -42,15 +40,6 @@ class Create:
         self.project_actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=3,
                                            row_spacing=2, max_children_per_line=3, halign=Gtk.Align.START)
         self.project_row.append(self.project_actions)
-        self.my_games = button('My games', lambda _: self.show_choices())
-        self.new_game = button('New game', lambda _: self.select(None))
-        # Keep both navigation actions side by side when Files and Start over wrap.
-        navigation = Gtk.Box(spacing=3, css_classes=['project-navigation'])
-        for action in (self.my_games, self.new_game):
-            action.add_css_class('flat')
-            action.get_child().set_wrap(False)
-            navigation.append(action)
-        flow_add(self.project_actions, navigation)
         self.files_button = button('Files', lambda _: self.files())
         self.prompt = text('', 'heading')
         self.idea_group = vbox(5)
@@ -70,10 +59,8 @@ class Create:
             flow_add(self.project_actions, action)
             # Invisible actions must not leave a blank FlowBox cell.
             action.bind_property('visible', action.get_parent(), 'visible', GObject.BindingFlags.SYNC_CREATE)
-        self.details = self.conversation.widget
-        self.widget.add_named(self.details, 'idea')
+        self.details = self.widget = self.conversation.widget
         self.update_project()
-        self.widget.set_visible_child_name('idea')
 
     def layout(self, *, narrow, compact):
         self.project_row.set_orientation(Gtk.Orientation.VERTICAL if narrow else Gtk.Orientation.HORIZONTAL)
@@ -123,7 +110,6 @@ class Create:
                     self.first_idea = option
 
     def editor(self, focus=None):
-        self.widget.set_visible_child_name('idea')
         if focus and focus is self.first_idea:
             self.focus_first_idea()
         elif focus and focus.get_mapped():
@@ -153,69 +139,6 @@ class Create:
 
         self.details.add_tick_callback(frame)
 
-    def show_choices(self):
-        self.widget.set_visible_child_name('projects')
-        self.refresh_choices(focus='back')
-
-    def refresh_choices(self, *, focus=None, deleted=None):
-        if self.widget.get_visible_child_name() != 'projects' or self.window.closing:
-            return
-        self.choices_generation += 1
-        generation = self.choices_generation
-        order = list(self.choice_actions)
-        index = order.index(deleted) if deleted in order else 0
-        self.choice_actions = {}
-        clear(self.selection)
-        self.selection.append(text('My games', 'title-1'))
-        actions = Gtk.Box(spacing=6)
-        back = button('Back', lambda _: self.editor(self.my_games))
-        new = button('New game', lambda _: self.select(None), suggest=True)
-        actions.append(back)
-        actions.append(new)
-        self.selection.append(actions)
-        existing = vbox(8)
-        self.selection.append(existing)
-        if focus == 'back':
-            back.grab_focus()
-
-        def fill(value, error):
-            if generation != self.choices_generation or self.window.closing:
-                return
-            projects, errors = value if not error else ([], ['Could not read existing projects.'])
-            if not projects:
-                existing.append(text('Your games and unfinished projects will appear here.', 'dim-label'))
-            for game in projects:
-                row = vbox(5)
-                row.add_css_class('game-card')
-                summary = Gtk.Box(spacing=9)
-                summary.append(thumbnail(game))
-                labels = vbox(3)
-                title = text(game.title, 'heading')
-                title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                labels.append(title)
-                if not game.kept:
-                    labels.append(text('Unfinished', 'dim-label'))
-                summary.append(labels)
-                row.append(summary)
-                choices = Gtk.Box(spacing=6)
-                edit = button('Open', lambda _, g=game: self.select(g))
-                edit.update_property([Gtk.AccessibleProperty.LABEL], [f'Open {game.title}'])
-                remove = button('Delete…', lambda b, g=game: self.window.delete_game(g, b))
-                remove.add_css_class('flat')
-                remove.update_property([Gtk.AccessibleProperty.LABEL], [f'Delete {game.title}'])
-                choices.append(edit)
-                choices.append(remove)
-                row.append(choices)
-                existing.append(row)
-                self.choice_actions[game.id] = edit
-            for err in errors:
-                existing.append(text(err, 'error'))
-            if focus == 'next' and new.get_mapped():
-                next_action = self.choice_actions[projects[min(index, len(projects) - 1)].id] if projects else new
-                next_action.grab_focus()
-
-        background(self.catalog.projects, fill)
-
     def unsaved(self):
         conv = self.conversation
         return bool(self.opening or self.building or self.candidate or conv.busy or conv.displayed
@@ -237,7 +160,7 @@ class Create:
         if (game and not reload and self.game and (game.id, game.revision) == (self.game.id, self.game.revision)
                 and self.unsaved() and not self.reload_required):
             self.window.stack.set_visible_child_name('create')
-            self.editor(self.first_idea or self.my_games)
+            self.editor(self.first_idea or self.conversation.entry)
             return
         if self.staging:
             self.conversation.status.set_label('Wait while the game files are prepared.')
@@ -300,9 +223,19 @@ class Create:
             self.confirm(start)
 
     def start_over(self):
-        self.confirm(self.reset_work, reset=True)
+        def fresh_idea():
+            self.reload_required = False
+            self.reset_work()
+            self.game = self.base_files = None
+            self.update_project()
+            self.editor(self.conversation.entry)
+
+        self.confirm(fresh_idea, reset=True)
 
     def release_build(self):
+        if self.plan_prototype:
+            self.plan_prototype.close()
+            self.plan_prototype = None
         if self.build_playtest:
             self.build_playtest.close()
             self.build_playtest = None
@@ -332,7 +265,6 @@ class Create:
             self.reset_work()
             self.game = self.base_files = None
             self.update_project()
-        self.refresh_choices(focus='next', deleted=game.id)
 
     def idea(self, question, *, from_choice=False):
         conv = self.conversation
@@ -351,6 +283,8 @@ class Create:
         proposal = {}
 
         def tool(name, args):
+            if name == 'open_prototype':
+                return prototype.open_prototype(args['html'])
             proposal.clear()  # Only a valid latest offer can become actionable.
             if name == 'offer_plan':
                 proposal['plan'] = Plan(**args)
@@ -383,7 +317,15 @@ class Create:
             self.idea_origin = question
         self.plan_area.set_sensitive(False)
 
+        prototype = self.plan_prototype = BuildPlaytest(f'Planning prototype · {uuid4().hex[:8]}')
+
+        def finish_prototype():
+            prototype.close()
+            if self.plan_prototype is prototype:
+                self.plan_prototype = None
+
         def done(turn, answer):
+            finish_prototype()
             plan = proposal.get('plan')
 
             def ready():
@@ -407,6 +349,7 @@ class Create:
                             unchecked_note='' if choices else 'Type your answer and press Send')
 
         def failed(_):
+            finish_prototype()
             self.plan_area.set_sensitive(True)
             if first:
                 conv.close_run()
@@ -473,8 +416,6 @@ class Create:
         spans = [(f'🎮 {plan.title}', ('heading',))]
         sections = [('🎯 Your goal', plan.goal), ('🕹️ How to play', plan.controls),
                     ('✨ What’s in the plan', plan.changes), ('✅ What to try', plan.check)]
-        if plan.storyboard:
-            sections.append(('🎬 Storyboard', plan.storyboard))
         for heading, value in sections:
             spans.extend([('\n\n' + heading, ('strong',)), ('\n' + value, ())])
         append(buffer, spans)  # Insert model fields literally, not as Markdown or markup.
@@ -482,10 +423,41 @@ class Create:
 
     def modify_plan(self, control, plan):
         conv = self.conversation
-        if (plan is self.plan and not conv.busy and not conv.locked and not self.builder_dialog
-                and control.is_ancestor(self.plan_area) and control.get_mapped() and control.is_sensitive()):
-            conv.status.set_label('What would you like to change in the plan? Type it and press Send.')
-            conv.entry.grab_focus_without_selecting()
+        def active(widget):
+            return (plan is self.plan and not conv.busy and not conv.locked and not self.builder_dialog
+                    and widget.is_ancestor(self.plan_area) and widget.get_mapped() and widget.is_sensitive())
+
+        if not active(control):
+            return
+        control.set_visible(False)
+        editor = vbox(6)
+        self.plan_area.append(editor)
+        editor.append(text('What would you like to change in the plan?', 'heading'))
+        choices = pill_flow()
+        editor.append(choices)
+
+        def request(widget, value):
+            if active(widget) and value.strip():
+                # This request came from the plan card, not the top idea field.
+                self.idea(value.strip(), from_choice=True)
+
+        card = {field: getattr(plan, field) for field in ('title', 'goal', 'controls')}
+        for label in choose(card, exclude=(self.idea_origin, plan.changes)).values():
+            pill(choices, label, lambda b, change=label: request(b, change))
+
+        editor.append(text('Or write your own change'))
+        row = Gtk.Box(spacing=6)
+        editor.append(row)
+        entry = Gtk.Entry(placeholder_text='My change to the plan…', max_length=6000, hexpand=True, width_chars=4)
+        entry.update_property([Gtk.AccessibleProperty.LABEL], ['My change to the plan'])
+        row.append(entry)
+        send = button('Send change', lambda b: request(b, entry.get_text()))
+        row.append(send)
+        send.set_sensitive(False)
+        entry.connect('changed', lambda e: send.set_sensitive(bool(e.get_text().strip())))
+        entry.connect('activate', lambda e: request(e, e.get_text()))
+        conv.status.set_label('Pick a change or write your own below the plan.')
+        entry.grab_focus_without_selecting()
 
     def show_builder_details(self, control, plan):
         if (self.builder_dialog or self.conversation.busy or self.window.closing or plan is not self.plan
@@ -609,10 +581,11 @@ class Create:
         def staged(value, error):
             nonlocal broker
             self.staging = False
+            if value and not selected and not self.window.closing:
+                self.window.play.refresh_if_loaded()
             if value and not selected and generation == self.generation and not self.window.closing:
                 self.game, self.base_files = value[0], dict(BLANK)
                 self.update_project()
-                self.refresh_choices()
             if turn is not conv.active or generation != self.generation or self.window.closing:
                 self.release_build()
                 return
@@ -786,7 +759,6 @@ class Create:
             self.update_project()
             self.conversation.status.set_label('Saved! Find this game in Play.')
             self.window.play.refresh_if_loaded()
-            self.refresh_choices()
             self.plan_area.append(button('Go to Play', lambda _: self.window.stack.set_visible_child_name('play'), suggest=True))
             self.focus_first_idea()
 

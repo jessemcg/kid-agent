@@ -18,15 +18,13 @@ ROLES = {
                          {**obj(query=string(120), visual_focus=string(120)), 'required': ['query']}),
     },
     'create-planner': {
+        'open_prototype': ('Open or replace a visible disposable offline player with a standalone HTML prototype. Returns window title and PID; never builds or saves a project.', obj(html=string(48000))),
         'offer_choices': ('For a clarification, ask one short question in your answer and call this with two '
                           'distinct, nonempty labels, at most 70 characters each. Do not repeat the choices in your answer.',
                           obj(first=string(70), second=string(70))),
         'offer_plan': ('Offer short, single-line summary fields and a required plain-text build_brief '
-                       'for the builder. Include storyboard for visual plans: up to three short illustrated beats, '
-                       'one per line, shown to the child before approval.',
-                       {**obj(**{field: string(limit) for field, limit in PLAN_SUMMARY_LIMITS.items()},
-                              storyboard=string(480), build_brief=string(BUILD_BRIEF_LIMIT)),
-                        'required': [*PLAN_SUMMARY_LIMITS, 'build_brief']}),
+                       'for the builder.', obj(**{field: string(limit) for field, limit in PLAN_SUMMARY_LIMITS.items()},
+                                               build_brief=string(BUILD_BRIEF_LIMIT))),
     },
     'create-worker': {
         'open_playtest': ('Open the current staged files in the offline player for GUI testing. Call again after edits. Does not submit or save.', obj()),

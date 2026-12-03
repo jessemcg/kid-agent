@@ -5,14 +5,18 @@ parent-maintained Pi (including trusted authentication and provider mapping).
 It does not trust prompts, model-generated files, search results, or game JS.
 It is not a sandbox against another program running as the same Linux user.
 
-- Every model role has a fixed system prompt and role-checked tools. Both the game planner and the game builder explicitly load the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access is unrestricted: prompts direct visual planning and GUI/gameplay use, not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before sending a planning or building request. The controller checks the Pi model, role and tool names before prompting.
+- Every model role has a fixed system prompt and role-checked tools. Both the game planner and the game builder explicitly load the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access is unrestricted. The planner can use the whole desktop toolset and launch disposable HTML experiments with `open_prototype`; the player snapshot never becomes a project, approval, or manual Try. Prompt guidance to preserve unrelated user data is not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before sending a planning or building request. The controller checks the Pi model, role and tool names before prompting.
   Pi starts in a neutral temp cwd with fresh settings, no persisted transcript,
   startup catalog activity, global resources, built-in tools or template expansion.
   The private authenticated bridge binds commands and settled output to the run,
   turn and request. No automatic retry of an uncertain delivery. Tool I/O and
   Markdown parsing never use the GTK thread. Displaying the session is not another
   model request. The session terminal lets the user copy selected output as
-  plain text; it does not accept typing, paste, or clipboard input into Pi.
+  plain text. Learn rejects terminal input. In both Create roles, the terminal accepts native Pi input,
+  including paste, slash commands and `!` shell commands. This input bypasses the GTK sensitive-text screen.
+  A shell command runs as the current desktop user, outside the game player and file broker; it can access or
+  change real files, including saved games. Kid Agent's structured plan/build tools still require an active
+  app request. A standalone terminal conversation does not create a plan card or approved preview.
   Shelves and the native player run without Pi entirely.
 - With a Tutor model selected, first showing Learn and an accepted Reset can
   make one automatic `learn-starters` request. The separate private process has
@@ -64,7 +68,9 @@ It is not a sandbox against another program running as the same Linux user.
   and the exact plain-text builder handoff (16,000 UTF-16 units for the brief).
   The app checks the assembled guided message and both sides of the authenticated
   bridge enforce its 32,768-unit cap. Learn and direct Create messages retain the
-  previous cap, and frame, tool and timeout budgets don't change. Replacement
+  previous message cap. Accepted Create turns have no elapsed-time limit; worker broker calls also wait
+  for a result, cancellation, or disconnect. Startup, delivery acknowledgement, Stop acknowledgement,
+  frame size and tool-count checks remain bounded. Replacement
   plans are unapproved; the previous full handoff is only replayed to the planner
   when needed after reconnect. The scoped `set_cover` tool renders bounded, allowlisted SVG drawing elements into a fixed 320×240 PNG in staging only; it grants no general binary writes or filesystem access. Failed cover attempts leave the previous art intact. With desktop support, `open_playtest` can also open or replace a disposable isolated player during the build, without submitting, consuming manual Try, or saving. Direct edits use the same staging tools; only
   `submit_preview` can propose optional title, goal and controls fields. The

@@ -45,7 +45,7 @@ class Play:
             if deleted is not None and focus.get_mapped():
                 focus.grab_focus()
 
-        background(lambda: self.window.catalog.projects(kept_only=True), show)
+        background(self.window.catalog.projects, show)
 
     def card(self, game):
         card = vbox(8)
@@ -57,16 +57,21 @@ class Play:
             label = text(value, style)
             label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             labels.append(label)
+        if not game.kept:
+            labels.append(text('Unfinished', 'dim-label'))
         upper.append(labels)
         card.append(upper)
         actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=4)
-        play = button('Play', lambda b: self.window.play_game(game, b), suggest=True)
-        modify = button('Modify', lambda _: self.window.create.select(game))
+        modify = button('Modify' if game.kept else 'Continue', lambda _: self.window.create.select(game), suggest=not game.kept)
+        choices = []
+        if game.kept:
+            choices.append((button('Play', lambda b: self.window.play_game(game, b), suggest=True), 'Play'))
+        choices.append((modify, modify.get_label()))
         delete = button('Delete…', lambda b: self.window.delete_game(game, b))
         delete.add_css_class('flat')
-        for action, verb in ((play, 'Play'), (modify, 'Modify'), (delete, 'Delete')):
+        for action, verb in [*choices, (delete, 'Delete')]:
             action.update_property([Gtk.AccessibleProperty.LABEL], [f'{verb} {game.title}'])
             flow_add(actions, action)
-        self.actions[game.id] = play
+        self.actions[game.id] = choices[0][0]
         card.append(actions)
         return card

@@ -258,22 +258,21 @@ def run():
                 conv.entry.set_text('A draft that stays here')
                 conv.stack.set_visible_child_name('pi')
                 conv.stack.set_visible_child_name('answer')
-                create.show_choices()
+                w.stack.set_visible_child_name('play')
                 jump(4.1)
-            elif stage == 4.1 and create.selection.get_mapped():
-                action(create.selection, 'Back').emit('clicked')
+            elif stage == 4.1 and w.play.widget.get_mapped():
+                w.stack.set_visible_child_name('create')
                 assert create.conversation.entry.get_text() == 'A draft that stays here'
                 assert not any(counts[role] for role in ('planner', 'builder'))
                 assert [g.id for g in w.catalog.projects()[0]] == [starter.id]
-                create.show_choices()
                 jump(4.2)
-            elif stage == 4.2 and create.selection.get_mapped():
-                action(create.selection, 'New game').emit('clicked')
+            elif stage == 4.2 and create.conversation.reset_button.get_mapped():
+                create.conversation.reset_button.emit('clicked')
                 answer_dialog('cancel')
                 jump(4.3)
             elif stage == 4.3 and w.get_visible_dialog() is None:
                 assert create.conversation.entry.get_text() == 'A draft that stays here'
-                action(create.selection, 'New game').emit('clicked')
+                create.conversation.reset_button.emit('clicked')
                 answer_dialog('yes')
                 jump(5)
             elif stage == 5 and create.conversation.entry.get_mapped():
@@ -369,11 +368,10 @@ def run():
             elif stage == 11.01 and uris:
                 assert uris == [starter.files.as_uri()]
                 assert create.conversation.entry.get_text() == 'A Snake draft'
-                create.show_choices()
+                w.stack.set_visible_child_name('play')
                 jump(11.02)
-            elif stage == 11.02 and len([b for b in descendants(create.selection) if isinstance(b, Gtk.Button)
-                                        and b.get_label() == 'Open' and b.get_mapped()]) == 2:
-                action(create.selection, 'Open', 1).emit('clicked')  # Snake follows Jumping Frogs.
+            elif stage == 11.02 and w.play.actions[starter.id].get_mapped():
+                action(w.play.actions[starter.id].get_parent().get_parent(), 'Modify').emit('clicked')
                 assert create.game == starter and w.get_visible_dialog() is None
                 assert create.conversation.entry.get_text() == 'A Snake draft'
                 w.set_preferences(Preferences(builder=MODEL, builder_thinking='medium'))
@@ -513,18 +511,19 @@ def run():
                 assert not GameCatalog(w.catalog.root).projects()[0]
                 w.get_focus().emit('clicked')
                 abandoned = w.catalog.create('Unfinished turtle')
+                w.play.refresh()
                 create.conversation.entry.set_text('This other idea must stay')
-                create.show_choices()
+                w.stack.set_visible_child_name('play')
                 jump(21)
-            elif stage == 21 and any(isinstance(b, Gtk.Button) and b.get_label() == 'Delete…' and b.get_mapped()
-                                     for b in descendants(create.selection)):
-                action(create.selection, 'Delete…').emit('clicked')
+            elif stage == 21 and abandoned.id in w.play.actions:
+                assert w.play.actions[abandoned.id].get_label() == 'Continue'
+                action(w.play.widget, 'Delete…').emit('clicked')
                 assert abandoned.title in w.get_visible_dialog().get_heading()
                 answer_dialog('yes')
                 jump(22)
             elif stage == 22 and abandoned.id in trashed and not w.game_busy(abandoned.id):
-                if w.get_focus() is not action(create.selection, 'New game'):
-                    return True  # chooser is refreshed asynchronously
+                if w.play.actions:
+                    return True  # Library refresh is asynchronous.
                 assert not w.catalog.projects()[0]
                 assert create.conversation.entry.get_text() == 'This other idea must stay'
                 assert counts['planner'] == 4 and counts['builder'] == 8

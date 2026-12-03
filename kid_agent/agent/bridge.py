@@ -31,8 +31,8 @@ class Bridge:
             entry = (source or trusted_agent()) / 'npm/node_modules/@agent-sh/computer-use-linux/pi/extension/index.ts'
             if entry.is_file():
                 self.desktop = entry.resolve()
-            elif role == 'create-worker':
-                self.tools = {k: v for k, v in self.tools.items() if k != 'open_playtest'}
+            else:
+                self.tools = {k: v for k, v in self.tools.items() if k not in ('open_playtest', 'open_prototype')}
         self.run, self.token = uuid4().hex, uuid4().hex + uuid4().hex
         self.dead = Event()
         self.out = Queue(8)
@@ -206,10 +206,10 @@ class Bridge:
                             raise ValueError('Unexpected Pi turn.')
                         elif kind == 'busy' and not ack:
                             ack = True
-                            # Once Pi accepts a planner turn, wait until it settles or the user stops it.
+                            # Accepted Create turns run until settlement, Stop, or disconnect.
                             if not canceled.is_set():
-                                budget = {'create-planner': float('inf'), 'create-worker': 240}.get(self.role, 120)
-                                deadline = time.monotonic() + budget
+                                deadline = (float('inf') if self.role in ('create-planner', 'create-worker')
+                                            else time.monotonic() + 120)
                             self.event('busy', *requested, None)
                         elif kind == 'tool' and ack:
                             name, args, call = msg.get('name'), msg.get('args'), msg.get('call')

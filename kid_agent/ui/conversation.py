@@ -48,12 +48,13 @@ class AnswerText(Gtk.TextView):
         return False
 
 
-class ReadOnlyTerminal(Vte.Terminal):
-    def __init__(self):
-        super().__init__(hexpand=True, vexpand=True, input_enabled=False, focusable=True,
+class SessionTerminal(Vte.Terminal):
+    def __init__(self, *, interactive):
+        super().__init__(hexpand=True, vexpand=True, input_enabled=interactive, focusable=True,
                          allow_hyperlink=False, scrollback_lines=2500)
         self.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
-                             ['Read-only Pi terminal', 'Select text and press Control+C to copy.'])
+                             ['Interactive Pi terminal', 'Type directly into Pi. Shell commands run as your Linux user.']
+                             if interactive else ['Read-only Pi terminal', 'Select text and press Control+C to copy.'])
 
         actions = Gio.SimpleActionGroup()
         copy = Gio.SimpleAction.new('copy', None)
@@ -68,6 +69,11 @@ class ReadOnlyTerminal(Vte.Terminal):
 
         menu = Gio.Menu()
         menu.append('Copy', 'pi-output.copy')
+        if interactive:
+            paste = Gio.SimpleAction.new('paste', None)
+            paste.connect('activate', lambda *_: self.paste_clipboard())
+            actions.add_action(paste)
+            menu.append('Paste', 'pi-output.paste')
         menu.append('Select All', 'pi-output.select-all')
         self.set_context_menu_model(menu)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
@@ -81,6 +87,11 @@ class ReadOnlyTerminal(Vte.Terminal):
     def _key_pressed(self, _controller, key, _code, state):
         mods = state & Gtk.accelerator_get_default_mod_mask()
         ctrl, shift = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+        if self.get_input_enabled():
+            if mods == ctrl | shift and Gdk.keyval_to_lower(key) in (Gdk.KEY_c, Gdk.KEY_v):
+                self.activate_action('pi-output.copy' if Gdk.keyval_to_lower(key) == Gdk.KEY_c else 'pi-output.paste', None)
+                return True
+            return False  # Native editor owns Enter, Tab, Ctrl+C, Escape, slash and bang commands.
         if Gdk.keyval_to_lower(key) == Gdk.KEY_c and mods in (ctrl, ctrl | shift):
             self.activate_action('pi-output.copy', None)
         elif key == Gdk.KEY_a and mods == ctrl:
@@ -360,7 +371,6 @@ class Conversation:
                                       else Gtk.Orientation.HORIZONTAL)
         self.stop_button.set_visible(self.busy)
         self.stop_button.set_sensitive(self.busy and not self.stop_requested)
-        self.reset_button.set_visible(bool(self.entry.get_text() or self.busy or self.displayed or self.guided_edit))
 
     def send(self, *_):
         if not self.send_button.get_sensitive():
@@ -631,7 +641,7 @@ class Conversation:
 
     def _terminal_start(self, stamp, bridge):
         clear(self.terminal_area)
-        terminal = ReadOnlyTerminal()
+        terminal = SessionTerminal(interactive=bridge.role in ('create-planner', 'create-worker'))
         # Create's status row also holds Stop; leave it room at the minimum height.
         terminal.set_size(*((29, 5) if self.explore else (24, 3)))
         terminal.set_scroll_on_output(False)

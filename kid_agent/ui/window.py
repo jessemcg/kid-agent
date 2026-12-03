@@ -25,7 +25,6 @@ button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }
 .picture-enlarge-badge { margin: 8px; padding: 5px; border-radius: 99px; color: white; background: rgba(0,0,0,.7); }
 .picture-viewer { padding: 8px 16px 16px; }
 flowboxchild.action-wrapper:hover { background-color: transparent; background-image: none; }
-.project-navigation > button { padding-left: 10px; padding-right: 10px; }
 .game-cover { border-radius: 7px; background-color: alpha(currentColor, .08); }
 .question-choices > flowboxchild, .create-actions > flowboxchild { padding: 0; }
 .question-pill {

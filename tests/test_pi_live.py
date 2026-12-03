@@ -103,7 +103,12 @@ class PiLive(unittest.TestCase):
                 t.join(1)
                 os.close(master)
 
-    def test_planner_can_complete_after_hours(self):
+    def test_create_roles_can_complete_after_hours(self):
+        for role in ('create-planner', 'create-worker'):
+            with self.subTest(role=role):
+                self.check_long_create_turn(role)
+
+    def check_long_create_turn(self, role):
         # Advance only the bridge clock, and only after Pi acknowledges the turn.
         offset = 0
         events = queue.Queue()
@@ -115,7 +120,7 @@ class PiLive(unittest.TestCase):
 
         with provider(lambda *_: ('A game plan.', [])) as (source, requests), patch('kid_agent.agent.bridge.time') as clock:
             clock.monotonic.side_effect = lambda: monotonic() + offset
-            bridge = Bridge('create-planner', MODEL, 10, None, event, source=source)
+            bridge = Bridge(role, MODEL, 10, None, event, source=source)
             master, slave = pty.openpty()
             try:
                 with subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm'},

@@ -3,7 +3,7 @@
 Read `README.md`, `docs/security.md`, and the affected tests before changes. Keep
 GTK, Pi roles, evidence broker, game ownership, player, and maintenance separate.
 
-For both Create roles, explicitly load the installed Linux Computer Use extension. Use it for visual planning in `create-planner` and GUI/gameplay tests in `create-worker`, not backend-only work. Keep Learn roles without desktop tools. Keep manual Try and Save separate from builder testing.
+For both Create roles, explicitly load the installed Linux Computer Use extension. Encourage proactive desktop experiments in `create-planner`, including visible disposable prototypes from scratch, and GUI/gameplay tests in `create-worker`. Keep Learn roles without desktop tools. Keep manual Try and Save separate from builder testing.
 
 Provision managed Python 3.13 through `../UvEnvironments/project-env`; use an
 explicit disposable checkout/environment pair for test dependency changes. Tests
