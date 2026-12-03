@@ -60,6 +60,7 @@ class Plan:
     check: str
     changes: str
     build_brief: str
+    storyboard: str = ''
 
     def __post_init__(self):
         for field, limit in PLAN_SUMMARY_LIMITS.items():
@@ -67,6 +68,13 @@ class Plan:
             plain(value, limit, field)
             if value.splitlines() != [value] or any(unicodedata.category(c) in ('Cc', 'Cs') for c in value):
                 raise ValueError(f'Invalid {field}. Use a single line.')
+        board = self.storyboard
+        if board != '':
+            if not isinstance(board, str) or utf16_units(board) > 480 or len(board.split('\n')) > 3:
+                raise ValueError('Use at most three short storyboard lines.')
+            for line in board.split('\n'):
+                if not line.strip() or line.splitlines() != [line] or any(unicodedata.category(c) in ('Cc', 'Cs') for c in line):
+                    raise ValueError('Use plain text for each storyboard line.')
         brief = self.build_brief
         if (not isinstance(brief, str) or not brief.strip()
                 or any(unicodedata.category(c) in ('Cc', 'Cs') and c not in '\r\n\t' for c in brief)
@@ -74,7 +82,8 @@ class Plan:
             raise ValueError('The builder brief must be nonempty plain text, at most 16,000 UTF-16 units.')
 
     def summary_text(self):
-        return f'{self.title}\nGoal: {self.goal}\nControls: {self.controls}\nHow to tell it works: {self.check}\nChanges: {self.changes}'
+        summary = f'{self.title}\nGoal: {self.goal}\nControls: {self.controls}\nHow to tell it works: {self.check}\nChanges: {self.changes}'
+        return summary + (f'\n\nStoryboard\n{self.storyboard}' if self.storyboard else '')
 
     def worker_text(self):
         return f'{self.summary_text()}\n\nBuilder details:\n{self.build_brief}'

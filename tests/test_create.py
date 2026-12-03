@@ -35,6 +35,16 @@ class Plans(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replace(PLAN, changes=changes)
 
+    def test_storyboard_is_visible_in_review_and_builder_handoff(self):
+        board = 'Start: three bugs above your ship\nYour move: ring ↑\nWhat changes: one bug flies home'
+        plan = replace(PLAN, storyboard=board)
+        self.assertIn('Storyboard\n' + board, plan.summary_text())
+        self.assertIn(board, plan.worker_text())
+        self.assertNotIn('Storyboard', PLAN.summary_text())
+        for bad in ('a\nb\nc\nd', 'a\n\nb', 'a\x00', '🪐' * 241, None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                replace(PLAN, storyboard=bad)
+
     def test_assembled_limits_do_not_apply_to_direct_or_learn(self):
         text = '🐸' * 16384
         check_submit(text, plan_message=True)

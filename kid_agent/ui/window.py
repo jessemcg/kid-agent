@@ -18,7 +18,7 @@ CSS = b'''
 @define-color kid_learn_blue #3584e4;
 .conversation-card { padding: 10px; border-radius: 12px; background-color: @kid_reader_bg; color: @window_fg_color; }
 .conversation-text { font-size: 1.25em; }
-.reference-pill > button { border-radius: 999px; padding: 3px 12px; min-height: 24px; font-size: .9em; }
+button.reference-pill, .reference-pill > button { border-radius: 999px; padding: 3px 12px; min-height: 24px; font-size: .9em; }
 .conversation-text, .conversation-text text { background-color: transparent; background-image: none; }
 .conversation-photo { border-radius: 12px; }
 button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }

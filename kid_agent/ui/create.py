@@ -12,7 +12,8 @@ from ..player.launch import BuildPlaytest
 from .assets import thumbnail
 from .common import (ask, background, button, clear, flow_add, info, open_folder, pill, pill_flow,
                      scrolled, section, text, vbox, view_title)
-from .conversation import Conversation
+from .conversation import AnswerText, Conversation
+from .markdown import append, tag_buffer
 
 
 class Create:
@@ -448,23 +449,43 @@ class Create:
             return
         clear(self.plan_area)
         panel = vbox(8)
-        panel.add_css_class('game-card')
-        panel.append(text('The plan', 'title-3'))
+        panel.add_css_class('conversation-card')
         plan = self.plan
         panel.append(self.summary(plan))
         actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5,
                               halign=Gtk.Align.START)
         flow_add(actions, button('Make this game', lambda b: self.make() if b.is_ancestor(self.plan_area) else None,
                                  suggest=True))
-        flow_add(actions, button('Builder details', lambda b: self.show_builder_details(b, plan)))
+        flow_add(actions, button('Modify plan', lambda b: self.modify_plan(b, plan)))
         panel.append(actions)
+        details = button('Builder details', lambda b: self.show_builder_details(b, plan))
+        details.add_css_class('reference-pill')
+        details.set_halign(Gtk.Align.START)
+        panel.append(details)
         self.plan_area.append(panel)
 
     @staticmethod
     def summary(plan):
-        label = text(plan.summary_text())
-        label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        return label
+        view = AnswerText()
+        view.update_property([Gtk.AccessibleProperty.LABEL], ['Game plan'])
+        buffer = view.get_buffer()
+        tag_buffer(buffer)
+        spans = [(f'🎮 {plan.title}', ('heading',))]
+        sections = [('🎯 Your goal', plan.goal), ('🕹️ How to play', plan.controls),
+                    ('✨ What’s in the plan', plan.changes), ('✅ What to try', plan.check)]
+        if plan.storyboard:
+            sections.append(('🎬 Storyboard', plan.storyboard))
+        for heading, value in sections:
+            spans.extend([('\n\n' + heading, ('strong',)), ('\n' + value, ())])
+        append(buffer, spans)  # Insert model fields literally, not as Markdown or markup.
+        return view
+
+    def modify_plan(self, control, plan):
+        conv = self.conversation
+        if (plan is self.plan and not conv.busy and not conv.locked and not self.builder_dialog
+                and control.is_ancestor(self.plan_area) and control.get_mapped() and control.is_sensitive()):
+            conv.status.set_label('What would you like to change in the plan? Type it and press Send.')
+            conv.entry.grab_focus_without_selecting()
 
     def show_builder_details(self, control, plan):
         if (self.builder_dialog or self.conversation.busy or self.window.closing or plan is not self.plan

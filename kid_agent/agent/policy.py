@@ -22,9 +22,11 @@ ROLES = {
                           'distinct, nonempty labels, at most 70 characters each. Do not repeat the choices in your answer.',
                           obj(first=string(70), second=string(70))),
         'offer_plan': ('Offer short, single-line summary fields and a required plain-text build_brief '
-                       'for the builder (may be multiline; at most 16,000 UTF-16 units).',
-                       obj(**{field: string(limit) for field, limit in PLAN_SUMMARY_LIMITS.items()},
-                           build_brief=string(BUILD_BRIEF_LIMIT))),
+                       'for the builder. Include storyboard for visual plans: up to three short illustrated beats, '
+                       'one per line, shown to the child before approval.',
+                       {**obj(**{field: string(limit) for field, limit in PLAN_SUMMARY_LIMITS.items()},
+                              storyboard=string(480), build_brief=string(BUILD_BRIEF_LIMIT)),
+                        'required': [*PLAN_SUMMARY_LIMITS, 'build_brief']}),
     },
     'create-worker': {
         'open_playtest': ('Open the current staged files in the offline player for GUI testing. Call again after edits. Does not submit or save.', obj()),

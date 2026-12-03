@@ -291,7 +291,10 @@ def run():
                 assert not approved and w.catalog.projects()[0] == [starter] and create.game is None
                 conv = create.conversation
                 assert 'Here is the plan' not in content(conv) and not conv.answer_area.get_visible()
-                assert create.plan.summary_text() == create.plan_area.get_first_child().get_first_child().get_next_sibling().get_label()
+                summary = create.plan_area.get_first_child().get_first_child()
+                assert summary.has_css_class('conversation-text')
+                buf = summary.get_buffer()
+                assert '🎯 Your goal\n' + create.plan.goal in buf.get_text(*buf.get_bounds(), True)
                 details = action(create.plan_area, 'Builder details')
                 details.grab_focus()
                 details.emit('clicked')

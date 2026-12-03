@@ -5,7 +5,7 @@ parent-maintained Pi (including trusted authentication and provider mapping).
 It does not trust prompts, model-generated files, search results, or game JS.
 It is not a sandbox against another program running as the same Linux user.
 
-- Every model role has a fixed system prompt and role-checked tools. The game builder explicitly loads the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access is unrestricted: prompts direct GUI/gameplay use, not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before starting a build. The controller checks the Pi model, role and tool names before prompting.
+- Every model role has a fixed system prompt and role-checked tools. Both the game planner and the game builder explicitly load the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access is unrestricted: prompts direct visual planning and GUI/gameplay use, not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before sending a planning or building request. The controller checks the Pi model, role and tool names before prompting.
   Pi starts in a neutral temp cwd with fresh settings, no persisted transcript,
   startup catalog activity, global resources, built-in tools or template expansion.
   The private authenticated bridge binds commands and settled output to the run,

@@ -27,11 +27,11 @@ class Bridge:
         self.role, self.model, self.tool, self.event = role, model, tool, event
         self.tools = ROLES[role] if tools is None else tools
         self.desktop = None
-        if role == 'create-worker':
+        if role in ('create-planner', 'create-worker'):
             entry = (source or trusted_agent()) / 'npm/node_modules/@agent-sh/computer-use-linux/pi/extension/index.ts'
             if entry.is_file():
                 self.desktop = entry.resolve()
-            else:
+            elif role == 'create-worker':
                 self.tools = {k: v for k, v in self.tools.items() if k != 'open_playtest'}
         self.run, self.token = uuid4().hex, uuid4().hex + uuid4().hex
         self.dead = Event()
@@ -59,7 +59,7 @@ class Bridge:
                          '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,
                          '--thinking', thinking, '--system-prompt', str(prompt_file)]
             # The CLI allowlist persists after startup. Include the extension's
-            # namespace so its loader can activate native tools mid-build.
+            # namespace so its loader can activate native tools during Create.
             allowed = [*self.tools, *(['computer_use_linux_*'] if self.desktop else [])]
             self.argv += ['--tools', ','.join(allowed)] if allowed else ['--no-tools']
         except Exception:
@@ -206,7 +206,10 @@ class Bridge:
                             raise ValueError('Unexpected Pi turn.')
                         elif kind == 'busy' and not ack:
                             ack = True
-                            deadline = time.monotonic() + (240 if self.role == 'create-worker' else 120)
+                            # Once Pi accepts a planner turn, wait until it settles or the user stops it.
+                            if not canceled.is_set():
+                                budget = {'create-planner': float('inf'), 'create-worker': 240}.get(self.role, 120)
+                                deadline = time.monotonic() + budget
                             self.event('busy', *requested, None)
                         elif kind == 'tool' and ack:
                             name, args, call = msg.get('name'), msg.get('args'), msg.get('call')

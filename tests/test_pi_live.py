@@ -6,6 +6,7 @@ import subprocess
 import threading
 import unittest
 from time import monotonic
+from unittest.mock import patch
 from uuid import uuid4
 
 from kid_agent.agent.bridge import Bridge
@@ -100,6 +101,37 @@ class PiLive(unittest.TestCase):
                 p.kill()
                 p.wait(timeout=5)
                 t.join(1)
+                os.close(master)
+
+    def test_planner_can_complete_after_hours(self):
+        # Advance only the bridge clock, and only after Pi acknowledges the turn.
+        offset = 0
+        events = queue.Queue()
+        def event(*args):
+            nonlocal offset
+            if args[0] == 'busy':
+                offset = 86400
+            events.put(args)
+
+        with provider(lambda *_: ('A game plan.', [])) as (source, requests), patch('kid_agent.agent.bridge.time') as clock:
+            clock.monotonic.side_effect = lambda: monotonic() + offset
+            bridge = Bridge('create-planner', MODEL, 10, None, event, source=source)
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm'},
+                                      stdin=slave, stdout=slave, stderr=slave, start_new_session=True) as process:
+                    try:
+                        self.assertEqual(events.get(timeout=24)[0], 'ready')
+                        request = uuid4().hex
+                        bridge.submit(1, request, 'Plan a space game.')
+                        self.assertEqual(events.get(timeout=12)[0], 'busy')
+                        self.assertEqual(events.get(timeout=15)[:3], ('completed', 1, request))
+                        self.assertEqual(len(requests), 1)
+                    finally:
+                        process.kill()
+            finally:
+                bridge.close()
+                os.close(slave)
                 os.close(master)
 
     def test_starter_authorization_is_checked_at_the_bridge_dispatch(self):

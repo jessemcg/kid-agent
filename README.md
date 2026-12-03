@@ -30,9 +30,14 @@ retries it automatically.
   to see the full image in a larger viewer; press **Esc** or **Close** to return
   to the same spot in the answer. Enlarging it does not download another image.
 - **Create**: Type a game idea and choose **Send**. Nothing is sent or created
-  just by opening Create, typing, or switching tabs. If the planner asks a
+  just by opening Create, typing, or switching tabs. Once the planner accepts
+  your idea, Kid Agent waits without a time limit. Choose **Stop** to cancel.
+  If the planner asks a
   question, tap a blue button under **Pick one** or type your own answer. A tap
-  doesn't clear your draft. Review the short plan and choose **Make this game**
+  doesn't clear your draft. For new games and visual changes the planner is asked
+  to include a three-beat **Storyboard**: where you start, your move, and what changes.
+  It’s an illustrated text proposal, not a playable preview. Choose **Modify plan** to type a change
+  and press **Send** for a revised plan, or choose **Make this game**
   to start building. **Builder details** opens the full, read-only handoff;
   closing it doesn't approve the plan. Create aims for a small, finished game:
   a satisfying move or choice, a visible reaction, and a twist or reason to
@@ -192,7 +197,7 @@ Web Audio, WebGL/WebGL2 and local WebAssembly depend on the system/player;
 test manually. WebGPU, proprietary codecs, CDN code, multiplayer services,
 and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
-When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, only the Game builder loads that extension. It can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. This is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. Close sensitive windows before building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
+When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner can inspect a relevant game view to inform a visual choice, without starting a build. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. This is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
 ## Development and licenses
 
