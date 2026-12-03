@@ -12,6 +12,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit, unquote
 
 from .metadata import card_changes
+from . import three
 
 MIME = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript',
         '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -51,7 +52,26 @@ def local_reference(files, path, reference):
 
 
 CSS_URL = re.compile(r"\burl\(\s*['\"]?([^\s\)'\"]+)", re.I)
-JS_IMPORT = re.compile(r"(?m)^\s*(?:import\s+|(?:import|export)\s+[^\n;]+?\s+from\s*)['\"]([^'\"\n]+)['\"]")
+# Recognize ordinary static declarations with literal specifiers. Skip comments
+# and strings (including template text); dynamic import isn't a bundle request.
+# This is a local-reference check, not a JS parser or the player security boundary.
+JS_COMMENT = r'//[^\r\n]*|/\*[\s\S]*?(?:\*/|\Z)'
+JS_GAP = rf'(?:\s++|{JS_COMMENT})*+'
+JS_IDENT = r'[\w$]+'
+JS_BINDINGS = rf'\{{[^{{}};]*\}}|\*(?:{JS_GAP}\bas\b{JS_GAP}{JS_IDENT})?'
+JS_FROM = rf'(?:(?:{JS_IDENT}{JS_GAP},\s*)?(?:{JS_BINDINGS})|{JS_IDENT}){JS_GAP}\bfrom\b{JS_GAP}'
+JS_TOKENS = re.compile(rf'''(?x)
+    {JS_COMMENT}
+    | (?<![\w$.])(?P<kind>import|export)\b{JS_GAP}(?:{JS_FROM})?
+      (?P<quote>['"])(?P<ref>[^'"\\\r\n]+)(?P=quote)
+    | "(?:[^"\\]|\\[\s\S])*" | '(?:[^'\\]|\\[\s\S])*' | `(?:[^`\\]|\\[\s\S])*`
+''')
+
+
+def static_references(text):
+    for match in JS_TOKENS.finditer(text):
+        if match['kind']:
+            yield match['kind'], match['ref']
 
 
 class Entry(HTMLParser):
@@ -102,8 +122,9 @@ def validate(files, *, entry=True):
                 if name == 'index.html' and not parser.has_html:
                     raise ValueError('index.html is not a playable HTML page.')
             elif ext in {'.css', '.js', '.mjs'}:
-                expression = CSS_URL if ext == '.css' else JS_IMPORT
-                for reference in expression.findall(raw.decode()):
+                source = raw.decode()
+                references = CSS_URL.findall(source) if ext == '.css' else (ref for _, ref in static_references(source))
+                for reference in references:
                     if ext != '.css' or not reference.startswith('#'):
                         local_reference(files, name, reference)
 
@@ -191,8 +212,9 @@ class FileBroker:
     """The model sees only this bounded in-memory overlay for a single staging job."""
     def __init__(self, files, *, card=None):
         self.files = dict(files)
+        self.owns_three = three.MODULE in files and (three.CORE in files or three.requested(files, static_references))
         self.card = None if card is None else dict(card)
-        self.candidate = None
+        self.candidate = self.preview_error = None
         self.calls = 0
 
     @property
@@ -208,9 +230,19 @@ class FileBroker:
         if name == 'list_files':
             return sorted(self.files)
         if name == 'submit_preview':
-            changes = card_changes(args, self.card)
-            validate(self.files)
-            self.candidate = Candidate(MappingProxyType(dict(self.files)), MappingProxyType(changes))
+            files = self.files
+            try:
+                changes = card_changes(args, self.card)
+                files = three.attach(files, self.owns_three, static_references)
+                validate(files)
+            except ValueError as exc:
+                self.preview_error = str(exc)
+                if files is not self.files:
+                    self.preview_error = f'With the offline Three.js files included: {exc}'
+                    raise ValueError(self.preview_error) from exc
+                raise
+            self.preview_error = None
+            self.candidate = Candidate(MappingProxyType(dict(files)), MappingProxyType(changes))
             return 'Preview candidate validated. End the turn now.'
         path = args.get('path')
         path_parts(path)

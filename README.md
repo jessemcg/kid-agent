@@ -32,15 +32,23 @@ retries it automatically.
 - **Create**: Type a game idea and choose **Send**. Nothing is sent or created
   just by opening Create, typing, or switching tabs. If the planner asks a
   question, tap a blue button under **Pick one** or type your own answer. A tap
-  doesn't clear your draft. Review the plan and choose **Make this game** to
-  start building. When editing a saved game, **Plan it** (or Enter) starts the
-  guided conversation. If you already know the change, choose **Make this
+  doesn't clear your draft. Review the short plan and choose **Make this game**
+  to start building. **Builder details** opens the full, read-only handoff;
+  closing it doesn't approve the plan. Create aims for a small, finished game:
+  a satisfying move or choice, a visible reaction, and a twist or reason to
+  play again. On a saved game, **Pick an idea to plan** offers three change
+  ideas immediately. Tapping one starts planning without replacing your draft
+  or starting a build. The ideas need no model request to appear; planning
+  still needs a selected Game planner. **Plan it** (or Enter) also starts the
+  guided conversation for a typed change. If you already know it, choose **Make this
   change** instead. That needs a Game builder but no Game planner. **Start over**
   brings back both choices on a saved game.
   **Try it** opens an isolated offline preview. A direct-edit preview shows what
   to try and any proposed Play card changes; **Edit this change** lets you discard
   the preview and get your instruction back. Only after a successful manual try
   can **Save game** publish a new game or a new version under the same game ID.
+  The new save can carry three screened ideas from the builder; reviewed local
+  ideas fill gaps and work for older and restored versions, too.
   If the saved game changed while you were building, reload the files and build
   again. **My games** opens your saved and unfinished projects.
   **New game** opens a fresh idea box without changing the saved game.
@@ -172,10 +180,17 @@ household application, not a locked-down Linux account.
 
 ## Game compatibility
 
-Use local HTML, CSS, JavaScript modules, Canvas 2D and local assets. Web Audio,
-WebGL/WebGL2 and local WebAssembly depend on the system/player; test manually.
-WebGPU, proprietary codecs, CDN code, multiplayer services, and arbitrary
-Chromium games are not supported promises. No game is marked “agent tested.”
+Use local HTML, CSS, SVG, JavaScript modules, Canvas 2D and local assets.
+Where depth matters, the planner can choose bundled Three.js **r187**. A new
+3D game gets the verified modules and MIT credit when building its preview.
+This adds about 2.1 MB per saved revision; those files travel with the game in
+**Files** and play offline without npm, a build step or a download. New 2D
+builds don't get the bundle. The builder is asked to provide a playable
+Canvas/DOM version with the same goal and controls if WebGL2 is unavailable.
+Web Audio, WebGL/WebGL2 and local WebAssembly depend on the system/player;
+test manually. WebGPU, proprietary codecs, CDN code, multiplayer services,
+and arbitrary Chromium games are not supported promises. No game is marked
+“agent tested.”
 Image generation/editing and computer-driven playtests are future milestones;
 there are no controls implying those capabilities already work.
 
@@ -193,6 +208,10 @@ KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_l
 KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
 "$P" run KidAgent python -m tests.gui_acceptance
 "$P" run KidAgent python -m tests.player_probe
+# Scripted first-preview scorecard; no model calls:
+"$P" run KidAgent python -m tests.game_quality_probe action
+"$P" run KidAgent python -m tests.game_quality_probe puzzle
+"$P" run KidAgent python -m tests.game_quality_probe spatial
 ```
 
 The application, icon and documentation use GPL-3.0-only (`LICENSE`). The
@@ -201,5 +220,7 @@ CC0-1.0. Its [upstream notice](kid_agent/resources/starters/snake/UPSTREAM.txt)
 and provenance are kept with the example project. The bundled cover and blank
 game template are also dedicated CC0-1.0. Existing projects, including those
 previously made from Basic Pong or Basic Snake, are not replaced or migrated.
-Independent child creations do not receive this application's license. Online
-Learn pictures may be copyrighted; see the credit and reuse terms in References.
+Independent child creations do not receive this application's license. Bundled
+Three.js r187 is MIT-licensed; see its [license](kid_agent/resources/vendor/three-r187/LICENSE)
+and [provenance and hashes](kid_agent/resources/vendor/three-r187/UPSTREAM.txt).
+Online Learn pictures may be copyrighted; see the credit and reuse terms in References.

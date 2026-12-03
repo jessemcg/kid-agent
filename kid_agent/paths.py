@@ -6,6 +6,7 @@ import tempfile
 
 RESOURCES = Path(__file__).parent / "resources"
 APP_ID = "com.mcglaw.KidAgent"
+MANIFEST_LIMIT = 65_536
 
 
 def xdg(name, fallback):
@@ -70,7 +71,7 @@ def encode(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
 
 
-def manifest(path, limit=65536):
+def manifest(path, limit=MANIFEST_LIMIT):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, 'rb') as f:
         import stat

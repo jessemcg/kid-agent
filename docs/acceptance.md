@@ -1,6 +1,70 @@
 # Kid Agent acceptance
 
-## Current checks: planner choices and direct saved-game edits
+## Current checks: small first builds, detailed handoff, saved-game ideas
+
+Use the disposable-checkout procedure below. Run `kid-agent --check` before
+opening an app window; it verifies the pinned Three.js modules, license and
+provenance without initializing a game library. See `tests.test_create` for the
+brief and submit UTF-16 limits, details-only receipt changes, manifest capacity,
+malformed or stale ideas, and corrupt, conflicting or oversized bundles.
+
+- The loopback Pi GTK fixtures should show just the structured summary. Open
+  **Builder details**, compare all its text to the one approved worker message,
+  close it without approval, and check focus returns to the button. Try a
+  details-only revision with the planner still connected and after reconnect.
+  Cancel before build dispatch; send an invalid brief and verify there is no
+  approval action. Direct edits still send only the typed instruction.
+- In both **Play → Modify** and **My games → Open**, check three ideas before any
+  request is made. Try activating a pill twice with a typed draft in the field,
+  then try **Pick one** on the clarification. Test Stop and reloading a stale
+  revision, and confirm there is no builder request without approval. No
+  planner selected should show settings guidance, not start a worker. Exercise
+  Save/reopen, failed or discarded previews, legacy games, and restored revisions.
+  At 320 × 405 with larger text, check that the first idea receives focus and
+  Tab reaches the other two on wrapped rows.
+- Run `tests.game_quality_probe` for each fixture below in the isolated player.
+  Use the game's own visible controls rather than altering its state. The spatial
+  probe saves the manually opened preview, reopens the identical saved bytes,
+  and then simulates no WebGL2 on a temporary copy. Run `tests.player_probe`
+  separately for the network backstop; the listener must see no requests.
+
+### First-preview scorecard (scripted fixtures, not model quality)
+
+| Fixture | Discover controls, choose, see a reaction | Style and second beat/replay |
+| --- | --- | --- |
+| Puddle Post (silly action) | The visible pad controls let the player choose; one pad splashes, the other collects mail. | Lime pads on a dark teal pond; three letters trigger the mailbox's bubble sneeze and drifting pads, then the empty-pad route and Reset. |
+| Pocket Constellation (calm puzzle) | Tile buttons flip themselves and their neighbors, with named lit/dark states and a live light count. | A dark-blue 3×3 board with warm star tiles, no timer; a one-move solve offers a different board and Reset. |
+| Bathtub Air Mail (spatial) | Direction, distance and Launch controls show a miss, then a hit only when both positions match. | A shaded procedural scene with a gold ring (460 rendered triangles on Home); the first hit changes the target from far right to near left. Reset and both hits worked in the reopened WebGL2 game and the forced Canvas fallback. |
+| Snake cosmetic edit | The blue apple appeared in the original board. | Only the apple's color changed in source; title, goal, controls, art and prior revision stayed intact. |
+
+The scorecard checks the workflow and observable behavior of scripted fixtures.
+For a separately authorized model trial, record the model, child-sized prompt,
+first-preview result for each of the five criteria above (controls, meaningful
+choice, reaction, style, second beat or replay), and any extra prompt or edit
+needed. Keep those creative results separate. No hosted Create trial was run
+for this change.
+
+### Home results — detailed Create, 2026-12-02
+
+- With Pi 1.7.0 and a loopback provider, the actual GTK planner accepted one
+  offer with a handoff above 12,000 UTF-16 units. The default Answer contained
+  no planner prose; the exact handoff was available on demand and reached one
+  fresh worker without the planner transcript. The fixture exercised revisions
+  and reconnect, cancellation, direct edit, manual Try and Save.
+- Both saved-game entry points presented immediate ideas. One activation pair
+  sent one planner user turn with the displayed label and left the draft in
+  place. The fixture checked missing planner, stale and stopped ideas, and
+  detached buttons. Builder labels appeared only after Save, and ideas from
+  a discarded preview were not published.
+- `--check`, unit/loopback Pi, conversation, GTK GUI, settings and the three
+  scripted player fixtures ran with temporary local home/XDG data. Create
+  geometry passed at 875 × 690 and 320 × 405 with larger text. The optional
+  narrow Learn geometry case still measured a 65 px reader instead of 100 px,
+  matching the unchanged baseline below. The player probe verified Canvas 2D,
+  WebGL2, Web Audio and Wasm on Home and recorded no HTTP requests. The live
+  document portal mount remained unchanged.
+
+## Regression procedure: planner choices and direct saved-game edits
 
 Use a disposable checkout and its paired `project-env` environment. Keep
 HOME and XDG app data temporary; run GTK checks on the existing local desktop

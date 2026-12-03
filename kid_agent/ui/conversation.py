@@ -9,7 +9,7 @@ from uuid import uuid4
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
-from .common import background, button, clear, conversation_layout, flow_add, scrolled, text, vbox
+from .common import background, button, clear, conversation_layout, flow_add, pill, pill_flow, scrolled, text, vbox
 from .markdown import append, parts, tag_buffer
 
 PHOTO_SIZE = 215
@@ -169,9 +169,7 @@ class Conversation:
         self.picture_area.set_valign(Gtk.Align.START)
         self.answer_area.append(self.picture_area)
         self.reading.append(self.answer_area)
-        self.choices = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5,
-                                   min_children_per_line=1, max_children_per_line=3, halign=Gtk.Align.START,
-                                   css_classes=['question-choices'])
+        self.choices = pill_flow()
         self.choice_labels = ()
         if explore:
             self.explore_group = self.composer_group
@@ -378,15 +376,7 @@ class Conversation:
             def choose(control, selected=label):
                 if control.is_sensitive() and control.is_ancestor(self.choices):
                     self.submit_callback(selected, from_choice=True)
-            option = button(label, choose)
-            option.set_halign(Gtk.Align.START)
-            option.add_css_class('question-pill')
-            caption = option.get_child()
-            caption.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            caption.set_natural_wrap_mode(Gtk.NaturalWrapMode.NONE)
-            caption.set_max_width_chars(72)
-            caption.set_justify(Gtk.Justification.LEFT)
-            flow_add(self.choices, option)
+            pill(self.choices, label, choose)
         self.choices.set_visible(bool(self.choice_labels))
         if not self.explore:
             self.choice_group.set_visible(bool(self.choice_labels))
@@ -467,10 +457,16 @@ class Conversation:
 
         background(prepare, display)
 
-    def _present(self, turn, buf, *, sources=(), status='', choices=(), on_ready=None, note='', start_picture=None):
+    def present_context(self, turn, context, *, on_ready, status):
+        """A structured result is the whole Answer, without model prose."""
+        if turn is self.active:
+            self._present(turn, self._answer_buffer(None, []), status=status, on_ready=on_ready, start_at=context)
+
+    def _present(self, turn, buf, *, sources=(), status='', choices=(), on_ready=None, note='', start_picture=None,
+                 start_at=None):
         self.answer.set_buffer(buf)
         self.answer.remove_css_class('dim-label')
-        self.answer_area.set_visible(True)
+        self.answer_area.set_visible(start_at is None)
         self.displayed, self.active = turn, None
         self.set_choices(choices)
         self.reference_popover.popdown()
@@ -487,11 +483,11 @@ class Conversation:
             on_ready()
         self.stack.set_visible_child_name('answer')
         self.update()
-        self._read_from_start(turn)
+        self._read_from_start(turn, self.card if start_at is None else start_at)
         if start_picture is not None:
             start_picture()
 
-    def _read_from_start(self, turn):
+    def _read_from_start(self, turn, start_at):
         adjustment = self.answer_scroll.get_vadjustment()
         adjustment.set_value(0)
         self.read_position += 1
@@ -503,7 +499,7 @@ class Conversation:
             nonlocal frames
             if (position == self.read_position and turn is self.displayed and not self.busy
                     and self.stack.get_visible_child_name() == 'answer' and adjustment.get_value() == 0):
-                ok, bounds = self.card.compute_bounds(self.reading)
+                ok, bounds = start_at.compute_bounds(self.reading)
                 if ok:
                     target = bounds.get_y()
                     if frames < 4 and target > adjustment.get_upper() - adjustment.get_page_size():
@@ -609,10 +605,11 @@ class Conversation:
         return label
 
     def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, tools=None,
-               thinking='off', authorize=None, unauthorized='Choose a Tutor model in Parent settings to ask questions.'):
+               thinking='off', authorize=None, unauthorized='Choose a Tutor model in Parent settings to ask questions.',
+               plan_message=False):
         if presentation is None or presentation is not self.active:
             return
-        self.pending = (prompt, done, tool, authorize, unauthorized)
+        self.pending = (prompt, done, tool, authorize, unauthorized, plan_message)
         if self.ready:
             self._dispatch()
             return
@@ -691,7 +688,7 @@ class Conversation:
     def _dispatch(self):
         if not self.pending:
             return
-        prompt, done, tool, authorize, unauthorized = self.pending
+        prompt, done, tool, authorize, unauthorized, plan_message = self.pending
         self.pending = None
         if authorize is not None and not authorize():
             self.close_run()
@@ -705,7 +702,10 @@ class Conversation:
             adjustment.set_value(adjustment.get_upper())
         self.status.set_label('Pi is working…')
         try:
-            self.bridge.submit(self.turn, request, prompt, tool, authorize=authorize)
+            self.bridge.submit(self.turn, request, prompt, tool, authorize=authorize, plan_message=plan_message)
+        except ValueError as exc:
+            self.close_run()
+            self.fail(self.active, 'unavailable', str(exc))
         except Full:
             self.close_run()
             self.fail(self.active, 'rejected')
@@ -757,9 +757,9 @@ class Conversation:
         self.stop_requested = False
         if presentation.question is not None and not presentation.from_choice:
             self.entry.set_text(presentation.question)
+        self.status.set_label((detail if kind != 'unknown' else None) or notes.get(kind, 'Something went wrong.'))
         if presentation.on_failure:
             presentation.on_failure(kind)
-        self.status.set_label((detail if kind != 'unknown' else None) or notes.get(kind, 'Something went wrong.'))
         self.stack.set_visible_child_name('answer')
         self.update()
 

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
+from .limits import check_submit
 from .pi import FLAGS, agent_env, executable, prepare, verify_version
 from .policy import ROLES, prompt
 
@@ -60,11 +61,15 @@ class Bridge:
     def close(self):
         self.dead.set()
 
-    def submit(self, turn, request, text, tool=None, *, authorize=None):
-        self.out.put_nowait(('submit', turn, request, text, tool or self.tool, authorize))
+    def submit(self, turn, request, text, tool=None, *, authorize=None, plan_message=False):
+        if plan_message and not (self.role == 'create-planner' or self.role == 'create-worker'
+                                 and not self.tools['submit_preview'][1]['properties']):
+            raise ValueError('Only guided Create plan messages can use the larger text limit.')
+        check_submit(text, plan_message=plan_message)
+        self.out.put_nowait(('submit', turn, request, text, tool or self.tool, authorize, plan_message))
 
     def stop(self, turn, request):
-        self.out.put_nowait(('stop', turn, request, None, None, None))
+        self.out.put_nowait(('stop', turn, request, None, None, None, False))
 
     def _run(self):
         conn = None
@@ -130,7 +135,7 @@ class Bridge:
                     if (not ready or requested) and now > deadline:
                         raise TimeoutError
                     try:
-                        command, turn, req, text, handler, authorize = self.out.get_nowait()
+                        command, turn, req, text, handler, authorize, plan_message = self.out.get_nowait()
                     except Empty:
                         pass
                     else:
@@ -144,7 +149,7 @@ class Bridge:
                             ack = False
                             deadline = now + 12
                             calls.clear()
-                            send(command, turn, req, text=text)
+                            send(command, turn, req, text=text, **({'plan': True} if plan_message else {}))
                         elif command == 'stop' and requested == (turn, req):
                             canceled.set()
                             deadline = min(deadline, now + 8)

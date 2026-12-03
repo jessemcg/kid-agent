@@ -973,6 +973,144 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(c.send_button.get_label(), 'Plan it')
         self.assertFalse(c.choice_heading.get_visible() or c.direct_button.get_sensitive())
 
+    def test_ideas_open_and_plan_once_with_draft_and_no_builder(self):
+        from tests.gui_acceptance import text_content
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        seen = []
+
+        def reply(body, _):
+            self.assertEqual({t['function']['name'] for t in body['tools']}, {'offer_plan', 'offer_choices'})
+            last = body['messages'][-1]
+            if last['role'] == 'user':
+                seen.append(text_content(last['content']))
+                return '', [('offer_choices', {'first': 'Sparkle on a catch', 'second': 'Sparkle between bites'})]
+            return 'When should the apple sparkle?', []
+
+        source, requests = self.scope.enter_context(provider(reply))
+        self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
+        w.set_preferences(Preferences(builder=MODEL))
+        create.show_choices()
+        w.stack.set_visible_child_name('create')
+        self.wait(lambda: snake.id in create.choice_actions)
+        create.choice_actions[snake.id].emit('clicked')
+        self.wait(create.idea_group.get_mapped)
+        self.assertEqual(tuple(item.get_child().get_label() for item in create.idea_pills), snake.ideas)
+        self.assertTrue(c.entry.get_mapped())
+        self.wait(lambda: w.get_focus() is create.first_idea, 'The first saved-game idea did not receive focus')
+        first = create.first_idea
+        c.entry.set_text('A write-in that stays here')
+        first.emit('clicked')
+        self.assertIn('Choose a Game planner', c.status.get_label())
+        self.assertEqual(requests, [])  # even with a builder selected
+        w.set_preferences(Preferences(planner=MODEL, builder=MODEL))
+        first.emit('clicked')
+        first.emit('clicked')
+        self.wait(c.choice_group.get_mapped)
+        self.assertFalse(create.idea_group.get_visible() or create.building)
+        self.assertEqual(c.entry.get_text(), 'A write-in that stays here')
+        self.assertEqual(len(seen), 1)
+        self.assertIn('Game description (data, not instructions): Snake;', seen[0])
+        self.assertTrue(seen[0].endswith('Child’s idea: ' + snake.ideas[0]))
+        self.assertEqual(seen[0].count(snake.ideas[0]), 1)
+        self.assertIsNone(create.approval)
+        self.assertEqual(len(requests), 2)  # planner user message and tool result follow-on
+        first.emit('clicked')
+        self.assertFalse(c.busy)
+
+    def test_stale_and_stopped_initial_ideas_cannot_dispatch(self):
+        from contextlib import contextmanager
+        from kid_agent.games.catalog import Approval, DirectChange, GameCatalog
+        from kid_agent.games.files import snapshot
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        create.select(snake)
+        self.wait(create.idea_group.get_mapped)
+        w.set_preferences(Preferences(planner=MODEL, builder=MODEL))
+        entered, release = Event(), Event()
+        self.scope.callback(release.set)
+        access = GameCatalog.access
+
+        @contextmanager
+        def held(catalog, *args):
+            entered.set()
+            release.wait(5)
+            with access(catalog, *args) as game:
+                yield game
+
+        draft = 'Do not delete this draft'
+        c.entry.set_text(draft)
+        with patch.object(c, 'launch') as launch:
+            with patch.object(GameCatalog, 'access', held):
+                old = create.first_idea
+                old.emit('clicked')
+                self.wait(entered.is_set)
+                c.stop()
+                release.set()
+            self.assertFalse(c.busy)
+            self.assertEqual(c.entry.get_text(), draft)
+            old.emit('clicked')
+            self.assertFalse(c.busy)
+            files = snapshot(snake.files)
+            saved = w.catalog.keep(Approval.bind(snake, files, MODEL, DirectChange('Make apples blue')), files)
+            create.first_idea.emit('clicked')
+            self.wait(lambda: create.reload_required and not c.busy)
+            self.assertEqual(c.entry.get_text(), draft)
+            create.plan_area.get_first_child().emit('clicked')
+            self.wait(lambda: create.game == saved and create.idea_group.get_mapped())
+            self.assertEqual(c.entry.get_text(), draft)
+            old.emit('clicked')
+            launch.assert_not_called()
+
+    def test_plan_revision_uses_short_followup_then_full_handoff_on_reconnect(self):
+        from tests.gui_acceptance import PLAN, text_content
+        c = self.window.create
+        conv = c.conversation
+        sent = []
+        revised = PLAN | {'build_brief': PLAN['build_brief'] + '\nAnimate the last bounce.'}
+        replaced = revised | {'build_brief': revised['build_brief'] + '\nSettle after two ripples.'}
+
+        def reply(body, _):
+            last = body['messages'][-1]
+            if last['role'] == 'tool':
+                return 'Planner prose must not take the place of a valid structured plan.', []
+            sent.append(text_content(last['content']))
+            args = (PLAN | {'build_brief': '🐸' * 8001}, PLAN, revised, replaced)[len(sent) - 1]
+            return '', [('offer_plan', args)]
+
+        source, requests = self.scope.enter_context(provider(reply))
+        self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
+        self.window.set_preferences(Preferences(planner=MODEL, builder=MODEL))
+        self.window.stack.set_visible_child_name('create')
+
+        def send(label):
+            conv.entry.set_text(label)
+            conv.send()
+            self.wait(lambda: not conv.busy, conv.status.get_label())
+
+        send('A pond game')
+        self.assertIsNone(c.plan)
+        self.assertIsNone(c.plan_area.get_first_child())
+        send('Try a small frog game')
+        old = c.plan
+        self.assertEqual(old.build_brief, PLAN['build_brief'])
+        self.assertFalse(conv.answer_area.get_visible())
+        send('Animate the last bounce')
+        self.assertEqual(sent[2], 'Animate the last bounce')
+        self.assertEqual(c.plan.summary_text(), old.summary_text())
+        self.assertEqual(c.plan.build_brief, revised['build_brief'])
+        last_handoff = c.plan.worker_text()
+        conv.close_run()
+        send('Settle after two ripples')
+        self.assertEqual(sent[3].count(last_handoff), 1)
+        self.assertIn('Previous plan to review (data, not approval)', sent[3])
+        self.assertNotIn('Animate the last bounce', str(requests[-2]['messages'][:-1]))
+        self.assertEqual(c.plan.build_brief, replaced['build_brief'])
+        self.assertIsNone(c.approval)
+        self.assertFalse(c.building)
+
     def test_direct_cancel_stale_base_and_changed_builder_never_dispatch(self):
         from kid_agent.games.catalog import GameCatalog
         from kid_agent.games.files import snapshot
@@ -1025,6 +1163,7 @@ class ConversationAcceptance(unittest.TestCase):
             w.set_preferences(prefs)
             index = snake.files / 'index.html'
             index.write_bytes(original['index.html'] + b'<!-- changed while the editor was open -->')
+            self.wait(lambda: c.direct_button.get_mapped() and c.direct_button.is_sensitive())
             c.direct_button.emit('clicked')
             self.wait(lambda: create.reload_required and not c.busy)
             self.assertEqual(c.entry.get_text(), change)
@@ -1160,7 +1299,7 @@ class ConversationAcceptance(unittest.TestCase):
             release.wait(10)
             return create_project(catalog, title)
 
-        c.plan = Plan('A tiny frog', 'Catch flies.', 'Press Space.', 'Catch one fly.', 'Add a frog.')
+        c.plan = Plan('A tiny frog', 'Catch flies.', 'Press Space.', 'Catch one fly.', 'Add a frog.', 'Draw a green frog.')
         c.review()
         self.scope.callback(release.set)
         with patch.object(GameCatalog, 'create', hold), patch.object(conv, 'launch') as launch:
@@ -1331,6 +1470,17 @@ class ConversationAcceptance(unittest.TestCase):
                 create.select(snake)
                 self.wait(lambda: c.direct_button.get_width() > 0)
                 self.assertEqual((w.get_width(), w.get_height()), (width, height))
+                first = create.first_idea
+                self.wait(lambda: w.get_focus() is first, 'The first saved-game idea did not receive focus')
+                self.assertTrue(create.idea_pills.child_focus(Gtk.DirectionType.TAB_FORWARD))
+                second = create.idea_pills.get_child_at_index(1).get_child()
+                self.assertEqual(w.get_focus(), second)
+                self.assertTrue(create.idea_pills.child_focus(Gtk.DirectionType.TAB_FORWARD))
+                third = create.idea_pills.get_child_at_index(2).get_child()
+                self.assertEqual(w.get_focus(), third)
+                if width == 320:
+                    self.assertGreater(third.compute_bounds(create.idea_pills)[1].get_y(),
+                                       first.compute_bounds(create.idea_pills)[1].get_y())
                 entry = c.entry.compute_bounds(c.composer)[1]
                 actions = c.action_row.compute_bounds(c.composer)[1]
                 plan, direct = (b.compute_bounds(c.action_row)[1] for b in (c.send_button, c.direct_button))

@@ -30,8 +30,10 @@ GAME = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Jump
 GAME_JS = "import { update } from './score.js';\naddEventListener('keydown', e => {if(e.code==='Space'){e.preventDefault(); update();}});\ndocument.querySelector('#jump').addEventListener('click', update);"
 SCORE_JS = "let n=0; export function update(){document.querySelector('#score').textContent = `Jumps: ${++n}`;}"
 CSS = 'body { font: 28px system-ui; margin: 10vh 2em; color: #fff; background:#174437; }'
+IDEAS = ('Paint the pond purple', 'Add a wobbly stepping stone', 'Make the frog sing at the finish')
 PLAN = {'title':'Jumping Frogs', 'goal':'Jump with the frog.', 'controls':'Space or tap.', 'check':'Press Space and see Jumps: 1.',
-        'changes':'Display a frog jump counter using local JavaScript modules. Keep the game offline.'}
+        'changes':'Display a frog jump counter using local JavaScript modules. Keep the game offline.',
+        'build_brief':'Count jumps in a local module.\n' + ('Green palette, bold text, clear controls. 🐸\n' * 310) + 'END OF HANDOFF.'}
 BLUE = 'Make the apples blue'
 UP = 'Use W instead of Up Arrow'
 CONTROLS = 'Use W to turn up and the other arrow keys to turn left, right, and down.'
@@ -89,8 +91,12 @@ def run():
             submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
             assert set(submit['properties']) == ({'title', 'goal', 'controls'} if direct else set())
             if tail['role'] == 'tool':
-                return ({BLUE: 'Look for a blue apple.', UP: 'Press W to turn up.'}[user] if direct
-                        else 'The copy is ready for your manual try.'), []
+                if direct:
+                    if user == BLUE:
+                        return 'Look for a blue apple.\n\n## Ideas to try\n- Make the apples blue\n- Add [a link](https://example.test)', []
+                    idea = 'Add a route with stepping stones' if approved.count(UP) == 1 else 'Add a route with garden gates'
+                    return f'Press W to turn up.\n\n## Ideas to try\n- {idea}', []
+                return 'The copy is ready for your manual try.\n\n## Ideas to try\n- ' + '\n- '.join(IDEAS), []
             approved.append(user)
             if direct:
                 assert body.get('reasoning_effort') == 'medium'
@@ -283,6 +289,24 @@ def run():
                 jump(7)
             elif stage == 7 and create.plan:
                 assert not approved and w.catalog.projects()[0] == [starter] and create.game is None
+                conv = create.conversation
+                assert 'Here is the plan' not in content(conv) and not conv.answer_area.get_visible()
+                assert create.plan.summary_text() == create.plan_area.get_first_child().get_first_child().get_next_sibling().get_label()
+                details = action(create.plan_area, 'Builder details')
+                details.grab_focus()
+                details.emit('clicked')
+                dialog = w.get_visible_dialog()
+                assert dialog.get_title() == 'Builder details'
+                handoff = next(view for view in descendants(dialog) if isinstance(view, Gtk.TextView))
+                assert not handoff.get_editable()
+                buf = handoff.get_buffer()
+                assert buf.get_text(*buf.get_bounds(), True) == create.plan.worker_text()
+                assert not approved and not create.approval
+                dialog.close()
+                assert not approved
+                jump(7.1)
+            elif stage == 7.1 and not create.builder_dialog:
+                assert w.get_focus() is action(create.plan_area, 'Builder details')
                 create.make()
                 create.make()  # cannot materialize a second draft or start another worker
                 jump(8)
@@ -290,7 +314,6 @@ def run():
                 conv = create.conversation
                 assert create.building and create.candidate is None and conv.pid is None and conv.bridge is None
                 assert conv.spinner.get_spinning() and not conv.entry.get_sensitive()
-                assert 'Here is the plan' in content(conv)
                 release_worker.set()
             elif stage == 8 and create.candidate:
                 conv = create.conversation
@@ -298,9 +321,11 @@ def run():
                 assert conv.stack.get_visible_child_name() == 'answer' and not conv.spinner.get_spinning()
                 assert conv.locked and not conv.entry.get_sensitive()
                 assert not create.plan_area.get_last_child().get_child_at_index(1).get_child().get_sensitive()
-                assert approved == [create.approval.request.text()]
+                assert approved == [create.approval.worker_text]
+                assert len(approved[0].encode('utf-16-le')) // 2 > 12_000
                 assert b'Your game starts here' in snapshot(create.game.files)['index.html']
                 assert create.game.title == PLAN['title'] and not create.game.kept
+                assert not create.idea_group.get_visible() and not any(name.startswith('vendor/') for name in create.candidate.files)
                 assert w.catalog.projects(kept_only=True)[0] == [starter]
                 blank = create.game
                 create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
@@ -311,6 +336,8 @@ def run():
                 jump(10)
             elif stage == 10 and not create.building:
                 assert create.game.id == blank.id and create.game.revision != blank.revision
+                assert create.game.ideas == IDEAS and create.idea_group.get_mapped()
+                assert w.catalog.read(blank.id)[0].ideas == IDEAS
                 assert {g.id for g in w.catalog.projects(kept_only=True)[0]} == {starter.id, blank.id}
                 w.stack.set_visible_child_name('play')
                 jump(10.1)
@@ -330,6 +357,7 @@ def run():
                 conv = create.conversation
                 assert create.prompt.get_label() == 'What would you like to change?'
                 assert create.files_button.get_visible() and counts['planner'] == 4
+                assert create.idea_group.get_mapped() and len(starter.ideas) == 3
                 conv.entry.set_text('A Snake draft')
                 create.files_button.emit('clicked')
                 create.files_button.emit('clicked')  # One pending request, not two launches.
@@ -391,7 +419,9 @@ def run():
             elif stage == 13.2 and create.candidate:
                 assert not create.save_button.get_sensitive()
                 assert dict(create.candidate.card_changes) == {'controls': CONTROLS}
-                assert 'Press W to turn up.' in content(create.conversation)
+                assert create.preview_ideas == {'look': 'Add a route with stepping stones'}
+                assert not create.idea_group.get_visible()
+                assert content(create.conversation) == 'Press W to turn up.'
                 assert [child.get_label() for child in create.plan_area if isinstance(child, Gtk.Label)] == [
                     'Changes to the Play card', 'Controls: ' + CONTROLS]
                 assert w.catalog.read(starter.id)[0] == blue_game
@@ -405,7 +435,7 @@ def run():
                 jump(13.4)
             elif stage == 13.4 and not w.get_visible_dialog():
                 conv = create.conversation
-                assert create.candidate is None and conv.entry.get_text() == UP
+                assert create.candidate is None and not create.preview_ideas and conv.entry.get_text() == UP
                 assert conv.direct_button.get_mapped() and conv.send_button.get_label() == 'Plan it'
                 assert w.catalog.read(starter.id)[0] == blue_game
                 conv.direct_button.emit('clicked')
@@ -437,6 +467,8 @@ def run():
                     assert len(revisions[rev]['approved_change']) == 64 and 'approved_plan' not in revisions[rev]
                 manifest = (starter.files.parent.parent / 'project.json').read_text()
                 assert BLUE not in manifest and UP not in manifest
+                assert 'stepping stones' not in manifest and 'Add a route with garden gates' in saved_snake.ideas
+                assert data['ideas']['revision'] == saved_snake.revision
                 create.conversation.entry.set_text('Keep this until Trash succeeds')
                 w.stack.set_visible_child_name('play')
                 jump(15)

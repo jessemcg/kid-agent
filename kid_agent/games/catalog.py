@@ -9,11 +9,14 @@ import re
 import shutil
 import stat
 import tempfile
+import unicodedata
 from uuid import uuid4
 
-from ..paths import RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
+from ..agent.limits import check_submit, utf16_units
+from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
 from .files import DIR, fingerprint, materialize, snapshot
-from .metadata import CARD_LIMITS, card_changes, plain
+from .ideas import SLOTS, choose as choose_ideas, from_manifest
+from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, PLAN_SUMMARY_LIMITS, card_changes, plain
 
 ID = re.compile(r'[0-9a-f]{32}\Z')
 SNAKE_ID = '4149b89d9bf75defa39b9b8de405998f'
@@ -46,6 +49,7 @@ class Game:
     cover: str = COVER
     revision: str = ''
     kept: bool = False
+    ideas: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -55,13 +59,25 @@ class Plan:
     controls: str
     check: str
     changes: str
+    build_brief: str
 
     def __post_init__(self):
-        for field, limit in (CARD_LIMITS | {'check': 300, 'changes': 1200}).items():
-            plain(getattr(self, field), limit, field)
+        for field, limit in PLAN_SUMMARY_LIMITS.items():
+            value = getattr(self, field)
+            plain(value, limit, field)
+            if value.splitlines() != [value] or any(unicodedata.category(c) in ('Cc', 'Cs') for c in value):
+                raise ValueError(f'Invalid {field}. Use a single line.')
+        brief = self.build_brief
+        if (not isinstance(brief, str) or not brief.strip()
+                or any(unicodedata.category(c) in ('Cc', 'Cs') and c not in '\r\n\t' for c in brief)
+                or utf16_units(brief) > BUILD_BRIEF_LIMIT):
+            raise ValueError('The builder brief must be nonempty plain text, at most 16,000 UTF-16 units.')
 
-    def text(self):
+    def summary_text(self):
         return f'{self.title}\nGoal: {self.goal}\nControls: {self.controls}\nHow to tell it works: {self.check}\nChanges: {self.changes}'
+
+    def worker_text(self):
+        return f'{self.summary_text()}\n\nBuilder details:\n{self.build_brief}'
 
 
 @dataclass(frozen=True)
@@ -72,7 +88,7 @@ class DirectChange:
         instruction = self.instruction.strip() if isinstance(self.instruction, str) else None
         object.__setattr__(self, 'instruction', plain(instruction, 6000, 'change'))
 
-    def text(self):
+    def worker_text(self):
         return self.instruction
 
 
@@ -86,10 +102,16 @@ class Approval:
     digest: str
     card: tuple[tuple[str, str], ...] = ()
 
+    @property
+    def worker_text(self):
+        return self.request.worker_text()
+
     @classmethod
     def bind(cls, game, files, model, request):
+        worker_text = request.worker_text()
+        check_submit(worker_text, plan_message=isinstance(request, Plan))
         base = fingerprint(files)
-        fields = [game.id, game.revision, base, model, request.text()]
+        fields = [game.id, game.revision, base, model, worker_text]
         card = ()
         if isinstance(request, DirectChange):
             if not game.kept:
@@ -218,8 +240,11 @@ class GameCatalog:
                     except (OSError, ValueError):
                         pass  # A missing or changed source isn't an untouched sample.
                     break
-        return Game(m['id'], title, plain(details.get('controls'), 240, 'controls'),
-                    plain(details.get('goal'), 240, 'goal'), files, revision=rev, kept=details['kept'])
+        card = dict(title=title, controls=plain(details.get('controls'), 240, 'controls'),
+                    goal=plain(details.get('goal'), 240, 'goal'))
+        labels = choose_ideas(card, from_manifest(m.get('ideas'), rev)) if details['kept'] else {}
+        return Game(m['id'], files=files, revision=rev, kept=details['kept'],
+                    ideas=tuple(labels[slot] for slot in SLOTS if slot in labels), **card)
 
     def read(self, key):
         path, m = self._read(key)
@@ -326,7 +351,7 @@ class GameCatalog:
             raise StaleBase(message)
         return files
 
-    def keep(self, approved, files, *, proposed=None):
+    def keep(self, approved, files, *, proposed=None, ideas=None, idea_origin=None):
         with self._lock(approved.project) as (root, m):
             self._check_base(approved, root, m)
             if approved.card:
@@ -350,7 +375,17 @@ class GameCatalog:
                 m['revisions'][rev] = {**details, **receipt, 'kept': True,
                                       'parent': m['current'], 'playtest': 'manual'}
                 m['current'] = rev
-                atomic(root / 'project.json', encode(m))
+                m.pop('ideas', None)  # Keep at most the latest set, not a per-revision history.
+                core = encode(m)
+                if len(core) > MANIFEST_LIMIT:
+                    raise ValueError('The project manifest exceeds its size limit.')
+                request = approved.request
+                exclude = ((request.instruction,) if approved.card else
+                           (request.changes, request.goal, idea_origin))
+                labels = choose_ideas(details, ideas, exclude=exclude)
+                m['ideas'] = {'revision': rev, 'labels': labels}
+                with_ideas = encode(m)
+                atomic(root / 'project.json', with_ideas if len(with_ideas) <= MANIFEST_LIMIT else core)
             except Exception:
                 # Never remove a revision if replace succeeded and directory fsync failed.
                 try:

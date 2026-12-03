@@ -61,21 +61,40 @@ It is not a sandbox against another program running as the same Linux user.
   They require an explicit **Make this change** on a kept game, with the same
   local sensitive-input screen as planning. Builder selection and effort are
   rechecked before dispatch. A fresh worker receives only the accepted prompt,
-  not the planner conversation. Direct edits use the same five tools; only
+  not the planner conversation. The guided receipt binds both the short summary
+  and the exact plain-text builder handoff (16,000 UTF-16 units for the brief).
+  The app checks the assembled guided message and both sides of the authenticated
+  bridge enforce its 32,768-unit cap. Learn and direct Create messages retain the
+  previous cap, and frame, tool and timeout budgets don't change. Replacement
+  plans are unapproved; the previous full handoff is only replayed to the planner
+  when needed after reconnect. Direct edits use the same five tools; only
   `submit_preview` can propose optional title, goal and controls fields. The
   app validates and freezes the actual card differences with the preview files.
   Planned workers must submit empty arguments; their card comes from the plan.
   The worker cannot edit the project manifest or publish. Previews are disposable
   player snapshots. After a manual Try, **Save game** rechecks the bound base
   under the project lock and atomically publishes one revision with the
-  displayed card changes. The manifest records a direct approval digest, not the
-  raw instruction; guided approval receipts are unchanged. Stale bases require
-  a reload and a new explicit build. Previous revisions and provenance are kept.
+  displayed card changes. The manifest records the approval digest, not the
+  raw instruction, builder brief or chat. A saved revision may carry up to three
+  screened action labels from the worker's trailing ideas list or reviewed local
+  alternatives. Only the latest set is stored, tagged with its revision; an older
+  or mismatched revision gets local ideas without any write or model request.
+  The labels are never instructions for the builder; only tapping one starts a
+  planner turn with the saved Play card context. No idea is active in a preview.
+  Stale bases require a reload and a new explicit build. Previous revisions and
+  provenance are kept.
   The only bundled game is first installed as an owned, kept Snake project.
   Library initialization is locked and marked so deleting it does not reseed it.
   Files and Delete are native app actions, not model tools. Delete checks the
   expected revision under the project lock and moves the whole project to
   desktop Trash; there is no permanent-delete fallback.
+- A static local Three.js r187 import can request one fixed, hash-verified
+  distribution bundle at preview submission. No download, dependency resolution,
+  worker tool, or player privilege is added. The app stages the modules and MIT
+  credit without replacing conflicting files or taking ownership of existing
+  self-contained modules. The candidate, including the bundle, must pass ordinary
+  path/count/byte validation. A bad bundle does not affect existing offline games
+  or new games that don't request it.
 - The player is a separate process with isolated temporary HOME/config/cache,
   no game-to-host IPC, an ephemeral NetworkSession and a private `kidgame:`
   origin, with a resource allowlist and Content-Security-Policy. External

@@ -1,4 +1,4 @@
-from ..games.metadata import CARD_LIMITS
+from ..games.metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, PLAN_SUMMARY_LIMITS
 from ..paths import RESOURCES
 
 
@@ -21,8 +21,10 @@ ROLES = {
         'offer_choices': ('For a clarification, ask one short question in your answer and call this with two '
                           'distinct, nonempty labels, at most 70 characters each. Do not repeat the choices in your answer.',
                           obj(first=string(70), second=string(70))),
-        'offer_plan': ('Offer the plan for the child to review and approve.',
-                       obj(title=string(70), goal=string(240), controls=string(240), check=string(300), changes=string(1200))),
+        'offer_plan': ('Offer short, single-line summary fields and a required plain-text build_brief '
+                       'for the builder (may be multiline; at most 16,000 UTF-16 units).',
+                       obj(**{field: string(limit) for field, limit in PLAN_SUMMARY_LIMITS.items()},
+                           build_brief=string(BUILD_BRIEF_LIMIT))),
     },
     'create-worker': {
         'list_files': ('List files in the staging copy.', obj()),

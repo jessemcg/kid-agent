@@ -36,6 +36,25 @@ def flow_add(flow, widget):
     flow.append(wrapper)
 
 
+def pill_flow():
+    return Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5,
+                       min_children_per_line=1, max_children_per_line=3, halign=Gtk.Align.START,
+                       css_classes=['question-choices'])
+
+
+def pill(flow, label, choose):
+    option = button(label, choose)
+    option.set_halign(Gtk.Align.START)
+    option.add_css_class('question-pill')
+    caption = option.get_child()
+    caption.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    caption.set_natural_wrap_mode(Gtk.NaturalWrapMode.NONE)
+    caption.set_max_width_chars(72)
+    caption.set_justify(Gtk.Justification.LEFT)
+    flow_add(flow, option)
+    return option
+
+
 def text(value='', style=None):
     label = Gtk.Label(label=value, xalign=0, wrap=True, selectable=False)
     if style:

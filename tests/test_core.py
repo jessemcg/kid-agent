@@ -13,7 +13,8 @@ from kid_agent.paths import encode
 from kid_agent.settings import Preferences
 from kid_agent.ui.markdown import parts
 
-PLAN = Plan('Jumping frogs', 'Catch the star.', 'Press Space to jump.', 'Press Space and see the frog jump.', 'Add a frog and a star.')
+PLAN = Plan('Jumping frogs', 'Catch the star.', 'Press Space to jump.', 'Press Space and see the frog jump.',
+            'Add a frog and a star.', 'Draw a lime frog.\nThe star wiggles when you catch it.')
 GAME = {'index.html': b'<!doctype html><title>Jumping frogs</title><main>Press Space to jump</main>'}
 
 

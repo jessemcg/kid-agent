@@ -56,8 +56,12 @@ export default function bridge(pi: ExtensionAPI) {
     const receive = (msg: Frame) => {
       if (msg.v !== 1 || msg.role !== role || msg.run !== run || msg.token !== token) throw Error("Unexpected peer");
       if (msg.kind === "submit") {
+        const guided = role === "create-planner" || (role === "create-worker"
+          && Object.keys(tools.submit_preview[1].properties).length === 0);
+        const plan = guided && msg.plan === true;
         if (!verified() || current || !ctx.isIdle() || msg.turn !== accepted + 1 || !/^[a-f0-9]{32}$/.test(msg.request)
-            || typeof msg.text !== "string" || msg.text.length < 1 || msg.text.length > 12000) {
+            || (msg.plan !== undefined && !plan) || typeof msg.text !== "string"
+            || msg.text.length < 1 || msg.text.length > (plan ? 32768 : 12000)) {
           send("rejected", {}, msg); return;
         }
         accepted = msg.turn;

@@ -2,6 +2,8 @@
 from collections.abc import Mapping
 
 CARD_LIMITS = {'title': 70, 'goal': 240, 'controls': 240}
+PLAN_SUMMARY_LIMITS = CARD_LIMITS | {'check': 300, 'changes': 300}
+BUILD_BRIEF_LIMIT = 16_000
 
 
 def plain(text, limit, label):

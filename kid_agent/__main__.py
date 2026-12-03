@@ -20,6 +20,8 @@ def main(argv=None):
         modules()
         if args.check:
             from .games.catalog import check_sample
+            from .games.files import validate
+            from .games.three import bundled_files
             from .agent.policy import ROLES, prompt
             from .learn.starter_catalog import CardDeck
             from ctypes import CDLL
@@ -27,6 +29,8 @@ def main(argv=None):
             CDLL('libseccomp.so.2')
             check_sample()
             print('Snake: files verified')
+            validate(bundled_files(), entry=False)
+            print('Three.js r187: files and license verified')
             for role in ROLES:
                 prompt(role, 10)
             if len(CardDeck().cards()) != 3:

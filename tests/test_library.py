@@ -100,7 +100,8 @@ class LibraryTests(unittest.TestCase):
             self.games._publish(key, {'title': title, 'goal': 'Go!', 'controls': 'Use arrows.', 'kept': False}, source, provenance)
         pong, old = self.games.read(ids[1])
         approval = catalog.Approval.bind(pong, snapshot(pong.files), 'test/builder',
-                                         catalog.Plan('Pong on Mars Remix', 'Win!', 'Use arrows.', 'Score once.', 'Change the rules.'))
+                                         catalog.Plan('Pong on Mars Remix', 'Win!', 'Use arrows.', 'Score once.',
+                                                      'Change the rules.', 'Use lower gravity for the bounce.'))
         new = self.games.keep(approval, catalog.BLANK)
         old_dirs = {key: {p.relative_to(self.root / key): p.read_bytes() for p in (self.root / key).rglob('*') if p.is_file()}
                     for key in ids}
