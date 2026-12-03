@@ -8,6 +8,7 @@ from ..games.files import FileBroker, snapshot
 from ..games.ideas import split_reply
 from ..games.metadata import plain
 from ..learn.search import sensitive
+from ..player.launch import BuildPlaytest
 from .assets import thumbnail
 from .common import (ask, background, button, clear, flow_add, info, open_folder, pill, pill_flow,
                      scrolled, section, text, vbox, view_title)
@@ -23,7 +24,7 @@ class Create:
         self.preview_ideas = {}
         self.idea_key = self.first_idea = None
         self.tried = self.building = self.staging = self.opening = self.publishing = self.reload_required = False
-        self.build_project = None
+        self.build_project = self.build_playtest = None
         self.generation = self.choices_generation = 0
         self.choice_actions = {}
         self.widget = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
@@ -301,6 +302,9 @@ class Create:
         self.confirm(self.reset_work, reset=True)
 
     def release_build(self):
+        if self.build_playtest:
+            self.build_playtest.close()
+            self.build_playtest = None
         if self.build_project is not None and not self.staging:
             self.window.end_game(self.build_project)
             self.build_project = None
@@ -606,7 +610,9 @@ class Create:
                     return
                 self.build_project = game.id
             self.approval = approval
-            broker = FileBroker(files, card=dict(approval.card) if direct else None)
+            self.build_playtest = BuildPlaytest(f'Builder playtest · {game.title} · {game.id[:8]}')
+            broker = FileBroker(files, card=dict(approval.card) if direct else None,
+                                first_build=not game.kept, playtest=self.build_playtest.open)
 
             def done(turn, answer):
                 if turn is not conv.active or self.window.closing:
@@ -630,7 +636,7 @@ class Create:
                     self.preview_ideas = offered
                     self.preview_controls()
 
-                conv.render(turn, answer, on_ready=ready, prepare_answer=split, status='Ready to try · Not agent tested')
+                conv.render(turn, answer, on_ready=ready, prepare_answer=split, status='Ready for you to try')
 
             conv.launch(turn, 'create-worker', approval.model, prefs.age, approval.worker_text, broker.call, done,
                         tools=worker_tools(direct=direct), thinking=prefs.builder_thinking,

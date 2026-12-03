@@ -12,7 +12,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit, unquote
 
 from .metadata import card_changes
-from . import three
+from . import cover, three
 
 MIME = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript',
         '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -210,7 +210,9 @@ class Candidate:
 
 class FileBroker:
     """The model sees only this bounded in-memory overlay for a single staging job."""
-    def __init__(self, files, *, card=None):
+    def __init__(self, files, *, card=None, first_build=False, playtest=None):
+        self.playtest = playtest
+        self.needs_cover_attempt = first_build and cover.PATH not in files
         self.files = dict(files)
         self.owns_three = three.MODULE in files and (three.CORE in files or three.requested(files, static_references))
         self.card = None if card is None else dict(card)
@@ -229,7 +231,19 @@ class FileBroker:
             raise ValueError('The build has already been submitted.')
         if name == 'list_files':
             return sorted(self.files)
+        if name == 'open_playtest' and self.playtest:
+            files = three.attach(self.files, self.owns_three, static_references)
+            validate(files)
+            return self.playtest(files)
+        if name == 'set_cover':
+            self.needs_cover_attempt = False
+            trial = {**self.files, cover.PATH: cover.render(args.get('svg'))}
+            validate(trial, entry=False)
+            self.files = trial
+            return 'Cover illustration staged.'
         if name == 'submit_preview':
+            if self.needs_cover_attempt:
+                raise ValueError('Draw this new game’s library illustration with set_cover before submitting.')
             files = self.files
             try:
                 changes = card_changes(args, self.card)

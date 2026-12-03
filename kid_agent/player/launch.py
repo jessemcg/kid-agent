@@ -4,7 +4,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-from threading import Thread
+from threading import Lock, Thread
 
 from ..paths import run_dir
 from ..games.files import materialize
@@ -15,6 +15,38 @@ def player_environment():
              'XDG_RUNTIME_DIR', 'XDG_SESSION_TYPE', 'XDG_DATA_DIRS', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_CURRENT_DESKTOP',
              'GDK_BACKEND', 'GDK_SCALE', 'GDK_DPI_SCALE', 'GTK_THEME', 'GSETTINGS_SCHEMA_DIR')
     return {name: os.environ[name] for name in names if name in os.environ}
+
+
+class BuildPlaytest:
+    """One disposable player per build. Stop/reset may race background startup."""
+    def __init__(self, title):
+        self.title = title
+        self.lock = Lock()
+        self.closed = False
+        self.player = None
+
+    def _stop(self):
+        if self.player and self.player.process.poll() is None:
+            self.player.stop()
+        self.player = None
+
+    def open(self, files):
+        with self.lock:
+            if self.closed:
+                raise ValueError('This build has ended.')
+            self._stop()
+        player = Player(files, self.title, lambda _: None)
+        with self.lock:
+            self.player = player
+            if self.closed:
+                self._stop()
+                raise ValueError('This build has ended.')
+        return {'title': f'Kid Agent · {self.title}', 'pid': player.process.pid}
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._stop()
 
 
 class Player:

@@ -27,6 +27,11 @@ ROLES = {
                            build_brief=string(BUILD_BRIEF_LIMIT))),
     },
     'create-worker': {
+        'open_playtest': ('Open the current staged files in the offline player for GUI testing. Call again after edits. Does not submit or save.', obj()),
+        'set_cover': ('Stage the library cover from original standalone SVG art (320×240 viewBox). '
+                      'Use paths, shapes, groups and gradients with presentation attributes; no CSS, text, '
+                      'use, filters, embedded images or external references. Only for new games or a requested cover change.',
+                      obj(svg=string(24000))),
         'list_files': ('List files in the staging copy.', obj()),
         'read_file': ('Read a staged text file. Use next as offset to read more.',
                       obj(path=string(400), offset={'type': 'integer', 'minimum': 0, 'maximum': 2097152})),

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from ..agent.limits import check_submit, utf16_units
 from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
+from .cover import PATH as COVER
 from .files import DIR, fingerprint, materialize, snapshot
 from .ideas import SLOTS, choose as choose_ideas, from_manifest
 from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, PLAN_SUMMARY_LIMITS, card_changes, plain
@@ -21,7 +22,6 @@ from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, PLAN_SUMMARY_LIMITS, card_
 ID = re.compile(r'[0-9a-f]{32}\Z')
 SNAKE_ID = '4149b89d9bf75defa39b9b8de405998f'
 SNAKE_MARKER = '.snake-initialized.json'
-COVER = 'assets/cover.png'
 # Identify only the exact pre-library draft copies. Pong's source is no longer bundled.
 LEGACY_SAMPLES = {
     'snake': ('Snake', 'ff00b4b49669ad3dec890306d348adc4', '728aa4da4835c0d321a22ea4ccbe588a8c28c418',

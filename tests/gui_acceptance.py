@@ -85,7 +85,7 @@ def run():
             return '', [('offer_plan', PLAN)]
         if 'write_file' in names:
             counts['builder'] += 1
-            assert names == {'list_files', 'read_file', 'write_file', 'delete_file', 'submit_preview'}
+            assert names == {'list_files', 'read_file', 'write_file', 'delete_file', 'set_cover', 'submit_preview'}
             user, = [text_content(m['content']) for m in messages if m['role'] == 'user']  # Fresh worker; no planner history.
             direct = user in (BLUE, UP)
             submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
@@ -103,7 +103,7 @@ def run():
                 return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML if user == BLUE else W_HTML}),
                             ('submit_preview', {} if user == BLUE else {'controls': CONTROLS})]
             return '', [('write_file', {'path':path,'text':contents}) for path,contents in (
-                ('index.html',GAME), ('style.css',CSS), ('game.js',GAME_JS), ('score.js',SCORE_JS))] + [('submit_preview', {})]
+                ('index.html',GAME), ('style.css',CSS), ('game.js',GAME_JS), ('score.js',SCORE_JS))] + [('set_cover', {'svg': '<svg><circle cx="160" cy="120" r="90" fill="lime"/></svg>'}), ('submit_preview', {})]
         raise AssertionError('Unexpected model request')
 
     with ExitStack() as scope:
@@ -327,6 +327,7 @@ def run():
                 assert create.game.title == PLAN['title'] and not create.game.kept
                 assert not create.idea_group.get_visible() and not any(name.startswith('vendor/') for name in create.candidate.files)
                 assert w.catalog.projects(kept_only=True)[0] == [starter]
+                assert create.candidate.files['assets/cover.png'].startswith(b'\x89PNG')
                 blank = create.game
                 create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
                 print('Try Jumping Frogs, then return (blank project).', flush=True)

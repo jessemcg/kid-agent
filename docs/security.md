@@ -5,8 +5,7 @@ parent-maintained Pi (including trusted authentication and provider mapping).
 It does not trust prompts, model-generated files, search results, or game JS.
 It is not a sandbox against another program running as the same Linux user.
 
-- Every model role has a fixed system prompt and exact registered/active tool
-  set. The controller checks the Pi model, role and tool names before prompting.
+- Every model role has a fixed system prompt and role-checked tools. The game builder explicitly loads the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access is unrestricted: prompts direct GUI/gameplay use, not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before starting a build. The controller checks the Pi model, role and tool names before prompting.
   Pi starts in a neutral temp cwd with fresh settings, no persisted transcript,
   startup catalog activity, global resources, built-in tools or template expansion.
   The private authenticated bridge binds commands and settled output to the run,
@@ -67,7 +66,7 @@ It is not a sandbox against another program running as the same Linux user.
   bridge enforce its 32,768-unit cap. Learn and direct Create messages retain the
   previous cap, and frame, tool and timeout budgets don't change. Replacement
   plans are unapproved; the previous full handoff is only replayed to the planner
-  when needed after reconnect. Direct edits use the same five tools; only
+  when needed after reconnect. The scoped `set_cover` tool renders bounded, allowlisted SVG drawing elements into a fixed 320×240 PNG in staging only; it grants no general binary writes or filesystem access. Failed cover attempts leave the previous art intact. With desktop support, `open_playtest` can also open or replace a disposable isolated player during the build, without submitting, consuming manual Try, or saving. Direct edits use the same staging tools; only
   `submit_preview` can propose optional title, goal and controls fields. The
   app validates and freezes the actual card differences with the preview files.
   Planned workers must submit empty arguments; their card comes from the plan.

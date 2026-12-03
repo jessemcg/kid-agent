@@ -14,7 +14,7 @@ from uuid import uuid4
 from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
 from .limits import check_submit
-from .pi import FLAGS, agent_env, executable, prepare, verify_version
+from .pi import FLAGS, agent_env, executable, prepare, trusted_agent, verify_version
 from .policy import ROLES, prompt
 
 LIMIT = 256 * 1024
@@ -26,6 +26,13 @@ class Bridge:
             raise ValueError('Invalid reasoning effort.')
         self.role, self.model, self.tool, self.event = role, model, tool, event
         self.tools = ROLES[role] if tools is None else tools
+        self.desktop = None
+        if role == 'create-worker':
+            entry = (source or trusted_agent()) / 'npm/node_modules/@agent-sh/computer-use-linux/pi/extension/index.ts'
+            if entry.is_file():
+                self.desktop = entry.resolve()
+            else:
+                self.tools = {k: v for k, v in self.tools.items() if k != 'open_playtest'}
         self.run, self.token = uuid4().hex, uuid4().hex + uuid4().hex
         self.dead = Event()
         self.out = Queue(8)
@@ -44,13 +51,17 @@ class Bridge:
             program = executable()
             self.env = agent_env(directory, program)
             self.env.update(KID_AGENT_ROLE=role, KID_AGENT_RUN=self.run, KID_AGENT_TOKEN=self.token,
-                            KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model,
+                            KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model, KID_AGENT_DESKTOP='1' if self.desktop else '0',
                             KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
             verify_version(program, self.env, self.cwd, budget=startup_budget)
             self.argv = [program, '--agent-dir', str(directory), *FLAGS,
+                         *(['--extension', str(self.desktop)] if self.desktop else []),
                          '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,
                          '--thinking', thinking, '--system-prompt', str(prompt_file)]
-            self.argv += ['--tools', ','.join(self.tools)] if self.tools else ['--no-tools']
+            # The CLI allowlist persists after startup. Include the extension's
+            # namespace so its loader can activate native tools mid-build.
+            allowed = [*self.tools, *(['computer_use_linux_*'] if self.desktop else [])]
+            self.argv += ['--tools', ','.join(allowed)] if allowed else ['--no-tools']
         except Exception:
             if hasattr(self, 'listener'):
                 self.listener.close()
@@ -181,8 +192,12 @@ class Bridge:
                             raise ValueError('Bridge identity mismatch.')
                         kind = msg.get('kind')
                         if not ready and kind == 'ready' and msg.get('turn') == 0 and msg.get('request') == '':
-                            names = sorted(self.tools)
-                            if (msg.get('model') != self.model or msg.get('tools') != names or msg.get('all') != names
+                            names = sorted([*self.tools, *(['computer_use_linux_tools'] if self.desktop else [])])
+                            registered = msg.get('all')
+                            valid = (isinstance(registered, list) and set(names) <= set(registered)
+                                     and all(n in names or self.desktop and n.startswith('computer_use_linux_')
+                                             for n in registered))
+                            if (msg.get('model') != self.model or msg.get('tools') != names or not valid
                                     or msg.get('startup') != 'startup'):
                                 raise ValueError('Pi model or tool set did not match this role.')
                             ready = True

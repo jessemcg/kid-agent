@@ -47,6 +47,7 @@ retries it automatically.
   to try and any proposed Play card changes; **Edit this change** lets you discard
   the preview and get your instruction back. Only after a successful manual try
   can **Save game** publish a new game or a new version under the same game ID.
+  The builder illustrates each new game's library cover from its idea during the first build. Ask to change the cover just like any other edit; otherwise it stays the same. If the illustration fails, the game can still be saved with the games icon.
   The new save can carry three screened ideas from the builder; reviewed local
   ideas fill gaps and work for older and restored versions, too.
   If the saved game changed while you were building, reload the files and build
@@ -191,14 +192,15 @@ Web Audio, WebGL/WebGL2 and local WebAssembly depend on the system/player;
 test manually. WebGPU, proprietary codecs, CDN code, multiplayer services,
 and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
-Image generation/editing and computer-driven playtests are future milestones;
-there are no controls implying those capabilities already work.
+When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, only the Game builder loads that extension. It can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. This is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. Close sensitive windows before building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
 ## Development and licenses
 
 ```sh
 "$P" run KidAgent python -m unittest discover -s tests -v
 KID_TEST_PI=1 "$P" run KidAgent python -m unittest discover -s tests -v
+# On the local desktop with Linux Computer Use installed: synthetic staged game and loopback model
+KID_TEST_DESKTOP_PI=1 "$P" run KidAgent python -m unittest tests.test_builder_desktop
 # Opt-in live public requests about fixed test topics only:
 KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_live
 # On the active local desktop; uses only fixture model and Wikimedia responses:

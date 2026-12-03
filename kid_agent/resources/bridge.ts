@@ -46,7 +46,13 @@ export default function bridge(pi: ExtensionAPI) {
     const active = () => pi.getActiveTools().sort();
     const all = () => pi.getAllTools().map(t => t.name).sort();
     const actual = () => ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
-    const verified = () => actual() === model && JSON.stringify(active()) === JSON.stringify(Object.keys(tools).sort());
+    const desktop = role === 'create-worker' && process.env.KID_AGENT_DESKTOP === '1';
+    const required = [...Object.keys(tools), ...(desktop ? ['computer_use_linux_tools'] : [])];
+    const verified = () => {
+      const names = active();
+      return actual() === model && required.every(n => names.includes(n)) &&
+        names.every(n => required.includes(n) || (desktop && n.startsWith('computer_use_linux_')));
+    };
     socket = createConnection({ path: process.env.KID_AGENT_SOCKET! });
     socket.setEncoding("utf8");
     socket.on("error", () => socket.destroy());

@@ -300,6 +300,7 @@ class Window(Adw.ApplicationWindow):
         self.learn.close()
         self.create.generation += 1
         self.create.conversation.close()
+        self.create.release_build()
         if self.player:
             self.player.stop()
 
