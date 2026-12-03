@@ -56,9 +56,21 @@ It is not a sandbox against another program running as the same Linux user.
   App metadata, dotfiles, links, opaque binaries and unknown file types are not
   targets of text writes. Snapshot validation uses directory file descriptors,
   count and byte caps, and verifies local entry references. The approval binds
-  the exact plan, project, base revision, file fingerprint and worker model.
-  Previews are disposable player snapshots; Save game checks the base again and
-  publishes a new revision atomically. Previous files are never overwritten.
+  the exact plan or direct instruction, project, base revision, file fingerprint,
+  and selected builder. Direct edits additionally bind the original Play card.
+  They require an explicit **Make this change** on a kept game, with the same
+  local sensitive-input screen as planning. Builder selection and effort are
+  rechecked before dispatch. A fresh worker receives only the accepted prompt,
+  not the planner conversation. Direct edits use the same five tools; only
+  `submit_preview` can propose optional title, goal and controls fields. The
+  app validates and freezes the actual card differences with the preview files.
+  Planned workers must submit empty arguments; their card comes from the plan.
+  The worker cannot edit the project manifest or publish. Previews are disposable
+  player snapshots. After a manual Try, **Save game** rechecks the bound base
+  under the project lock and atomically publishes one revision with the
+  displayed card changes. The manifest records a direct approval digest, not the
+  raw instruction; guided approval receipts are unchanged. Stale bases require
+  a reload and a new explicit build. Previous revisions and provenance are kept.
   The only bundled game is first installed as an owned, kept Snake project.
   Library initialization is locked and marked so deleting it does not reseed it.
   Files and Delete are native app actions, not model tools. Delete checks the

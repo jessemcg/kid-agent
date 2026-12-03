@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from ..paths import RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
 from .files import DIR, fingerprint, materialize, snapshot
+from .metadata import CARD_LIMITS, card_changes, plain
 
 ID = re.compile(r'[0-9a-f]{32}\Z')
 SNAKE_ID = '4149b89d9bf75defa39b9b8de405998f'
@@ -33,12 +34,6 @@ BLANK = {'index.html': b'''<!doctype html><html><head><meta charset="utf-8"><tit
 <script type="module" src="game.js"></script></body></html>''',
          'style.css': b'body { background: #182335; color: white; font: 1.25em system-ui; text-align: center; margin: 12vh 1em; }\n',
          'game.js': b'// Add your game rules here.\n'}
-
-
-def plain(text, limit, label):
-    if not isinstance(text, str) or not text.strip() or len(text) > limit or any(ord(c) < 32 for c in text):
-        raise ValueError(f'Invalid {label}.')
-    return text.strip()
 
 
 @dataclass(frozen=True)
@@ -62,11 +57,23 @@ class Plan:
     changes: str
 
     def __post_init__(self):
-        for field, limit in [('title', 70), ('goal', 240), ('controls', 240), ('check', 300), ('changes', 1200)]:
+        for field, limit in (CARD_LIMITS | {'check': 300, 'changes': 1200}).items():
             plain(getattr(self, field), limit, field)
 
     def text(self):
         return f'{self.title}\nGoal: {self.goal}\nControls: {self.controls}\nHow to tell it works: {self.check}\nChanges: {self.changes}'
+
+
+@dataclass(frozen=True)
+class DirectChange:
+    instruction: str
+
+    def __post_init__(self):
+        instruction = self.instruction.strip() if isinstance(self.instruction, str) else None
+        object.__setattr__(self, 'instruction', plain(instruction, 6000, 'change'))
+
+    def text(self):
+        return self.instruction
 
 
 @dataclass(frozen=True)
@@ -75,14 +82,25 @@ class Approval:
     revision: str
     base_digest: str
     model: str
-    plan: Plan
+    request: Plan | DirectChange
     digest: str
+    card: tuple[tuple[str, str], ...] = ()
 
     @classmethod
-    def bind(cls, game, files, model, plan):
+    def bind(cls, game, files, model, request):
         base = fingerprint(files)
-        fields = [game.id, game.revision, base, model, plan.text()]
-        return cls(game.id, game.revision, base, model, plan, sha256(encode(fields)).hexdigest())
+        fields = [game.id, game.revision, base, model, request.text()]
+        card = ()
+        if isinstance(request, DirectChange):
+            if not game.kept:
+                raise ValueError('Save the game before making a direct change.')
+            card = tuple((field, getattr(game, field)) for field in CARD_LIMITS)
+            fields.extend(('direct-change', card))
+        return cls(game.id, game.revision, base, model, request, sha256(encode(fields)).hexdigest(), card)
+
+
+class StaleBase(ValueError):
+    pass
 
 
 def _legacy_provenance(name):
@@ -293,25 +311,44 @@ class GameCatalog:
             trash(path)  # No permanent-delete fallback.
 
     def base(self, approved):
-        g, _ = self.read(approved.project)
-        files = snapshot(g.files)
-        if Approval.bind(g, files, approved.model, approved.plan) != approved:
-            raise ValueError('The project changed. Review and approve the plan again.')
+        with self._lock(approved.project) as (root, m):
+            return self._check_base(approved, root, m)
+
+    def _check_base(self, approved, root, m):
+        message = 'The saved files or Play card changed. Reload the game before building again.'
+        try:
+            game = self._game(root, m)
+            files = snapshot(game.files)
+            current = Approval.bind(game, files, approved.model, approved.request)
+        except (ValueError, OSError) as exc:
+            raise StaleBase(message) from exc
+        if current != approved:
+            raise StaleBase(message)
         return files
 
-    def keep(self, approved, files):
+    def keep(self, approved, files, *, proposed=None):
         with self._lock(approved.project) as (root, m):
-            self.base(approved)
+            self._check_base(approved, root, m)
+            if approved.card:
+                changes = card_changes({} if proposed is None else proposed, dict(approved.card))
+                receipt = {'approved_change': approved.digest}
+            else:
+                card_changes({} if proposed is None else proposed)  # Planned builds cannot override the plan.
+                details = {field: getattr(approved.request, field) for field in CARD_LIMITS}
+                receipt = {'approved_plan': approved.digest}
             rev = uuid4().hex
             revisions = existing_private_dir(root / 'revisions')
             new = revisions / rev
             try:
                 materialize(new, files)
                 sync_dir(revisions)
-                self.base(approved)
-                m['revisions'][rev] = {'title': approved.plan.title, 'controls': approved.plan.controls,
-                                      'goal': approved.plan.goal, 'kept': True, 'parent': m['current'],
-                                      'approved_plan': approved.digest, 'playtest': 'manual'}
+                _, m = self._read(approved.project)
+                self._check_base(approved, root, m)
+                if approved.card:
+                    parent = m['revisions'][m['current']]
+                    details = {field: parent[field] for field in CARD_LIMITS} | changes
+                m['revisions'][rev] = {**details, **receipt, 'kept': True,
+                                      'parent': m['current'], 'playtest': 'manual'}
                 m['current'] = rev
                 atomic(root / 'project.json', encode(m))
             except Exception:

@@ -30,10 +30,19 @@ retries it automatically.
   to see the full image in a larger viewer; press **Esc** or **Close** to return
   to the same spot in the answer. Enlarging it does not download another image.
 - **Create**: Type a game idea and choose **Send**. Nothing is sent or created
-  just by opening Create or typing. Review the plan and choose **Make this game**
-  to start building. **Try it** opens an isolated offline preview. After a
-  successful manual try, **Save game** puts the game on the Play shelf or updates
-  its existing card. **My games** opens your saved and unfinished projects.
+  just by opening Create, typing, or switching tabs. If the planner asks a
+  question, tap a blue button under **Pick one** or type your own answer. A tap
+  doesn't clear your draft. Review the plan and choose **Make this game** to
+  start building. When editing a saved game, **Plan it** (or Enter) starts the
+  guided conversation. If you already know the change, choose **Make this
+  change** instead. That needs a Game builder but no Game planner. **Start over**
+  brings back both choices on a saved game.
+  **Try it** opens an isolated offline preview. A direct-edit preview shows what
+  to try and any proposed Play card changes; **Edit this change** lets you discard
+  the preview and get your instruction back. Only after a successful manual try
+  can **Save game** publish a new game or a new version under the same game ID.
+  If the saved game changed while you were building, reload the files and build
+  again. **My games** opens your saved and unfinished projects.
   **New game** opens a fresh idea box without changing the saved game.
   **Files** opens the selected project's current saved folder in the system file
   manager. **Start over** clears the idea but stays on the same project.
@@ -180,7 +189,7 @@ KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_l
 # On the active local desktop; uses only fixture model and Wikimedia responses:
 "$P" run KidAgent python -m tests.settings_acceptance
 "$P" run KidAgent python -m tests.conversation_acceptance
-# Also measure the Learn breakpoints on a desktop without forced window tiling:
+# Also measure the Learn and Create breakpoints without forced window tiling:
 KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
 "$P" run KidAgent python -m tests.gui_acceptance
 "$P" run KidAgent python -m tests.player_probe

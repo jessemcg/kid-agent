@@ -1,6 +1,8 @@
 """Local interactive acceptance: run on existing desktop with temporary app data.
 
-Watch Learn and the first plan. Press Space or click Jump, then go back in each player.
+Watch Learn and the first plan. Press Space or click Jump in the frog game.
+In the Snake previews, check the blue apple and try W after the controls edit.
+Return using Back to games in each player.
 For native Trash, use KID_GUI_REAL_TRASH=1 and a private TMPDIR on the same
 filesystem as HOME; this checks the trashed fixture under its temporary XDG data.
 No hosted model, search, or image calls.
@@ -30,6 +32,12 @@ SCORE_JS = "let n=0; export function update(){document.querySelector('#score').t
 CSS = 'body { font: 28px system-ui; margin: 10vh 2em; color: #fff; background:#174437; }'
 PLAN = {'title':'Jumping Frogs', 'goal':'Jump with the frog.', 'controls':'Space or tap.', 'check':'Press Space and see Jumps: 1.',
         'changes':'Display a frog jump counter using local JavaScript modules. Keep the game offline.'}
+BLUE = 'Make the apples blue'
+UP = 'Use W instead of Up Arrow'
+CONTROLS = 'Use W to turn up and the other arrow keys to turn left, right, and down.'
+SNAKE_HTML = (RESOURCES / 'starters/snake/files/index.html').read_text()
+BLUE_HTML = SNAKE_HTML.replace("fillStyle = 'red'", "fillStyle = 'blue'")
+W_HTML = BLUE_HTML.replace('  // up arrow key', '  // W key').replace('e.which === 38', "e.code === 'KeyW'")
 
 
 def text_content(payload):
@@ -67,15 +75,27 @@ def run():
         if 'offer_plan' in names:
             counts['planner'] += 1
             if tail['role'] == 'tool':
-                return 'Here is the plan. You can change it, or choose Make this game.', []
+                user = next(text_content(m['content']) for m in reversed(messages) if m['role'] == 'user')
+                return ('Here is the plan. You can change it, or choose Make this game.' if 'Jump' in user
+                        else 'What should your frog do?'), []
             if 'Jump' not in text_content(tail['content']):
                 return '', [('offer_choices', {'first':'Jump with Space', 'second':'Run with arrows'})]
             return '', [('offer_plan', PLAN)]
         if 'write_file' in names:
             counts['builder'] += 1
+            assert names == {'list_files', 'read_file', 'write_file', 'delete_file', 'submit_preview'}
+            user, = [text_content(m['content']) for m in messages if m['role'] == 'user']  # Fresh worker; no planner history.
+            direct = user in (BLUE, UP)
+            submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
+            assert set(submit['properties']) == ({'title', 'goal', 'controls'} if direct else set())
             if tail['role'] == 'tool':
-                return 'The copy is ready for your manual try.', []
-            approved.append(text_content(tail['content']))
+                return ({BLUE: 'Look for a blue apple.', UP: 'Press W to turn up.'}[user] if direct
+                        else 'The copy is ready for your manual try.'), []
+            approved.append(user)
+            if direct:
+                assert body.get('reasoning_effort') == 'medium'
+                return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML if user == BLUE else W_HTML}),
+                            ('submit_preview', {} if user == BLUE else {'controls': CONTROLS})]
             return '', [('write_file', {'path':path,'text':contents}) for path,contents in (
                 ('index.html',GAME), ('style.css',CSS), ('game.js',GAME_JS), ('score.js',SCORE_JS))] + [('submit_preview', {})]
         raise AssertionError('Unexpected model request')
@@ -83,7 +103,7 @@ def run():
     with ExitStack() as scope:
         home_device = Path.home().stat().st_dev
         temp = Path(scope.enter_context(TemporaryDirectory(prefix='ka-accept-')))
-        source, requests = scope.enter_context(provider(replies))
+        source, requests = scope.enter_context(provider(replies, reasoning=True))
         scope.enter_context(patch.dict(os.environ, {k: str(temp / v) for k,v in
             [('HOME','home'), ('XDG_CONFIG_HOME','config'), ('XDG_DATA_HOME','data'), ('XDG_CACHE_HOME','cache'), ('XDG_STATE_HOME','state')]} |
             {'PI_CODING_AGENT_DIR':str(source)}))
@@ -112,7 +132,7 @@ def run():
             assert (trashed_project / 'project.json').is_file()
             if path.name == SNAKE_ID:
                 assert (trashed_project / 'UPSTREAM.txt').is_file()
-                assert len(list((trashed_project / 'revisions').iterdir())) == 2
+                assert len(list((trashed_project / 'revisions').iterdir())) == 3
                 assert all((rev / 'assets' / 'cover.png').is_file() for rev in (trashed_project / 'revisions').iterdir())
             trashed.append(path.name)
         scope.enter_context(patch.object(window_ui, 'trash_folder', trash))
@@ -154,7 +174,7 @@ def run():
         starter = None
         original = snapshot(RESOURCES / 'starters/snake/files')
         blank = abandoned = saved_snake = None
-        session_identity = None
+        snake_before = blue_game = None
         completion = False
         def jump(next_stage):
             nonlocal stage, timing
@@ -162,13 +182,13 @@ def run():
             stage = next_stage
             timing = monotonic()
         def check():
-            nonlocal result, starter, blank, abandoned, saved_snake, session_identity, completion
+            nonlocal result, starter, blank, abandoned, saved_snake, snake_before, blue_game, completion
             w = app.get_active_window()
             if not w:
                 return True
             learn = w.learn.conversation
             create = w.create
-            if monotonic() - timing > (140 if stage in (9, 10.12, 13) else 29):
+            if monotonic() - timing > (140 if stage in (9, 10.12, 13, 13.6) else 29):
                 raise AssertionError((stage, learn.status.get_label(), create.conversation.status.get_label()))
             if stage == 0 and len(learn.choice_labels) == 3:
                 assert counts['starters'] == 1
@@ -252,11 +272,14 @@ def run():
                 jump(5)
             elif stage == 5 and create.conversation.entry.get_mapped():
                 assert create.game is None and not create.conversation.entry.get_text()
-                create.idea('What could I make?')
+                create.conversation.entry.set_text('What could I make?')
+                create.conversation.send_button.emit('clicked')
                 assert create.conversation.stop_button.get_visible()
                 jump(6)
             elif stage == 6 and create.conversation.choices.get_visible():
-                create.idea('Jump with Space')
+                conv = create.conversation
+                assert conv.choice_heading.get_visible() and conv.choice_heading.get_label() == 'Pick one'
+                conv.choices.get_first_child().get_child().emit('clicked')
                 jump(7)
             elif stage == 7 and create.plan:
                 assert not approved and w.catalog.projects()[0] == [starter] and create.game is None
@@ -275,7 +298,7 @@ def run():
                 assert conv.stack.get_visible_child_name() == 'answer' and not conv.spinner.get_spinning()
                 assert conv.locked and not conv.entry.get_sensitive()
                 assert not create.plan_area.get_last_child().get_child_at_index(1).get_child().get_sensitive()
-                assert approved == [create.approval.plan.text()]
+                assert approved == [create.approval.request.text()]
                 assert b'Your game starts here' in snapshot(create.game.files)['index.html']
                 assert create.game.title == PLAN['title'] and not create.game.kept
                 assert w.catalog.projects(kept_only=True)[0] == [starter]
@@ -321,40 +344,99 @@ def run():
                 action(create.selection, 'Open', 1).emit('clicked')  # Snake follows Jumping Frogs.
                 assert create.game == starter and w.get_visible_dialog() is None
                 assert create.conversation.entry.get_text() == 'A Snake draft'
-                create.conversation.entry.set_text('Jump with Space')
-                create.conversation.send()
+                w.set_preferences(Preferences(builder=MODEL, builder_thinking='medium'))
+                snake_before = (starter.files.parent.parent / 'project.json').read_bytes()
+                create.conversation.entry.set_text('  ' + BLUE + '  ')
+                w.stack.set_visible_child_name('play')
+                jump(11.03)
+            elif stage == 11.03 and w.play.actions[starter.id].get_mapped():
+                action(w.play.actions[starter.id].get_parent().get_parent(), 'Modify').emit('clicked')
+                jump(11.04)
+            elif stage == 11.04 and create.conversation.direct_button.get_mapped():
+                conv = create.conversation
+                assert not w.preferences.planner and counts['planner'] == 4 and counts['builder'] == 2
+                assert conv.send_button.get_label() == 'Plan it'
+                assert conv.entry.get_text() == '  ' + BLUE + '  '
+                conv.direct_button.emit('clicked')
+                conv.direct_button.emit('clicked')
                 jump(12)
-            elif stage == 12 and create.plan and not create.building:
+            elif stage == 12 and create.candidate:
                 conv = create.conversation
-                assert conv.pid is not None and not conv.terminal.get_input_enabled()
-                session_identity = (conv.pid, conv.bridge)
-                conv.entry.set_text('Keep my plan change draft')
-                create.show_choices()
-                jump(12.1)
-            elif stage == 12.1 and starter.id in create.choice_actions:
-                create.choice_actions[starter.id].emit('clicked')
-                conv = create.conversation
-                assert (conv.pid, conv.bridge) == session_identity
-                assert conv.entry.get_text() == 'Keep my plan change draft' and counts['planner'] == 6
-                conv.entry.set_text('')
-                jump(12.2)
-            elif stage == 12.2 and create.plan and not create.building:
-                if create.candidate:
-                    assert approved == [create.approval.plan.text()] * 2
-                    create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
-                    print('Try Jumping Frogs, then return (modified Snake).', flush=True)
-                    jump(13)
-                else:
-                    create.make()
+                assert content(conv) == 'Look for a blue apple.' and not conv.choice_heading.get_visible()
+                assert not create.candidate.card_changes and not create.save_button.get_sensitive()
+                assert create.plan_area.get_first_child().get_label() == 'No Play card changes.'
+                assert approved[1:] == [BLUE] and counts['builder'] == 4 and counts['planner'] == 4
+                assert w.catalog.projects(kept_only=True)[0] == w.catalog.projects()[0]
+                assert len(w.catalog.projects()[0]) == 2
+                create.save_button.emit('clicked')  # Even a forced activation can't skip the manual try.
+                assert not create.publishing and (starter.files.parent.parent / 'project.json').read_bytes() == snake_before
+                assert snapshot(starter.files) == original
+                create.try_button.emit('clicked')
+                print('Look for a blue apple in Snake, then return.', flush=True)
+                jump(13)
             elif stage == 13 and create.tried:
-                create.keep()
+                assert create.save_button.get_sensitive()
+                assert (starter.files.parent.parent / 'project.json').read_bytes() == snake_before
+                create.save_button.emit('clicked')
+                create.save_button.emit('clicked')
+                jump(13.1)
+            elif stage == 13.1 and not create.building:
+                blue_game = create.game
+                assert blue_game.id == starter.id and blue_game.revision != starter.revision
+                assert (blue_game.title, blue_game.goal, blue_game.controls) == (starter.title, starter.goal, starter.controls)
+                assert snapshot(blue_game.files) == {**original, 'index.html': BLUE_HTML.encode()}
+                create.conversation.entry.set_text(UP)
+                create.conversation.direct_button.emit('clicked')
+                jump(13.2)
+            elif stage == 13.2 and create.candidate:
+                assert not create.save_button.get_sensitive()
+                assert dict(create.candidate.card_changes) == {'controls': CONTROLS}
+                assert 'Press W to turn up.' in content(create.conversation)
+                assert [child.get_label() for child in create.plan_area if isinstance(child, Gtk.Label)] == [
+                    'Changes to the Play card', 'Controls: ' + CONTROLS]
+                assert w.catalog.read(starter.id)[0] == blue_game
+                action(create.plan_area, 'Edit this change').emit('clicked')
+                answer_dialog('cancel')
+                jump(13.3)
+            elif stage == 13.3 and not w.get_visible_dialog():
+                assert create.candidate and not create.save_button.get_sensitive()
+                action(create.plan_area, 'Edit this change').emit('clicked')
+                answer_dialog('yes')
+                jump(13.4)
+            elif stage == 13.4 and not w.get_visible_dialog():
+                conv = create.conversation
+                assert create.candidate is None and conv.entry.get_text() == UP
+                assert conv.direct_button.get_mapped() and conv.send_button.get_label() == 'Plan it'
+                assert w.catalog.read(starter.id)[0] == blue_game
+                conv.direct_button.emit('clicked')
+                jump(13.5)
+            elif stage == 13.5 and create.candidate:
+                assert dict(create.candidate.card_changes) == {'controls': CONTROLS}
+                assert not create.save_button.get_sensitive()
+                create.try_button.emit('clicked')
+                print('Try W to turn up in Snake, then return.', flush=True)
+                jump(13.6)
+            elif stage == 13.6 and create.tried:
+                assert w.catalog.read(starter.id)[0] == blue_game
+                create.save_button.emit('clicked')
                 jump(14)
             elif stage == 14 and not create.building:
                 saved_snake = create.game
-                assert saved_snake.id == starter.id and saved_snake.revision != starter.revision
+                assert saved_snake.id == starter.id and saved_snake.revision != blue_game.revision
+                assert (saved_snake.title, saved_snake.goal, saved_snake.controls) == (starter.title, starter.goal, CONTROLS)
                 assert snapshot(starter.files) == snapshot(RESOURCES / 'starters/snake/files') == original
-                assert len(approved) == 2 and len(w.catalog.projects(kept_only=True)[0]) == 2
-                assert w.catalog.read(starter.id)[1]['revisions'][saved_snake.revision]['parent'] == starter.revision
+                assert snapshot(blue_game.files)['index.html'] == BLUE_HTML.encode()
+                assert snapshot(saved_snake.files)['index.html'] == W_HTML.encode()
+                assert approved[1:] == [BLUE, UP, UP] and len(w.catalog.projects()[0]) == 2
+                data = w.catalog.read(starter.id)[1]
+                revisions = data['revisions']
+                assert revisions[blue_game.revision]['parent'] == starter.revision
+                assert revisions[saved_snake.revision]['parent'] == blue_game.revision
+                assert len(revisions) == 3 and data['provenance']['starter'] == 'snake'
+                for rev in (blue_game.revision, saved_snake.revision):
+                    assert len(revisions[rev]['approved_change']) == 64 and 'approved_plan' not in revisions[rev]
+                manifest = (starter.files.parent.parent / 'project.json').read_text()
+                assert BLUE not in manifest and UP not in manifest
                 create.conversation.entry.set_text('Keep this until Trash succeeds')
                 w.stack.set_visible_child_name('play')
                 jump(15)
@@ -409,12 +491,12 @@ def run():
                     return True  # chooser is refreshed asynchronously
                 assert not w.catalog.projects()[0]
                 assert create.conversation.entry.get_text() == 'This other idea must stay'
-                assert counts['planner'] == 6 and counts['builder'] == 4
+                assert counts['planner'] == 4 and counts['builder'] == 8
                 assert len(uris) == 1
                 jump(23)
                 completion = True
                 result = 0
-                print('PASS: Learn, direct Create, one owned Snake, two approved isolated previews and saves, Files and Trash.', flush=True)
+                print('PASS: Learn, planned game, direct cosmetic and controls edits, isolated Try/Save, Files and Trash.', flush=True)
                 if not os.environ.get('KID_GUI_HOLD'):
                     w.quit()
                 return False

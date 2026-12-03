@@ -1,6 +1,6 @@
 # Kid Agent acceptance
 
-## Current checks: Create first, play what you made
+## Current checks: planner choices and direct saved-game edits
 
 Use a disposable checkout and its paired `project-env` environment. Keep
 HOME and XDG app data temporary; run GTK checks on the existing local desktop
@@ -11,19 +11,43 @@ and after. Do not run a second portal session against the live runtime directory
   settings or projects. `tests.test_library` covers one-time concurrent load,
   recovery on either side of sample publication, bad bundles, legacy projects,
   stale revisions, linked paths, lock conflicts, Trash failure, and no reseed.
-- Run `python -m tests.gui_acceptance` with fixture models. In both previews
-  and the saved shelf game, press Space or use **Jump**, check that the score
-  changes, then return with **Esc** or **Back to games**. The fixture exercises
-  **Files** and **Delete…** on synthetic games. For native Trash, set
-  `KID_GUI_REAL_TRASH=1` and use a private `TMPDIR` on the same filesystem as HOME;
-  the fixture verifies
-  the project, both Snake revisions, covers and credit in its temporary Trash.
-- Run the unit, conversation, settings and player suites listed in the README.
-  Inspect Learn → Create → Play navigation, the composer, terminal and Stop
-  at wide and compact sizes, including 320 × 405 with larger text. Check
-  light/dark/high contrast, focus, and hover at the button and wrapper edges.
+- Run `python -m tests.gui_acceptance` with fixture models. In the planned
+  frog preview and saved shelf game, press Space or use **Jump** and check that
+  the score changes. In Snake, look for a blue apple, then try W in the controls
+  preview. Return with **Esc** or **Back to games**. Check the exact worker
+  instruction, no planner request for either direct edit, locked Save until Try,
+  no Play card changes for blue apples, and only Controls changed for W.
+  The fixture exercises **Files** and **Delete…** on synthetic games. For native
+  Trash, set `KID_GUI_REAL_TRASH=1` and use a private `TMPDIR` on the same
+  filesystem as HOME. It verifies all three Snake revisions, covers and credit.
+- Run the unit, loopback Pi, conversation, settings and player suites in the
+  README. Check actual pill activation, write-ins and draft preservation as well
+  as rejected choices and Stop during a build. Measure Create and Learn at wide
+  and compact sizes, including 320 × 405 with larger text. Check the wrapping
+  actions, visible keyboard focus, and that Stop is reachable.
 
-### Home results — 2026-12-02
+### Home results — planner choices and direct edits, 2026-12-02
+
+- Real Pi 1.7.0 with a loopback provider: the actual Create pill sent one
+  planner turn and preserved a write-in draft. Invalid or missing choices left
+  the readable answer with a write-in instruction. A reviewed plan did not start
+  the worker until approval. The direct path used the selected builder at Medium,
+  with no planner selected or contacted and no extra worker after a double click.
+- The isolated player showed a blue apple; both direct previews returned through
+  **Back to games** and saved only after Try. The saved changes retained Snake's
+  ID and original files and credit. The cosmetic edit kept all card lines; the
+  controls edit saved exactly the displayed Controls line. Injected W did not
+  visibly turn Snake on the live Wayland desktop; the fixture checked the saved
+  key binding in source. The planned and shelf frog games both counted Jump.
+- Create geometry passed at 875 × 690 and 320 × 405 with larger text on a
+  local untiled virtual display with a separate runtime and bus. The regular
+  Learn regression checks passed. At 320 × 405, the optional Learn geometry
+  check found a 65 px reader versus its expected 100 px, also reproduced on the
+  unchanged baseline. Native Trash and the player capability probe passed on
+  the live desktop bus. The live document mount ID stayed unchanged. No hosted
+  model, real game or paid tokens were used.
+
+### Previous Home results — Create first, 2026-12-02
 
 - Disposable checkout and paired managed Python environment: read-only `--check`,
   49 passing unit/loopback tests (two opt-in external checks skipped), 15 passing

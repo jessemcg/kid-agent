@@ -1,3 +1,4 @@
+from ..games.metadata import CARD_LIMITS
 from ..paths import RESOURCES
 
 
@@ -17,7 +18,9 @@ ROLES = {
                          {**obj(query=string(120), visual_focus=string(120)), 'required': ['query']}),
     },
     'create-planner': {
-        'offer_choices': ('Offer two short choices for the single question in your answer.', obj(first=string(70), second=string(70))),
+        'offer_choices': ('For a clarification, ask one short question in your answer and call this with two '
+                          'distinct, nonempty labels, at most 70 characters each. Do not repeat the choices in your answer.',
+                          obj(first=string(70), second=string(70))),
         'offer_plan': ('Offer the plan for the child to review and approve.',
                        obj(title=string(70), goal=string(240), controls=string(240), check=string(300), changes=string(1200))),
     },
@@ -30,6 +33,16 @@ ROLES = {
         'submit_preview': ('Validate the staging copy for manual preview. Ends file edits.', obj()),
     },
 }
+
+
+def worker_tools(*, direct):
+    tools = ROLES['create-worker']
+    if not direct:
+        return tools
+    return {**tools, 'submit_preview': (
+        'Validate the staging copy for manual preview and end file edits. Optionally propose only the Play card '
+        'lines this change affects. Omit unchanged lines and send {} if none are affected.',
+        {**obj(**{field: string(limit) for field, limit in CARD_LIMITS.items()}), 'required': []})}
 
 
 def prompt(role, age):

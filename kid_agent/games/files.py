@@ -1,5 +1,6 @@
 """Read validated snapshots using directory descriptors, never following symlinks."""
-from contextlib import contextmanager
+from collections.abc import Mapping
+from dataclasses import dataclass
 from hashlib import sha256
 from html.parser import HTMLParser
 import os
@@ -7,7 +8,10 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import stat
+from types import MappingProxyType
 from urllib.parse import urlsplit, unquote
+
+from .metadata import card_changes
 
 MIME = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript',
         '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -177,12 +181,23 @@ def materialize(root, files, *, entry=True):
         sync_dir(Path(here))
 
 
+@dataclass(frozen=True)
+class Candidate:
+    files: Mapping[str, bytes]
+    card_changes: Mapping[str, str]
+
+
 class FileBroker:
     """The model sees only this bounded in-memory overlay for a single staging job."""
-    def __init__(self, files):
+    def __init__(self, files, *, card=None):
         self.files = dict(files)
-        self.submitted = False
+        self.card = None if card is None else dict(card)
+        self.candidate = None
         self.calls = 0
+
+    @property
+    def submitted(self):
+        return self.candidate is not None
 
     def call(self, name, args):
         self.calls += 1
@@ -193,8 +208,9 @@ class FileBroker:
         if name == 'list_files':
             return sorted(self.files)
         if name == 'submit_preview':
+            changes = card_changes(args, self.card)
             validate(self.files)
-            self.submitted = True
+            self.candidate = Candidate(MappingProxyType(dict(self.files)), MappingProxyType(changes))
             return 'Preview candidate validated. End the turn now.'
         path = args.get('path')
         path_parts(path)

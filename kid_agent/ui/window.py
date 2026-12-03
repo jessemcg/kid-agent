@@ -27,7 +27,7 @@ button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }
 flowboxchild.action-wrapper:hover { background-color: transparent; background-image: none; }
 .project-navigation > button { padding-left: 10px; padding-right: 10px; }
 .game-cover { border-radius: 7px; background-color: alpha(currentColor, .08); }
-.explore-choices > flowboxchild { padding: 0; }
+.question-choices > flowboxchild, .create-actions > flowboxchild { padding: 0; }
 .question-pill {
   min-height: 32px; padding: 3px 14px; border-radius: 999px; font-weight: normal;
   color: @window_fg_color; background-image: none; border: none; box-shadow: none;
@@ -280,6 +280,8 @@ class Window(Adw.ApplicationWindow):
     def close_requested(self, *_):
         if self.closing:
             return False
+        if self.create.publishing:
+            return True  # Let the explicitly requested atomic Save settle before closing.
         conv = self.learn.conversation
         if self.create.unsaved() or conv.busy or conv.entry.get_text():
             ask(self, 'Close Kid Agent?', 'Unfinished conversations and previews will be cleared. Kept games stay safe.',

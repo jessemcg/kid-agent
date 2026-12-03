@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from kid_agent.agent import pi
-from kid_agent.games.catalog import Approval, GameCatalog, Plan, SNAKE_ID
+from kid_agent.agent.policy import ROLES, worker_tools
+from kid_agent.games.catalog import Approval, DirectChange, GameCatalog, Plan, SNAKE_ID, StaleBase
 from kid_agent.games.files import FileBroker, fingerprint, snapshot, validate
 from kid_agent.paths import encode
 from kid_agent.settings import Preferences
@@ -65,6 +66,98 @@ class GameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed'):
             self.catalog.keep(approval, GAME)
         self.assertEqual((game.files/'index.html').read_bytes(), sentinel)
+
+    def test_direct_change_freezes_candidate_merges_only_proposed_lines_and_retains_history(self):
+        game, = self.catalog.projects(kept_only=True)[0]
+        files = snapshot(game.files)
+        raw = '  Use  W to go up.  '
+        request = DirectChange(raw)
+        self.assertEqual(request.instruction, 'Use  W to go up.')
+        for invalid in (' ', 'a' * 6001, None):
+            with self.assertRaises(ValueError):
+                DirectChange(invalid)
+        draft = self.catalog.create()
+        with self.assertRaisesRegex(ValueError, 'Save the game'):
+            Approval.bind(draft, snapshot(draft.files), 'test/builder', request)
+        approval = Approval.bind(game, files, 'test/builder', request)
+        manifest = game.files.parent.parent / 'project.json'
+        before = manifest.read_bytes()
+        credit = (manifest.parent / 'UPSTREAM.txt').read_bytes()
+        worker = FileBroker(files, card=approval.card)
+        guided = worker_tools(direct=False)
+        direct = worker_tools(direct=True)
+        self.assertEqual(set(direct), set(guided))
+        self.assertEqual(len(direct), 5)
+        self.assertEqual(ROLES['create-worker']['submit_preview'][1]['properties'], {})
+        self.assertEqual(direct['submit_preview'][1]['required'], [])
+        for proposal in ({'bad': '?'}, {'title': ' '}, {'title': 'a' * 71}, {'goal': '!' * 241},
+                         {'controls': 'x' * 241}, {'controls': 4}, {'title': 'a\nb'}, {'goal': 'a\u2028b'}):
+            with self.subTest(proposal=proposal), self.assertRaises(ValueError):
+                worker.call('submit_preview', proposal)
+            self.assertIsNone(worker.candidate)
+        with self.assertRaises(ValueError):
+            FileBroker(files).call('submit_preview', {'title': 'Not approved'})
+        with self.assertRaises(ValueError):
+            self.catalog.keep(Approval.bind(game, files, 'test/builder', PLAN), files, proposed={'title': 'Not approved'})
+        worker.files['index.html'] = b'not an HTML document'
+        with self.assertRaises(ValueError):
+            worker.call('submit_preview', {})
+        self.assertIsNone(worker.candidate)
+        worker.files.update(GAME)
+        submitted = {'controls': ' Press W. ', 'title': game.title}
+        worker.call('submit_preview', submitted)
+        submitted['controls'] = 'Changed after submit'
+        worker.files.clear()
+        candidate = worker.candidate
+        self.assertEqual(dict(candidate.card_changes), {'controls': 'Press W.'})
+        self.assertEqual(candidate.files['index.html'], GAME['index.html'])
+        with self.assertRaises(TypeError):
+            candidate.card_changes['title'] = 'New title'
+        self.assertEqual(manifest.read_bytes(), before)
+        with patch('kid_agent.games.catalog.atomic', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes)
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertEqual(list(game.files.parent.iterdir()), [game.files])
+        saved = self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes)
+        self.assertEqual((saved.id, saved.title, saved.goal, saved.controls), (game.id, game.title, game.goal, 'Press W.'))
+        self.assertEqual(snapshot(game.files), files)
+        row = self.catalog.read(saved.id)[1]['revisions'][saved.revision]
+        self.assertEqual(row['parent'], game.revision)
+        self.assertEqual(row['approved_change'], approval.digest)
+        self.assertNotIn('approved_plan', row)
+        self.assertNotIn(request.instruction.encode(), manifest.read_bytes())
+        self.assertEqual((manifest.parent / 'UPSTREAM.txt').read_bytes(), credit)
+        with self.assertRaises(StaleBase):
+            self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes)
+        self.assertEqual(self.catalog.restore(saved.id, saved.revision, game.revision), game)
+
+    def test_direct_approval_detects_edits_to_files_or_card_even_during_save(self):
+        game, = self.catalog.projects(kept_only=True)[0]
+        files = snapshot(game.files)
+        approval = Approval.bind(game, files, 'test/builder', DirectChange('Make the apples blue'))
+        original = files['index.html']
+        index = game.files / 'index.html'
+        index.write_bytes(original + b'<!-- newer -->')
+        with self.assertRaises(StaleBase):
+            self.catalog.base(approval)
+        index.write_bytes(original)
+        import kid_agent.games.catalog as catalog_module
+        manifest = game.files.parent.parent / 'project.json'
+        current, data = self.catalog.read(game.id)
+        data['revisions'][current.revision]['goal'] = 'A new goal from another editor.'
+        real_materialize = catalog_module.materialize
+
+        def edit_while_saving(path, content):
+            real_materialize(path, content)
+            manifest.write_bytes(encode(data))
+
+        with patch.object(catalog_module, 'materialize', side_effect=edit_while_saving):
+            with self.assertRaises(StaleBase):
+                self.catalog.keep(approval, GAME)
+        self.assertEqual(manifest.read_bytes(), encode(data))
+        self.assertEqual(list(game.files.parent.iterdir()), [game.files])
+        self.assertEqual(snapshot(game.files), files)
 
     def test_paths_assets_and_role_broker_reject_untrusted_files(self):
         game = self.catalog.create()

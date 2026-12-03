@@ -883,6 +883,269 @@ class ConversationAcceptance(unittest.TestCase):
                             for b in descendants(create.selection)))
         self.wait(lambda: snake.id in create.choice_actions)
 
+    def test_create_choices_send_once_keep_draft_and_fall_back_to_write_in(self):
+        from tests.gui_acceptance import PLAN, text_content
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        first, second = 'Hop between lily pads', 'Collect stars'
+        request_texts = []
+
+        def reply(body, _):
+            self.assertEqual({t['function']['name'] for t in body['tools']}, {'offer_plan', 'offer_choices'})
+            last = body['messages'][-1]
+            if last['role'] == 'tool':
+                return ('Here is your plan.' if request_texts[-1] == 'Use arrows'
+                        else 'What should the player do?'), []
+            prompt = text_content(last['content'])
+            request_texts.append(prompt)
+            if prompt.endswith('A pond game') or prompt == 'Another idea':
+                return '', [('offer_choices', {'first': first, 'second': second})]
+            if prompt == first:
+                return '', [('offer_choices', {'first': 'Same thing', 'second': 'same  THING'})]
+            if prompt == 'My own idea':
+                return 'How should it move?', []
+            self.assertEqual(prompt, 'Use arrows')
+            return '', [('offer_plan', PLAN)]
+
+        source, requests = self.scope.enter_context(provider(reply))
+        self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
+        w.set_preferences(Preferences(planner=MODEL, builder=MODEL))
+        create.select(snake)
+        self.wait(lambda: create.game == snake and c.direct_button.get_mapped())
+        self.assertEqual(c.send_button.get_label(), 'Plan it')
+        self.assertFalse(c.direct_button.get_sensitive() or c.choice_heading.get_visible())
+        c.entry.set_text('A pond game')
+        self.assertTrue(c.direct_button.get_sensitive())
+        self.assertFalse(requests)
+        c.entry.emit('activate')
+        self.assertEqual(c.send_button.get_label(), 'Send')
+        self.assertFalse(c.direct_button.get_visible())
+        self.wait(c.choice_heading.get_mapped)
+        self.assertEqual(c.choice_heading.get_accessible_role(), Gtk.AccessibleRole.HEADING)
+        self.assertEqual(c.choice_heading.get_label(), 'Pick one')
+        self.assertIs(c.answer_area.get_next_sibling(), c.choice_group)
+        self.assertIs(c.choice_heading.get_next_sibling(), c.choices)
+        self.assertEqual(c.choice_labels, (first, second))
+        self.assertNotIn(first, content(c))
+        self.assertFalse(c.answer_note.get_visible())
+        c.entry.set_text('My own idea')
+        pill = c.choices.get_first_child().get_child()
+        self.assertTrue(pill.has_css_class('question-pill') and pill.get_focusable())
+        self.assertFalse(pill.get_parent().get_focusable())
+        w.set_focus_visible(True)
+        self.assertTrue(pill.grab_focus())
+        self.assertTrue(pill.get_state_flags() & Gtk.StateFlags.FOCUS_VISIBLE)
+        self.assertTrue(c.choices.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertIs(w.get_focus(), c.choices.get_last_child().get_child())
+        self.assertTrue(pill.grab_focus())
+        self.assertTrue(pill.activate())  # native GtkButton keyboard activation path
+        self.wait(lambda: c.busy or len(request_texts) > 1)
+        pill.emit('clicked')  # double activation while the request is in flight
+        self.wait(lambda: not c.busy and not c.choice_group.get_visible())
+        self.assertEqual(len(request_texts), 2)
+        self.assertEqual(c.entry.get_text(), 'My own idea')
+        self.assertIn('What should the player do?', content(c))
+        self.assertEqual(c.answer_note.get_label(), 'Type your answer and press Send')
+        c.entry.emit('activate')
+        self.wait(lambda: 'How should it move?' in content(c))
+        self.assertFalse(c.choice_heading.get_visible())
+        self.assertTrue(c.answer_note.get_visible())
+        self.assertEqual(c.entry.get_text(), '')
+        c.entry.set_text('Another idea')
+        c.send_button.emit('clicked')
+        self.wait(c.choice_heading.get_mapped)
+        pill.emit('clicked')  # detached button from the first answer, not the new one
+        self.assertFalse(c.busy)
+        self.assertEqual(len(request_texts), 4)
+        c.entry.set_text('Use arrows')
+        c.send_button.emit('clicked')
+        self.wait(lambda: create.plan is not None)
+        self.assertFalse(c.choice_heading.get_visible() or c.choices.get_visible() or c.answer_note.get_visible())
+        self.assertEqual(request_texts, [request_texts[0], first, 'My own idea', 'Another idea', 'Use arrows'])
+        self.assertEqual(sum(r['messages'][-1]['role'] == 'user' for r in requests), 5)
+        self.assertEqual(w.catalog.projects()[0], [snake])
+        self.assertFalse(create.building or c.direct_button.get_visible())
+        c.reset_button.emit('clicked')
+        dialog = w.get_visible_dialog()
+        next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Start over').emit('clicked')
+        self.wait(c.direct_button.get_mapped)
+        self.assertEqual(c.send_button.get_label(), 'Plan it')
+        self.assertFalse(c.choice_heading.get_visible() or c.direct_button.get_sensitive())
+
+    def test_direct_cancel_stale_base_and_changed_builder_never_dispatch(self):
+        from kid_agent.games.catalog import GameCatalog
+        from kid_agent.games.files import snapshot
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        original = snapshot(snake.files)
+        manifest = snake.files.parent.parent / 'project.json'
+        raw = manifest.read_bytes()
+        prefs = Preferences(builder=MODEL)
+        change = 'Make the apples blue'
+        create.select(snake)
+        self.wait(c.direct_button.get_mapped)
+        c.entry.set_text('  ' + change + '  ')
+        with patch.object(c, 'launch') as launch:
+            c.direct_button.emit('clicked')
+            self.assertIn('Game builder', c.status.get_label())
+            self.assertEqual(c.entry.get_text(), '  ' + change + '  ')
+            w.set_preferences(prefs)
+            c.entry.set_text('Use my password')
+            c.direct_button.emit('clicked')
+            self.assertIn('personal details', c.status.get_label())
+            self.assertEqual(c.entry.get_text(), 'Use my password')
+            c.entry.set_text(change)
+            real_base = GameCatalog.base
+            for stop in (True, False):
+                entered, release = Event(), Event()
+                self.scope.callback(release.set)
+
+                def hold(catalog, approval, entered=entered, release=release):
+                    entered.set()
+                    release.wait(10)
+                    return real_base(catalog, approval)
+
+                with patch.object(GameCatalog, 'base', hold):
+                    c.direct_button.emit('clicked')
+                    self.wait(entered.is_set)
+                    self.assertTrue(c.stop_button.get_mapped())
+                    c.direct_button.emit('clicked')
+                    if stop:
+                        c.stop_button.emit('clicked')
+                    else:
+                        w.set_preferences(Preferences(tutor=MODEL))  # Still selected elsewhere, not as builder.
+                    release.set()
+                    self.wait(lambda: not (create.staging or c.busy))
+                self.assertEqual(c.entry.get_text(), change)
+                self.assertIsNone(create.candidate)
+                self.assertFalse(w.game_busy(snake.id))
+            self.assertIn('builder selection changed', c.status.get_label())
+            w.set_preferences(prefs)
+            index = snake.files / 'index.html'
+            index.write_bytes(original['index.html'] + b'<!-- changed while the editor was open -->')
+            c.direct_button.emit('clicked')
+            self.wait(lambda: create.reload_required and not c.busy)
+            self.assertEqual(c.entry.get_text(), change)
+            c.direct_button.emit('clicked')
+            self.assertIn('Reload', c.status.get_label())
+            self.assertEqual(create.plan_area.get_first_child().get_label(), 'Reload game files')
+            create.plan_area.get_first_child().emit('clicked')
+            self.wait(lambda: not create.opening and not create.reload_required)
+            self.assertEqual(c.entry.get_text(), change)
+            launch.assert_not_called()
+        self.assertEqual(manifest.read_bytes(), raw)
+        self.assertEqual(w.catalog.projects()[0], [snake])
+
+    def test_direct_late_callback_cannot_replace_a_stopped_switched_or_closed_editor(self):
+        from tests.gui_acceptance import BLUE, BLUE_HTML
+        from kid_agent.games.files import snapshot
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        original = snapshot(snake.files)
+        before = (snake.files.parent.parent / 'project.json').read_bytes()
+        w.set_preferences(Preferences(builder=MODEL))
+        for action in ('stop', 'switch', 'close'):
+            create.select(snake)
+            self.wait(c.direct_button.get_mapped)
+            c.entry.set_text(BLUE)
+            with patch.object(c, 'launch') as launch:
+                c.direct_button.emit('clicked')
+                self.wait(lambda: launch.call_count == 1)
+                turn, _, _, _, _, tool, done = launch.call_args.args
+                tool('write_file', {'path': 'index.html', 'text': BLUE_HTML})
+                tool('submit_preview', {})
+                if action == 'stop':
+                    c.stop_button.emit('clicked')
+                    self.assertEqual(c.entry.get_text(), BLUE)
+                elif action == 'switch':
+                    create.new_game.emit('clicked')
+                    dialog = w.get_visible_dialog()
+                    next(b for b in descendants(dialog) if isinstance(b, Gtk.Button)
+                         and b.get_label() == 'Leave idea').emit('clicked')
+                    self.wait(lambda: create.game is None and not dialog.get_mapped())
+                else:
+                    w.quit()
+                done(turn, 'An obsolete reply.')
+                self.assertIsNone(create.candidate)
+                self.assertNotIn('An obsolete reply.', content(c))
+            self.assertEqual((snake.files.parent.parent / 'project.json').read_bytes(), before)
+            self.assertEqual(snapshot(snake.files), original)
+
+    def test_direct_without_submit_keeps_instruction_and_saved_game(self):
+        from tests.gui_acceptance import BLUE, BLUE_HTML, text_content
+        from kid_agent.games.files import snapshot
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        original = snapshot(snake.files)
+        manifest = snake.files.parent.parent / 'project.json'
+        before = manifest.read_bytes()
+
+        def reply(body, seq):
+            if seq == 1:
+                self.assertEqual(text_content(body['messages'][-1]['content']), BLUE)
+                return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML})]
+            return 'Almost done.', []  # Missing submit_preview is not a candidate.
+
+        source, requests = self.scope.enter_context(provider(reply))
+        self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
+        w.set_preferences(Preferences(builder=MODEL))
+        create.select(snake)
+        self.wait(c.direct_button.get_mapped)
+        c.entry.set_text(BLUE)
+        c.direct_button.emit('clicked')
+        self.wait(lambda: not c.busy)
+        self.assertIn('not submitted for preview', c.status.get_label())
+        self.assertIsNone(create.candidate)
+        self.assertEqual(c.entry.get_text(), BLUE)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertEqual(snapshot(snake.files), original)
+
+    def test_direct_try_failure_and_stale_save_require_fresh_build(self):
+        from kid_agent.games.catalog import Approval, DirectChange
+        from kid_agent.games.files import FileBroker, snapshot
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        create.select(snake)
+        self.wait(c.direct_button.get_mapped)
+        original = snapshot(snake.files)
+        manifest = snake.files.parent.parent / 'project.json'
+        before = manifest.read_bytes()
+        create.approval = Approval.bind(snake, original, MODEL, DirectChange('Make the apples blue'))
+        broker = FileBroker(original, card=create.approval.card)
+        broker.call('submit_preview', {})
+        create.candidate = broker.candidate
+        c.locked = True
+        c.update()
+        create.preview_controls()
+        with patch.object(w, 'launch_player', return_value=False):
+            create.try_button.emit('clicked')
+        self.assertFalse(create.save_button.get_sensitive())
+        self.assertIn('did not finish', c.status.get_label())
+
+        def returned(files, title, focus, callback):
+            callback(0)
+            return True
+
+        with patch.object(w, 'launch_player', side_effect=returned):
+            create.try_button.emit('clicked')
+        self.assertTrue(create.save_button.get_sensitive())
+        index = snake.files / 'index.html'
+        index.write_bytes(original['index.html'] + b'<!-- new base -->')
+        create.save_button.emit('clicked')
+        self.wait(lambda: create.reload_required and not create.building)
+        self.assertIsNone(create.approval)
+        self.assertIsNone(create.candidate)
+        self.assertEqual(c.entry.get_text(), 'Make the apples blue')
+        self.assertIn('Reload the game', c.status.get_label())
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertEqual(list(snake.files.parent.iterdir()), [snake.files])
+
     def test_create_cancel_during_materialization_cannot_dispatch_a_worker(self):
         from kid_agent.games.catalog import GameCatalog, Plan
         w, c = self.window, self.window.create
@@ -1045,6 +1308,60 @@ class ConversationAcceptance(unittest.TestCase):
                 self.assertEqual(len(requests), 1)
                 self.assertEqual(c.entry.get_text(), 'Keep this draft')
                 self.assert_learn_title(wrapped=large)
+
+    @unittest.skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires a desktop without forced window tiling')
+    def test_create_geometry_saved_actions_pills_and_stop(self):
+        original = Window.__init__
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(setattr, settings.props, 'gtk_font_name', settings.props.gtk_font_name)
+        settings.props.gtk_font_name = 'Sans 16'
+        for width, height in ((875, 690), (320, 405)):
+            with self.subTest(width=width):
+                self.window.quit()
+
+                def configure(w, app):
+                    original(w, app)
+                    w.set_default_size(width, height)
+
+                with patch.object(Window, '__init__', configure):
+                    self.open_window()
+                w, create = self.window, self.window.create
+                c = create.conversation
+                snake, = w.catalog.projects(kept_only=True)[0]
+                create.select(snake)
+                self.wait(lambda: c.direct_button.get_width() > 0)
+                self.assertEqual((w.get_width(), w.get_height()), (width, height))
+                entry = c.entry.compute_bounds(c.composer)[1]
+                actions = c.action_row.compute_bounds(c.composer)[1]
+                plan, direct = (b.compute_bounds(c.action_row)[1] for b in (c.send_button, c.direct_button))
+                if width == 320:
+                    self.assertEqual(entry.get_width(), c.composer.get_width())
+                    self.assertGreaterEqual(actions.get_y(), entry.get_y() + entry.get_height())
+                    self.assertGreater(direct.get_y(), plan.get_y())  # both actions do not fit side by side at this font size
+                else:
+                    self.assertGreaterEqual(actions.get_x(), entry.get_x() + entry.get_width())
+                    self.assertEqual(direct.get_y(), plan.get_y())
+                self.assertLessEqual(direct.get_x() + direct.get_width(), c.action_row.get_width())
+                c.set_saved_edit(saved=True, guided=True)
+                c.show_local('What should your snake collect?', choices=('Collect a chain of bright green stars as you go',
+                                                                         'Hop between lily pads'))
+                pill = c.choices.get_first_child().get_child()
+                self.wait(lambda: pill.get_width() > 0)
+                y = lambda widget: widget.compute_bounds(c.reading)[1].get_y()
+                self.assertGreaterEqual(y(c.choice_heading), y(c.answer_area) + c.answer_area.get_height())
+                self.assertLess(y(c.choice_heading), y(c.choices))
+                self.assertTrue(pill.grab_focus())
+                w.set_focus_visible(True)
+                self.assertTrue(pill.get_state_flags() & Gtk.StateFlags.FOCUS_VISIBLE)
+                if width == 320:
+                    self.assertGreater(pill.get_child().get_layout().get_line_count(), 1)
+                c.start(status='Pi is working…')
+                self.wait(lambda: c.stop_button.get_mapped() and c.stop_button.get_height() > 0)
+                self.assertIs(w.get_focus(), c.stop_button)
+                stop = c.stop_button.compute_bounds(w)[1]
+                self.assertLessEqual(stop.get_y() + stop.get_height(), height)
+                c.stop_button.emit('clicked')
+                self.assertFalse(c.busy)
 
     def test_refused_start_unknown_rejection_and_render_failure(self):
         c = self.learn

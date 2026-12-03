@@ -1,7 +1,9 @@
-"""Idea → plan → exact approval → isolated preview → explicit save."""
+"""Guided plans and explicit saved-game edits share a preview and save lifecycle."""
 from gi.repository import GObject, Gtk, Pango
 
-from ..games.catalog import Approval, BLANK, Plan, plain
+from ..agent.policy import worker_tools
+from ..games.catalog import Approval, BLANK, DirectChange, Plan, StaleBase
+from ..games.metadata import plain
 from ..games.files import FileBroker, snapshot
 from ..learn.search import sensitive
 from .assets import thumbnail
@@ -14,7 +16,7 @@ class Create:
         self.window = window
         self.catalog = window.catalog
         self.game = self.plan = self.approval = self.candidate = self.base_files = self.planner_prefs = None
-        self.tried = self.building = self.staging = self.opening = self.publishing = False
+        self.tried = self.building = self.staging = self.opening = self.publishing = self.reload_required = False
         self.build_project = None
         self.generation = self.choices_generation = 0
         self.choice_actions = {}
@@ -47,7 +49,7 @@ class Create:
         self.plan_area = vbox(8)
         self.conversation = Conversation(window, self.idea, self.start_over, initial='Send', followup='Send',
                                          reset_label='Start over', page_title=view_title('create'),
-                                         composer_heading=heading, context=self.plan_area)
+                                         composer_heading=heading, context=self.plan_area, direct_submit=self.make_change)
         for action in (self.files_button, self.conversation.reset_button):
             action.add_css_class('flat')
             flow_add(self.project_actions, action)
@@ -81,6 +83,10 @@ class Create:
         question = 'What would you like to change?' if self.game else 'What’s your game idea?'
         self.prompt.set_label(question)
         self.conversation.entry.update_property([Gtk.AccessibleProperty.LABEL], [question])
+        self.update_editor()
+
+    def update_editor(self):
+        self.conversation.set_saved_edit(saved=bool(self.game and self.game.kept), guided=self.planner_prefs is not None)
 
     def editor(self, focus=None):
         self.widget.set_visible_child_name('idea')
@@ -156,7 +162,7 @@ class Create:
                     or conv.entry.get_text() or self.plan)
 
     def confirm(self, action, *, reset=False):
-        if self.publishing or self.opening or self.window.player or self.window.launching:
+        if self.publishing or self.opening or self.window.player or self.window.launching or self.window.closing:
             return
         if self.unsaved():
             ask(self.window, 'Start over?' if reset else 'Leave this idea?',
@@ -166,7 +172,7 @@ class Create:
             action()
 
     def select(self, game, *, reload=False):
-        if self.opening or self.publishing or self.window.launching or self.window.player:
+        if self.opening or self.publishing or self.window.launching or self.window.player or self.window.closing:
             return
         if game and not reload and self.game and game.id == self.game.id:
             self.window.stack.set_visible_child_name('create')
@@ -177,7 +183,10 @@ class Create:
             return
 
         def start():
+            if self.opening or self.staging or self.publishing or self.window.launching or self.window.player or self.window.closing:
+                return
             if not game:
+                self.reload_required = False
                 self.reset_work()
                 self.game = self.base_files = None
                 self.update_project()
@@ -187,6 +196,9 @@ class Create:
             if not self.window.begin_game(game.id):
                 info(self.window, 'This game is busy', 'Try opening it again when it is ready.')
                 return
+            draft = self.conversation.entry.get_text() if reload and not self.planner_prefs else ''
+            if self.conversation.busy:
+                self.reset_work()  # Invalidate the old turn now, not after the disk read.
             self.opening = True
             self.widget.set_sensitive(False)
 
@@ -209,9 +221,11 @@ class Create:
                 if error:
                     info(self.window, 'Could not open the game', str(error))
                     return
+                self.reload_required = False
                 self.reset_work()
                 self.game, self.base_files, warning = value
                 self.update_project()
+                self.conversation.entry.set_text(draft)
                 self.window.stack.set_visible_child_name('create')
                 self.editor(self.conversation.entry)
                 if warning:
@@ -219,7 +233,10 @@ class Create:
 
             background(load, finish)
 
-        self.confirm(start)
+        if reload and not (self.planner_prefs or self.conversation.busy or self.candidate):
+            start()  # A direct draft survives reload; nothing is sent.
+        else:
+            self.confirm(start)
 
     def start_over(self):
         self.confirm(self.reset_work, reset=True)
@@ -237,15 +254,19 @@ class Create:
         self.release_build()
         clear(self.plan_area)
         self.plan_area.set_sensitive(True)
+        self.update_editor()
+        if self.reload_required:
+            self.reload_control()
 
     def deleted(self, game):
         if self.game and self.game.id == game.id:
+            self.reload_required = False
             self.reset_work()
             self.game = self.base_files = None
             self.update_project()
         self.refresh_choices(focus='next', deleted=game.id)
 
-    def idea(self, question):
+    def idea(self, question, *, from_choice=False):
         conv = self.conversation
         if (self.opening or self.building or self.candidate or conv.busy or conv.closed
                 or (self.game and self.window.game_busy(self.game.id))):
@@ -254,7 +275,7 @@ class Create:
             conv.status.set_label('Please leave out personal details and ask a trusted adult about sensitive topics.')
             return
         prefs = self.planner_prefs or self.window.preferences
-        if not self.window.preferences.authorized(prefs.planner):
+        if not prefs.planner or self.window.preferences.planner != prefs.planner:
             conv.status.set_label('Choose a Game planner model in Parent settings to send your idea. You can still play offline.')
             return
         self.planner_prefs = prefs
@@ -267,7 +288,11 @@ class Create:
                 proposal['plan'] = Plan(**args)
                 return 'Plan offered for the child’s review. You cannot approve it.'
             if name == 'offer_choices':
-                proposal['choices'] = tuple(plain(args[field], 70, 'choice') for field in ('first', 'second'))
+                proposal.pop('choices', None)
+                labels = tuple(plain(args[field], 70, 'choice') for field in ('first', 'second'))
+                if len({' '.join(label.casefold().split()) for label in labels}) != 2:
+                    raise ValueError('Offer two different choices.')
+                proposal['choices'] = labels
                 return 'Choices offered; the child can also type their own.'
             raise ValueError('Planning cannot edit files.')
 
@@ -287,58 +312,91 @@ class Create:
                 self.plan_area.set_sensitive(True)
                 if plan:
                     self.review()
+                elif self.reload_required:
+                    self.reload_control()
                 else:
                     clear(self.plan_area)
 
-            conv.render(turn, answer, on_ready=ready, choices=() if plan else proposal.get('choices', ()),
-                        status='Read the plan or tell Pi what to change.' if plan else 'Choose an idea or write your own answer.')
+            choices = () if plan else proposal.get('choices', ())
+            conv.render(turn, answer, on_ready=ready, choices=choices,
+                        status='Read the plan or tell Pi what to change.' if plan else '',
+                        unchecked_note='' if plan or choices else 'Type your answer and press Send')
 
-        turn = conv.start(question, on_failure=lambda _: self.plan_area.set_sensitive(True))
+        turn = conv.start(question, from_choice=from_choice, on_failure=lambda _: self.plan_area.set_sensitive(True))
+        self.update_editor()
         conv.launch(turn, 'create-planner', prefs.planner, prefs.age, prompt, tool, done,
                     thinking=prefs.planner_thinking)
 
     def review(self):
+        if self.reload_required:
+            self.reload_control()
+            return
         clear(self.plan_area)
         panel = vbox(8)
         panel.add_css_class('game-card')
         panel.append(text('The plan', 'title-3'))
         panel.append(text(self.plan.text()))
         actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, halign=Gtk.Align.START)
-        flow_add(actions, button('Make this game', self.make, suggest=True))
+        flow_add(actions, button('Make this game', lambda b: self.make() if b.is_ancestor(self.plan_area) else None,
+                                 suggest=True))
         panel.append(actions)
         self.plan_area.append(panel)
 
-    def make(self, *_):
+    def make(self):
         conv = self.conversation
-        if not self.plan or self.building or self.staging or self.candidate or conv.busy or conv.closed or self.opening:
+        if not self.plan or conv.busy or conv.locked:
             return
         if conv.entry.get_text().strip():
             conv.status.set_label('Send your plan change or clear the draft before making the game.')
             return
-        prefs = self.window.preferences
-        if not prefs.authorized(prefs.builder):
-            conv.status.set_label('Choose an eligible Game builder model in Parent settings before building.')
+        self._build(self.plan)
+
+    def make_change(self, control):
+        conv = self.conversation
+        if (control is not conv.direct_button or not control.get_mapped() or not control.is_sensitive()
+                or not self.game or not self.game.kept or self.planner_prefs or self.plan or conv.displayed):
             return
-        selected, plan = self.game, self.plan
+        instruction = conv.entry.get_text().strip()
+        if sensitive(instruction):
+            conv.status.set_label('Please leave out personal details and ask a trusted adult about sensitive topics.')
+            return
+        self._build(DirectChange(instruction))
+
+    def _build(self, request):
+        conv = self.conversation
+        if (self.building or self.staging or self.candidate or conv.busy or conv.locked or conv.closed or self.opening
+                or self.window.player or self.window.launching or self.window.closing):
+            return
+        if self.reload_required:
+            conv.status.set_label('Reload the game files before building again.')
+            return
+        prefs = self.window.preferences
+        if not prefs.builder:
+            conv.status.set_label('Choose a Game builder model in Parent settings before building.')
+            return
+        selected = self.game
+        direct = isinstance(request, DirectChange)
+        if direct and (not selected or not selected.kept):
+            return
         base = self.base_files if selected else BLANK
         if base is None:
-            conv.status.set_label('Check the game in Files, then reload it before building.')
             self.reload_control()
+            conv.status.set_label('Check the game in Files, then reload it before building.')
             return
         if selected:
             if not self.window.begin_game(selected.id):
                 conv.status.set_label('This game is busy. Try again when it is ready.')
                 return
             self.build_project = selected.id
-        self.building = self.staging = True  # synchronous gate against double activation
+        self.building = self.staging = True  # Synchronous gate, including during background reads.
         generation = self.generation
         clear(self.plan_area)
-        self.plan_area.append(text(plan.text()))
+        if not direct:
+            self.plan_area.append(text(request.text()))
         conv.close_run()
         conv.show_terminal_placeholder()
         conv.terminal = None
         conv.locked = True
-        conflict = False
 
         def failed(_):
             conv.close_run()
@@ -346,35 +404,47 @@ class Create:
             self.approval = None
             conv.locked = False
             self.release_build()
-            if conflict:
+            if direct:
+                conv.entry.set_text(request.instruction)
+            if self.reload_required:
                 self.reload_control()
-            else:
+            elif not direct:
                 self.review()
 
         turn = conv.start(on_failure=failed, status='Checking files…')
+        if direct:
+            conv.entry.set_text('')
 
         def prepare():
-            game = selected or self.catalog.create(plan.title)
-            approved = Approval.bind(game, base, prefs.builder, plan)
+            game = selected or self.catalog.create(request.title)
+            approval = Approval.bind(game, base, prefs.builder, request)
             try:
-                return game, approved, self.catalog.base(approved), None
+                return game, approval, self.catalog.base(approval), None
             except (ValueError, OSError) as exc:
-                return game, approved, None, exc
+                return game, approval, None, exc
+
+        def authorized():
+            current = self.window.preferences
+            return (not self.window.closing and current.builder == prefs.builder
+                    and current.builder_thinking == prefs.builder_thinking)
 
         def staged(value, error):
-            nonlocal conflict
             self.staging = False
             if value and not selected and generation == self.generation and not self.window.closing:
                 self.game, self.base_files = value[0], dict(BLANK)
                 self.update_project()
                 self.refresh_choices()
-            if turn is not conv.active:
-                self.release_build()  # Stop/switch invalidated the turn while disk work was pending.
+            if turn is not conv.active or generation != self.generation or self.window.closing:
+                self.release_build()
                 return
             game, approval, files, failure = value if value else (None, None, None, error)
             if failure:
-                conflict = game is not None
+                self.reload_required = isinstance(failure, (StaleBase, FileNotFoundError))
                 conv.fail(turn, 'unavailable', str(failure))
+                return
+            changed_builder = 'The Game builder selection changed. Check Parent settings and try again.'
+            if not authorized():
+                conv.fail(turn, 'unavailable', changed_builder)
                 return
             if not selected:
                 if not self.window.begin_game(game.id):
@@ -382,80 +452,124 @@ class Create:
                     return
                 self.build_project = game.id
             self.approval = approval
-            broker = FileBroker(files)
+            broker = FileBroker(files, card=dict(approval.card) if direct else None)
 
             def done(turn, answer):
+                if turn is not conv.active or self.window.closing:
+                    return
                 conv.close_run()
-                if not broker.submitted:
+                if not broker.candidate:
                     conv.fail(turn, 'failed', 'This build was not submitted for preview. Nothing was changed.')
                     return
 
                 def ready():
                     self.building = False
                     self.release_build()
-                    self.candidate = dict(broker.files)
+                    self.candidate = broker.candidate
                     self.preview_controls()
 
                 conv.render(turn, answer, on_ready=ready, status='Ready to try · Not agent tested')
 
-            conv.launch(turn, 'create-worker', approval.model, prefs.age, approval.plan.text(), broker.call, done,
-                        thinking=prefs.builder_thinking)
+            conv.launch(turn, 'create-worker', approval.model, prefs.age, approval.request.text(), broker.call, done,
+                        tools=worker_tools(direct=direct), thinking=prefs.builder_thinking,
+                        authorize=authorized, unauthorized=changed_builder)
 
         background(prepare, staged)
 
     def reload_control(self):
         if self.game:
+            self.reload_required = True
             clear(self.plan_area)
             self.plan_area.append(button('Reload game files', lambda _: self.select(self.game, reload=True)))
 
     def preview_controls(self):
         clear(self.plan_area)
-        self.plan_area.append(text(self.approval.plan.text()))
+        request = self.approval.request
+        candidate = self.candidate
+        direct = isinstance(request, DirectChange)
+        if direct:
+            if candidate.card_changes:
+                self.plan_area.append(text('Changes to the Play card', 'heading'))
+                for field, value in candidate.card_changes.items():
+                    line = text(f'{field.capitalize()}: {value}')
+                    line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                    self.plan_area.append(line)
+            else:
+                self.plan_area.append(text('No Play card changes.', 'dim-label'))
+        else:
+            self.plan_area.append(text(request.text()))
         buttons = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5)
-        preview = button('Try it', self.try_it, suggest=not self.tried)
-        save = button('Save game', self.keep, suggest=self.tried)
-        save.set_sensitive(self.tried)
-        flow_add(buttons, preview)
-        flow_add(buttons, save)
-        flow_add(buttons, button('Change the plan', lambda _: self.revise()))
+
+        def for_preview(action):
+            def activate(control):
+                if candidate is self.candidate and control.is_ancestor(buttons) and buttons.is_ancestor(self.plan_area):
+                    action(control)
+            return activate
+
+        self.try_button = button('Try it', for_preview(self.try_it), suggest=not self.tried)
+        self.save_button = button('Save game', for_preview(self.keep), suggest=self.tried)
+        self.save_button.set_sensitive(self.tried)
+        flow_add(buttons, self.try_button)
+        flow_add(buttons, self.save_button)
+        flow_add(buttons, button('Edit this change' if direct else 'Change the plan', for_preview(self.revise)))
         self.plan_area.append(buttons)
 
     def try_it(self, focus):
-        if not self.candidate or not self.approval or self.building:
+        if not self.candidate or not self.approval or self.building or self.window.player or self.window.launching:
             return
         key = self.approval.project
         if not self.window.begin_game(key):
             return
-        generation = self.generation
+        candidate = self.candidate
+        self.tried = False
+        self.save_button.set_sensitive(False)
 
         def finished(code):
             self.window.end_game(key)
-            if generation == self.generation and self.candidate is not None:
+            if candidate is self.candidate:
                 self.tried = code == 0
                 self.preview_controls()
-                self.plan_area.get_last_child().get_child_at_index(0).get_child().grab_focus()
-                self.conversation.status.set_label('Manual try complete. Save it if you like it, or change the plan.'
+                self.try_button.grab_focus()
+                self.conversation.status.set_label('Manual try complete. Save it if you like it.'
                                                    if self.tried else 'The preview did not finish. Nothing was saved.')
 
-        if not self.window.launch_player(dict(self.candidate), self.approval.plan.title, focus, finished):
-            self.window.end_game(key)
+        title = (self.approval.request.title if isinstance(self.approval.request, Plan)
+                 else candidate.card_changes.get('title', dict(self.approval.card)['title']))
+        if not self.window.launch_player(dict(candidate.files), title, focus, finished):
+            finished(-1)
 
-    def revise(self):
+    def revise(self, *_):
+        if not self.candidate or self.building or self.window.player or self.window.launching:
+            return
+        candidate = self.candidate
+        request = self.approval.request
+        direct = isinstance(request, DirectChange)
+
         def proceed():
+            if candidate is not self.candidate or self.building or self.window.player or self.window.launching or self.window.closing:
+                return
+            self.discard_preview(request)
+            self.conversation.entry.grab_focus()
+
+        label = 'Edit this change' if direct else 'Change the plan'
+        ask(self.window, f'{label}?', 'The current preview will be cleared. Your saved game stays safe.', label, proceed)
+
+    def discard_preview(self, request):
+        if isinstance(request, DirectChange):
+            self.reset_work()
+            self.conversation.entry.set_text(request.instruction)
+        else:
             self.candidate = self.approval = None
             self.tried = False
             self.conversation.locked = False
             self.conversation.update()
             self.review()
-            self.conversation.entry.grab_focus()
-
-        ask(self.window, 'Change the plan?', 'The current preview will be cleared. Your saved game stays safe.',
-            'Change plan', proceed)
 
     def keep(self, *_):
-        if not self.candidate or not self.approval or not self.tried or self.building or self.window.player:
+        if (not self.candidate or not self.approval or not self.tried or self.building or self.window.player
+                or self.window.launching or self.window.closing):
             return
-        approval, files = self.approval, self.candidate
+        approval, candidate = self.approval, self.candidate
         if not self.window.begin_game(approval.project):
             return
         self.building = self.publishing = True
@@ -468,18 +582,22 @@ class Create:
                 return
             self.details.set_sensitive(True)
             if error:
-                self.preview_controls()
+                if isinstance(error, (StaleBase, FileNotFoundError)):
+                    self.reload_required = True
+                    self.discard_preview(approval.request)
+                else:
+                    self.preview_controls()
                 self.conversation.status.set_label(f'Could not save this game: {error}')
                 return
             self.reset_work()
-            self.game, self.base_files = game, dict(files)
+            self.game, self.base_files = game, dict(candidate.files)
             self.update_project()
             self.conversation.status.set_label('Saved! Find this game in Play.')
             self.window.play.refresh_if_loaded()
             self.refresh_choices()
             self.plan_area.append(button('Go to Play', lambda _: self.window.stack.set_visible_child_name('play'), suggest=True))
 
-        background(lambda: self.catalog.keep(approval, files), kept)
+        background(lambda: self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes), kept)
 
     def files(self):
         selected = self.game

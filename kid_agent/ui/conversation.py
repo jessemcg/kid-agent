@@ -104,10 +104,11 @@ class Presentation:
 
 class Conversation:
     def __init__(self, window, submit, reset, *, initial, followup, reset_label,
-                 page_title, composer_heading=None, context=None, explore=False):
+                 page_title, composer_heading=None, context=None, explore=False, direct_submit=None):
         self.window, self.submit_callback, self.reset_callback = window, submit, reset
         self.initial, self.followup = initial, followup
         self.explore, self.compact, self.read_position = explore, False, 0
+        self.saved_edit = self.guided_edit = self.narrow_composer = False
         box = self.box = vbox(7)
         self.widget = conversation_layout(box, has_page_title=True)
         box.append(page_title)
@@ -169,7 +170,8 @@ class Conversation:
         self.answer_area.append(self.picture_area)
         self.reading.append(self.answer_area)
         self.choices = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5,
-                                   min_children_per_line=1, max_children_per_line=3)
+                                   min_children_per_line=1, max_children_per_line=3, halign=Gtk.Align.START,
+                                   css_classes=['question-choices'])
         self.choice_labels = ()
         if explore:
             self.explore_group = self.composer_group
@@ -179,15 +181,18 @@ class Conversation:
             self.finding.set_accessible_role(Gtk.AccessibleRole.STATUS)
             self.finding.set_visible(False)
             self.explore_group.append(self.finding)
-            self.choices.set_halign(Gtk.Align.START)
-            self.choices.add_css_class('explore-choices')
             self.explore_group.append(self.choices)
             self.explore_shortcut = button('↑ Explore next', self._return_to_choices)
             self.explore_shortcut.set_halign(Gtk.Align.START)
             self.explore_shortcut.set_visible(False)
             self.reading.append(self.explore_shortcut)
         else:
-            self.reading.append(self.choices)
+            self.choice_group = vbox(5)
+            self.choice_heading = text('Pick one', 'heading')
+            self.choice_heading.set_accessible_role(Gtk.AccessibleRole.HEADING)
+            self.choice_group.append(self.choice_heading)
+            self.choice_group.append(self.choices)
+            self.reading.append(self.choice_group)
         if context:
             self.reading.append(context)
         self.answer_scroll = scrolled(Gtk.Viewport(child=self.reading, scroll_to_focus=True))
@@ -218,8 +223,8 @@ class Conversation:
         self.tabs.set_hexpand(True)
         self.composer = Gtk.Box(spacing=6)
         self.composer.append(self.entry)
-        self.composer.append(self.send_button)
         if explore:
+            self.composer.append(self.send_button)
             self.reset_button.set_tooltip_text('Clear this chat and get new questions.')
             self.reset_button.get_child().set_wrap(False)
             actions = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.BOTH)
@@ -229,6 +234,14 @@ class Conversation:
             self.tab_row.append(self.reset_button)
             self.stop_button = None
         else:
+            self.action_row = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=4,
+                                          max_children_per_line=2, halign=Gtk.Align.START, valign=Gtk.Align.CENTER,
+                                          css_classes=['create-actions'])
+            flow_add(self.action_row, self.send_button)
+            self.direct_button = button('Make this change', direct_submit, suggest=False)
+            flow_add(self.action_row, self.direct_button)
+            self.direct_button.bind_property('visible', self.direct_button.get_parent(), 'visible')
+            self.composer.append(self.action_row)
             self.composer_group.append(composer_heading)
             self.stop_button = button('Stop', self.stop)
             self.status.set_hexpand(True)
@@ -275,7 +288,10 @@ class Conversation:
     def narrow(self, value):
         self.narrow_picture = value
         self.answer_area.set_orientation(Gtk.Orientation.VERTICAL if value else Gtk.Orientation.HORIZONTAL)
+        self.narrow_composer = value
         self._picture_layout()
+        if not self.explore:
+            self._create_actions()
 
     def _picture_layout(self):
         has_picture = self.picture_area.get_first_child() is not None
@@ -319,11 +335,11 @@ class Conversation:
 
     def update(self):
         can_edit = not (self.busy or self.locked or self.closed)
-        self.send_button.set_label(self.followup if self.displayed else self.initial)
         self.entry.set_sensitive(can_edit)
         self.send_button.set_sensitive(can_edit)
         self.choices.set_sensitive(can_edit)
         if self.explore:
+            self.send_button.set_label(self.followup if self.displayed else self.initial)
             self.explore_heading.set_label('Explore next' if self.displayed else 'Pick a question')
             self.explore_shortcut.set_visible(bool(self.compact and self.displayed and self.choice_labels))
         else:
@@ -332,10 +348,21 @@ class Conversation:
         self.spinner.set_visible(self.busy)
         self.spinner.set_spinning(self.busy)
 
+    def set_saved_edit(self, *, saved, guided):
+        self.saved_edit, self.guided_edit = saved, guided
+        self.update()
+
     def _create_actions(self):
+        offer_direct = self.saved_edit and not self.guided_edit
+        send_label = self.followup if self.displayed else self.initial
+        self.send_button.set_label('Plan it' if offer_direct else send_label)
+        self.direct_button.set_visible(offer_direct and not self.locked)
+        self.direct_button.set_sensitive(self.send_button.get_sensitive() and bool(self.entry.get_text().strip()))
+        self.composer.set_orientation(Gtk.Orientation.VERTICAL if self.narrow_composer and offer_direct
+                                      else Gtk.Orientation.HORIZONTAL)
         self.stop_button.set_visible(self.busy)
         self.stop_button.set_sensitive(self.busy and not self.stop_requested)
-        self.reset_button.set_visible(bool(self.entry.get_text() or self.busy or self.displayed))
+        self.reset_button.set_visible(bool(self.entry.get_text() or self.busy or self.displayed or self.guided_edit))
 
     def send(self, *_):
         if not self.send_button.get_sensitive():
@@ -349,22 +376,21 @@ class Conversation:
         clear(self.choices)
         for label in self.choice_labels:
             def choose(control, selected=label):
-                if self.explore:
-                    if control.is_ancestor(self.choices):
-                        self.submit_callback(selected, from_choice=True)
-                else:
-                    self.entry.set_text(selected)
-                    self.send()
+                if control.is_sensitive() and control.is_ancestor(self.choices):
+                    self.submit_callback(selected, from_choice=True)
             option = button(label, choose)
-            if self.explore:
-                option.set_halign(Gtk.Align.START)
-                option.add_css_class('question-pill')
-                option.get_child().set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                option.get_child().set_natural_wrap_mode(Gtk.NaturalWrapMode.NONE)
-                option.get_child().set_max_width_chars(72)
-                option.get_child().set_justify(Gtk.Justification.LEFT)
+            option.set_halign(Gtk.Align.START)
+            option.add_css_class('question-pill')
+            caption = option.get_child()
+            caption.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            caption.set_natural_wrap_mode(Gtk.NaturalWrapMode.NONE)
+            caption.set_max_width_chars(72)
+            caption.set_justify(Gtk.Justification.LEFT)
             flow_add(self.choices, option)
         self.choices.set_visible(bool(self.choice_labels))
+        if not self.explore:
+            self.choice_group.set_visible(bool(self.choice_labels))
+            self.choice_heading.set_visible(bool(self.choice_labels))
 
     def request_reset(self, *_):
         self.reset_callback()
@@ -378,7 +404,7 @@ class Conversation:
         self.status.set_label(status or ('Pi is working…' if self.ready else 'Starting Pi…'))
         if self.stop_button:
             focus = self.window.get_focus()
-            if focus and focus.is_ancestor(self.composer_group):
+            if focus and (focus.is_ancestor(self.composer_group) or focus.is_ancestor(self.choices)):
                 self.stop_button.set_visible(True)
                 self.stop_button.set_sensitive(True)
                 self.stop_button.grab_focus()
@@ -582,10 +608,11 @@ class Conversation:
         label.set_max_width_chars(1)
         return label
 
-    def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, thinking='off', authorize=None):
+    def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, tools=None,
+               thinking='off', authorize=None, unauthorized='Choose a Tutor model in Parent settings to ask questions.'):
         if presentation is None or presentation is not self.active:
             return
-        self.pending = (prompt, done, tool, authorize)
+        self.pending = (prompt, done, tool, authorize, unauthorized)
         if self.ready:
             self._dispatch()
             return
@@ -603,7 +630,7 @@ class Conversation:
                 return
             self.bridge = bridge
             self._terminal_start(stamp, bridge)
-        background(lambda: Bridge(role, model, age, tool, event, source=source, thinking=thinking), prepared)
+        background(lambda: Bridge(role, model, age, tool, event, source=source, tools=tools, thinking=thinking), prepared)
 
     def _terminal_start(self, stamp, bridge):
         clear(self.terminal_area)
@@ -664,11 +691,11 @@ class Conversation:
     def _dispatch(self):
         if not self.pending:
             return
-        prompt, done, tool, authorize = self.pending
+        prompt, done, tool, authorize, unauthorized = self.pending
         self.pending = None
         if authorize is not None and not authorize():
             self.close_run()
-            self.fail(self.active, 'unavailable', 'Choose a Tutor model in Parent settings to ask questions.')
+            self.fail(self.active, 'unavailable', unauthorized)
             return
         self.turn += 1
         request = uuid4().hex
