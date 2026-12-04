@@ -138,6 +138,30 @@ ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
             self.install.update('update')
         self.assertEqual(self.launch(), 'release one')
 
+    def test_archive_limit_does_not_replace_selected_release_or_touch_private_data(self):
+        self.assertEqual(cli.ARCHIVE_LIMIT, 96 * 1024 * 1024)
+        self.install.initial()
+        self.version('new release')
+        with (self.src / 'payload.bin').open('wb') as stream:
+            stream.truncate(768 * 1024)
+        second = self.commit('large fixture')
+        receipt = self.install.receipt.read_bytes()
+        with patch.object(cli, 'ARCHIVE_LIMIT', 512 * 1024):
+            with self.assertRaisesRegex(ValueError, 'Release archive too large'):
+                self.install.update('update')
+        self.assertEqual(self.install.receipt.read_bytes(), receipt)
+        self.assertEqual(set(p.name for p in self.install.releases.iterdir()), {self.first})
+        self.assertEqual(self.launch(), 'release one')
+        with patch.object(cli, 'ARCHIVE_LIMIT', 2 * 1024 * 1024):
+            self.install.update('update')
+        self.assertEqual(self.install.load()['current'], second)
+        self.assertEqual(self.launch(), 'new release')
+        self.install.update('rollback')
+        self.assertEqual(self.launch(), 'release one')
+        self.install.update('uninstall')
+        for path, data in self.sensitive.items():
+            self.assertEqual(path.read_bytes(), data)
+
     def test_never_adopt_existing_launcher(self):
         p = self.install.external_paths()[0]
         p.parent.mkdir(parents=True)

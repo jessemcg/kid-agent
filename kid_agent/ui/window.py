@@ -125,7 +125,10 @@ class Window(Adw.ApplicationWindow):
         self.create.layout(narrow=current in (narrow, tight), compact=current is not None)
 
     def _view_changed(self, *_):
-        if self.stack.get_visible_child_name() == 'play' and not self.play.generation:
+        view = self.stack.get_visible_child_name()
+        if view != 'learn':
+            self.learn.leave()
+        if view == 'play' and not self.play.generation:
             self.play.refresh()
 
     def set_preferences(self, value):

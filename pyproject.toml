@@ -5,7 +5,11 @@ description = "Learn, play, and make your own games on GNOME"
 requires-python = ">=3.13,<3.14"
 readme = "README.md"
 license = "GPL-3.0-only"
-dependencies = ["PyGObject==3.54.5", "markdown-it-py==4.0.0"]
+dependencies = [
+    "PyGObject==3.54.5",
+    "markdown-it-py==4.0.0",
+    "ptts==0.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+]
 
 [project.scripts]
 kid-agent = "kid_agent.__main__:main"
@@ -17,6 +21,7 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 constraint-dependencies = ["pycairo==1.29.1"]
+no-build-package = ["ptts"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["kid_agent"]

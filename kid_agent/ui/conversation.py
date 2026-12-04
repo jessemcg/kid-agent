@@ -6,7 +6,7 @@ import signal
 from typing import Callable
 from uuid import uuid4
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Vte
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
 from .common import background, button, clear, conversation_layout, flow_add, pill, pill_flow, scrolled, text, vbox
@@ -135,8 +135,10 @@ class Presentation:
 
 class Conversation:
     def __init__(self, window, submit, reset, *, initial, followup, reset_label,
-                 page_title, composer_heading=None, context=None, explore=False, direct_submit=None):
+                 page_title, composer_heading=None, context=None, explore=False, direct_submit=None,
+                 answer_action=None):
         self.window, self.submit_callback, self.reset_callback = window, submit, reset
+        self.answer_action = answer_action
         self.initial, self.followup = initial, followup
         self.explore, self.compact, self.read_position = explore, False, 0
         self.saved_edit = self.guided_edit = self.narrow_composer = False
@@ -159,6 +161,24 @@ class Conversation:
         self.card.add_css_class('conversation-card')
         self.card.set_valign(Gtk.Align.START)
         self.card.set_hexpand(True)
+        if answer_action is not None:
+            self.question = AnswerText()
+            self.question_header = Gtk.Overlay(visible=False, margin_bottom=8)
+            row = Gtk.Box()
+            row.append(self.question)
+            spacer = Gtk.Box(margin_start=6)
+            row.append(spacer)
+            # GTK measures the actual themed button. Reserve its width only in
+            # the question; the answer below can wrap across the entire card.
+            reserve = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+            reserve.add_widget(spacer)
+            reserve.add_widget(answer_action.button)
+            answer_action.button.bind_property('visible', spacer, 'visible', GObject.BindingFlags.SYNC_CREATE)
+            self.question_header.set_child(row)
+            self.question_header.add_overlay(answer_action.button)
+            self.question_header.set_measure_overlay(answer_action.button, True)
+            self.card.append(self.question_header)
+            self.card.append(answer_action.feedback)
         self.card.append(self.answer)
         self.answer_note = text('', 'dim-label')
         self.answer_note.set_visible(False)
@@ -230,6 +250,8 @@ class Conversation:
         self.terminal_area.add_css_class('conversation-card')
         self.terminal_area.set_overflow(Gtk.Overflow.HIDDEN)
         self.stack.add_titled(self.terminal_area, 'pi', 'Pi session')
+        if answer_action is not None:
+            self.stack.connect('notify::visible-child-name', self._answer_view_changed)
 
         status_row = Gtk.Box(spacing=6, accessible_role=Gtk.AccessibleRole.STATUS)
         self.spinner = Gtk.Spinner(valign=Gtk.Align.CENTER, visible=False)
@@ -297,6 +319,10 @@ class Conversation:
         self.set_choices(())
         self.clear_picture()
         self.update()
+
+    def _answer_view_changed(self, *_):
+        if self.stack.get_visible_child_name() != 'answer':
+            self.answer_action.invalidate()
 
     @property
     def busy(self):
@@ -367,6 +393,8 @@ class Conversation:
         self.entry.set_sensitive(can_edit)
         self.send_button.set_sensitive(can_edit)
         self.choices.set_sensitive(can_edit)
+        if self.answer_action is not None:
+            self.answer_action.set_available(can_edit and self.displayed is not None)
         if self.explore:
             self.send_button.set_label(self.followup if self.displayed else self.initial)
             self.explore_heading.set_label('Explore next' if self.displayed else 'Pick a question')
@@ -420,6 +448,8 @@ class Conversation:
         if self.busy or self.closed:
             return None
         self.active = Presentation(question, on_failure, from_choice)
+        if self.answer_action is not None:
+            self.answer_action.invalidate()
         self.stop_requested = False
         self.status.set_label(status or ('Pi is working…' if self.ready else 'Starting Pi…'))
         if self.stop_button:
@@ -467,7 +497,8 @@ class Conversation:
                 spans.pop()
             line, tags = spans[-1]
             spans[-1] = (line.rstrip(), tags)
-            return spans, labels
+            speech = self.answer_action.text_from_spans(spans) if self.answer_action is not None else ''
+            return spans, labels, speech
 
         def display(result, error):
             if turn is not self.active:
@@ -475,15 +506,16 @@ class Conversation:
             try:
                 if error:
                     raise error
-                spans, labels = result
-                buf = self._answer_buffer(turn.question, spans)
+                spans, labels, speech = result
+                buf = self._answer_buffer(turn.question if self.answer_action is None else None, spans)
             except Exception:
                 self.fail(turn, 'render')
                 return
             rows = sources() if callable(sources) else sources
             start_picture = picture_job(''.join(line for line, _ in spans)) if picture_job else None
             self._present(turn, buf, sources=rows, status=status, choices=labels, on_ready=on_ready,
-                          note='' if rows else unchecked_note, start_picture=start_picture)
+                          note='' if rows else unchecked_note, start_picture=start_picture,
+                          action_text=speech, show_question=bool(turn.question))
 
         background(prepare, display)
 
@@ -493,11 +525,16 @@ class Conversation:
             self._present(turn, self._answer_buffer(None, []), status=status, on_ready=on_ready, start_at=context)
 
     def _present(self, turn, buf, *, sources=(), status='', choices=(), on_ready=None, note='', start_picture=None,
-                 start_at=None):
+                 start_at=None, action_text='', show_question=False):
         self.answer.set_buffer(buf)
         self.answer.remove_css_class('dim-label')
         self.answer_area.set_visible(start_at is None)
         self.displayed, self.active = turn, None
+        if self.answer_action is not None:
+            header = [(turn.question, ('strong',))] if show_question else []
+            self.question.set_buffer(self._answer_buffer(None, header))
+            self.question_header.set_visible(show_question)
+            self.answer_action.bind(turn, action_text if show_question else '')
         self.set_choices(choices)
         self.reference_popover.popdown()
         self.clear_picture(reserve=start_picture is not None)
@@ -819,6 +856,10 @@ class Conversation:
 
     def _invalidate(self):
         self.active = self.displayed = None
+        if self.answer_action is not None:
+            self.answer_action.bind(None, '')
+            self.question.get_buffer().set_text('')
+            self.question_header.set_visible(False)
         self.close_run()
 
     def close(self):

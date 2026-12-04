@@ -44,6 +44,11 @@ def run():
                     dialog = window.dialog_settings
                     assert not dialog.model_section.get_expanded()
                     dialog.model_section.set_expanded(True)
+                    assert dialog.voice.get_selected() == 0
+                    options = dialog.voice.get_model()
+                    assert [options.get_string(i) for i in range(options.get_n_items())] == ['Zoey (female)', 'Easton (male)']
+                    dialog.voice.set_selected(1)
+                    assert window.preferences.learn_voice == 'zoey'
                     dialog.age.set_value(11)
                     assert not dialog.dialog.get_can_close()
                     assert not (temp / 'config/kid-agent/settings.json').exists()
@@ -69,7 +74,7 @@ def run():
                     assert not dialog.save_button.get_sensitive()
                     assert dialog.dialog.get_can_close() and dialog.dialog.close()
                     assert Preferences.load() == window.preferences == Preferences(
-                        age=11, tutor=MODEL, tutor_thinking='medium')
+                        age=11, tutor=MODEL, tutor_thinking='medium', learn_voice='easton')
                     stage = 2
                 elif stage == 2 and window.dialog_settings.closed:
                     window.settings()
@@ -88,6 +93,7 @@ def run():
                     dialog.save_button.emit('clicked')
                     saved = Preferences.load()
                     assert saved.age == 12 and saved.tutor == MODEL and saved.tutor_thinking == 'medium'
+                    assert saved.learn_voice == 'easton' and dialog.voice.get_selected() == 1
                     assert dialog.dialog.get_can_close()
                     assert not requests, 'Settings must not send prompts'
                     result = 0

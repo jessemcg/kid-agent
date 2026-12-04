@@ -23,7 +23,13 @@ retries it automatically.
   windows they scroll with the answer; **↑ Explore next** at the end takes you back
   to the first pill. **Start over**, beside the Answer and Pi session tabs, immediately
   clears the conversation and draft and gets new starter questions. Larger,
-  emoji-friendly answers keep citations out of the way. A small **References**
+  emoji-friendly answers keep citations out of the way. Tap **Read aloud** beside
+  a completed question to prepare the whole answer offline and hear it when ready.
+  Tap again while it is preparing or reading to cancel or stop. After it finishes,
+  tap to replay the same audio; leaving the answer clears that recording. Nothing
+  is read automatically. Change **Read-aloud voice** in **Parent settings → General**
+  and choose **Save** to use **Zoey (female)** (the default) or **Easton (male)**.
+  A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
   The Tutor consults one Wikipedia article for a straightforward
   question and can use up to three when a comparison or missing detail calls
@@ -77,6 +83,16 @@ Noto Color Emoji (for native GTK/Pango font fallback), GTK4 VTE 3.91, WebKitGTK 
 and GI development headers for the locked Python packages. PyGObject 3.54
 requires **girepository-2.0** (not only the old girepository-1.0). See
 [`scripts/install-bootstrap.sh`](scripts/install-bootstrap.sh) for package names.
+Read aloud uses Gradium's stock Phonon wheel on the CPU: Linux x86-64 needs an
+**x86-64-v3** processor (including AVX2, FMA and F16C); Linux ARM64 has its own
+wheel. An unsupported processor does not prevent using Learn, Create or Play.
+Sound requires GTK's GStreamer media backend and the base/good plugins (including
+WAV parsing and an audio sink). On Ubuntu use `gstreamer1.0-plugins-base` and
+`gstreamer1.0-plugins-good`, plus `libgtk-4-media-gstreamer` on 24.04 and 25.04;
+on Fedora use GTK 4 with `gstreamer1-plugins-base` and `gstreamer1-plugins-good`.
+GTK 4.22+ plays a memory stream directly; older supported GTK versions use an
+anonymous RAM descriptor instead. `kid-agent --check` verifies the installed
+speech bundle without synthesizing or opening an audio device.
 
 ```sh
 P="$HOME/Dropbox/MCGLAW/config_files/scripts/PROJECTS/UvEnvironments/project-env"
@@ -126,7 +142,14 @@ releases are receipt-bound, and the updater refuses local modifications instead
 of rewriting them. No automatic updates, no updates to Pi, no editable checkout
 or runtime imports of sibling apps. Maintainer releases must preserve the
 bootstrap driver's install/receipt contract; changing that contract requires a
-new installer. An uncatchable interruption can leave inactive staging content;
+new installer. **Upgrading from a standalone install that predates Read aloud:**
+its driver safely refuses the larger archive with `Release archive too large.`;
+the selected release, settings and games remain intact. Once the new release is
+published, close Kid Agent, run `~/.local/bin/kid-agent-update --uninstall` with
+its original XDG paths, then run the new bootstrap above. That route preserves
+settings and games while switching to the new driver's 96 MiB archive limit.
+Do not manually replace the installed driver or delete settings or games.
+An uncatchable interruption can leave inactive staging content;
 the dispatcher still launches the selected release and maintenance refuses to
 adopt unknown directories. Do not delete their parent directories as a repair.
 
@@ -233,4 +256,10 @@ previously made from Basic Pong or Basic Snake, are not replaced or migrated.
 Independent child creations do not receive this application's license. Bundled
 Three.js r187 is MIT-licensed; see its [license](kid_agent/resources/vendor/three-r187/LICENSE)
 and [provenance and hashes](kid_agent/resources/vendor/three-r187/UPSTREAM.txt).
+Bundled [Phonon 40M English](kid_agent/resources/vendor/phonon-40m-en/UPSTREAM.txt)
+model files by Gradium are **CC BY-NC 4.0** (noncommercial use only). The Gradium
+Zoey and Easton embeddings are **Apache-2.0**. The code license does not change.
+The local bundle needs no Hugging Face login or connection at runtime. A maintainer
+reproducing it needs approved access to the pinned 40M model and must keep any
+credentials outside the source and app. Check the model terms before any redistribution.
 Online Learn pictures may be copyrighted; see the credit and reuse terms in References.

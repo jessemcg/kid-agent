@@ -1,6 +1,7 @@
 from gi.repository import Adw, Gtk
 
 from ..agent.pi import PiError, models
+from ..learn.speech import VOICES
 from ..settings import Preferences, THINKING_LEVELS
 from .common import ask, background, button, section, text, vbox
 
@@ -51,6 +52,16 @@ class Settings:
         self.age.set_valign(Gtk.Align.CENTER)
         age.add_suffix(self.age)
         age.set_activatable_widget(self.age)
+
+        voice_row = Adw.ActionRow(title='Read-aloud voice')
+        self.voice = Gtk.DropDown.new_from_strings(['Zoey (female)', 'Easton (male)'])
+        self.voice.set_valign(Gtk.Align.CENTER)
+        self.voice.update_property([Gtk.AccessibleProperty.LABEL], ['Read-aloud voice'])
+        self.voice.set_selected(VOICES.index(self.old.learn_voice))
+        self.voice.connect('notify::selected', self.changed)
+        voice_row.add_suffix(self.voice)
+        voice_row.set_activatable_widget(self.voice)
+        general.add(voice_row)
 
         for field, title in self.MODEL_FIELDS.items():
             drop = Gtk.DropDown(enable_search=True, hexpand=True)
@@ -147,7 +158,8 @@ class Settings:
     def value(self):
         selections = {f: self.model_choice(f) for f in self.MODEL_FIELDS}
         efforts = {f'{f}_thinking': THINKING_LEVELS[effort.get_selected()] for f, (_, effort) in self.efforts.items()}
-        return Preferences(age=self.age.get_value_as_int(), **selections, **efforts)
+        return Preferences(age=self.age.get_value_as_int(), learn_voice=VOICES[self.voice.get_selected()],
+                           **selections, **efforts)
 
     def show_feedback(self, message):
         self.feedback.set_label(message)

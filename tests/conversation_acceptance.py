@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, sleep
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -23,7 +24,7 @@ from kid_agent.learn.pictures import Picture
 from kid_agent.learn.starter_catalog import BANK
 from kid_agent.learn.turn import UNCHECKED
 from tests.wiki_fixtures import ECLIPSE, PHASE, commons, pages, raster, wiki
-from kid_agent.ui import conversation as ui, learn as learn_ui
+from kid_agent.ui import conversation as ui, learn as learn_ui, read_aloud as speech_ui
 from kid_agent.ui.window import App, Window
 
 SAMPLE = 'Fixture thinking sample.'
@@ -37,8 +38,13 @@ LONG_ANSWER = '\n\n'.join(['A crescent is the part of the lit side we see. ' * 3
 
 
 def content(conv):
-    buf = conv.answer.get_buffer()
-    return buf.get_text(*buf.get_bounds(), False)
+    def visible_text(view):
+        buf = view.get_buffer()
+        return buf.get_text(*buf.get_bounds(), False)
+    body = visible_text(conv.answer)
+    if conv.answer_action and conv.question_header.get_visible():
+        return visible_text(conv.question) + '\n\n' + body
+    return body
 
 
 def descendants(widget):
@@ -109,6 +115,150 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(self.learn.stack.get_visible_child_name(), 'pi')
         self.assertTrue(self.learn.spinner.get_spinning())
         self.assertFalse(self.learn.entry.get_sensitive())
+
+    def test_read_aloud_lifecycle_and_late_results(self):
+        c, window = self.learn, self.window
+        c.stack.set_transition_duration(0)
+        window.stack.set_transition_duration(0)
+        control = c.answer_action
+        jobs, players = [], []
+        self.assertFalse(control.button.get_visible())  # starters
+        self.assertIsNone(window.create.conversation.answer_action)
+        c.show_local('Talk to a trusted adult.')
+        self.assertFalse(control.button.get_visible())
+        c.reset()
+        turn = c.start('Do not read this question')
+        c.fail(turn, 'failed')
+        self.assertFalse(control.button.get_visible())
+
+        def prepare(voice, text, cancel):
+            job = SimpleNamespace(voice=voice, text=text, cancel=cancel, release=Event(), error=None)
+            jobs.append(job)
+            if not job.release.wait(10):
+                raise TimeoutError
+            if job.error:
+                raise speech_ui.speech.SpeechError(job.error)
+            return bytes([len(jobs)])  # simulate even a cancelled worker producing a late WAV
+
+        def media(audio):
+            # Test GTK-facing callbacks with an inert Player; the actual backend
+            # is exercised separately by tests.speech_acceptance.
+            class Fixture:
+                playing, ended, error = False, False, None
+                def __init__(self):
+                    self.audio, self.signals = audio, {}
+                def play(self): self.playing = True
+                def pause(self): self.playing = False
+                def clear(self): assert not self.playing and not self.signals
+                def get_error(self): return self.error
+                def get_ended(self): return self.ended
+                def connect(self, name, callback, key):
+                    self.signals[name] = (callback, key)
+                    return name
+                def disconnect(self, name): del self.signals[name]
+                def notify(self, name):
+                    callback, key = self.signals[f'notify::{name}']
+                    callback(self, None, key)
+            players.append(Fixture())
+            return players[-1], None
+
+        self.scope.enter_context(patch.object(speech_ui.speech, 'prepare', prepare))
+        self.scope.enter_context(patch.object(speech_ui, 'player_for', media))
+        self.scope.callback(lambda: [job.release.set() for job in jobs])
+
+        def completed():
+            turn = c.start('Do not read this question')
+            c.render(turn, '# 🌙 Moon phases\n\nA cycle takes **29.5 days** [1].',
+                     choices=('What about an eclipse?',))
+            self.wait(control.button.get_mapped)
+            return turn
+
+        def tap():
+            control.button.emit('clicked')
+
+        def start_job():
+            count = len(jobs)
+            tap()
+            self.wait(lambda: len(jobs) == count + 1)
+            self.assertTrue(control.spinner.get_spinning())
+            return jobs[-1]
+
+        displayed = completed()
+        self.assertFalse(jobs or players)
+        first = start_job()
+        self.assertEqual((first.voice, first.text), ('zoey', 'Moon phases\nA cycle takes 29.5 days.'))
+        tap()
+        tap()  # no new child until the cancelled one is reaped
+        self.assertTrue(first.cancel.is_set())
+        self.assertFalse(control.button.get_sensitive())
+        first.release.set()
+        self.wait(control.button.get_sensitive)
+        self.assertFalse(players)
+
+        for failure in (speech_ui.speech.MISSING, speech_ui.speech.UNSUPPORTED, speech_ui.speech.TIMEOUT):
+            job = start_job()
+            job.error = failure
+            job.release.set()
+            self.wait(lambda: control.job is None)
+            self.assertEqual(control.feedback.get_label(), failure)
+            self.assertIn('29.5 days', content(c))
+            self.assertFalse(players)
+        start_job().release.set()
+        self.wait(lambda: players and players[-1].playing)
+        players[-1].ended = True
+        players[-1].notify('ended')
+        self.wait(lambda: control.player is None)
+        tap()
+        self.assertIs(players[0].audio, players[1].audio)
+        self.assertEqual(len(jobs), 5)
+        tap()
+        self.assertFalse(players[-1].playing)
+        tap()
+        players[-1].error = RuntimeError('Audio device failed')
+        players[-1].notify('error')
+        self.wait(lambda: control.feedback.get_label() == speech_ui.NO_PLAYBACK)
+        tap()
+        c.stack.set_visible_child_name('pi')
+        self.assertFalse(players[-1].playing)
+        self.assertIsNone(control.audio)
+        c.stack.set_visible_child_name('answer')
+        self.wait(control.button.get_mapped)
+
+        for destination in ('followup', 'pi', 'create', 'play', 'voice', 'reset', 'close'):
+            with self.subTest(destination=destination):
+                job = start_job()
+                played = len(players)
+                if destination == 'followup':
+                    failed = c.start('A failed follow-up')
+                    self.assertFalse(control.button.get_visible())
+                    c.fail(failed, 'failed')
+                    self.assertIs(c.displayed, displayed)
+                elif destination == 'pi':
+                    c.stack.set_visible_child_name('pi')
+                    self.assertFalse(control.button.get_mapped())
+                    c.stack.set_visible_child_name('answer')
+                elif destination in ('create', 'play'):
+                    window.stack.set_visible_child_name(destination)
+                    window.stack.set_visible_child_name('learn')
+                elif destination == 'voice':
+                    from dataclasses import replace
+                    window.set_preferences(replace(window.preferences, learn_voice='easton'))
+                    self.assertIs(c.displayed, displayed)
+                elif destination == 'reset':
+                    self.assertEqual(job.voice, 'easton')
+                    window.learn.reset()
+                    self.assertFalse(control.button.get_visible())
+                else:
+                    window.quit()
+                    self.assertFalse(control.button.get_visible())
+                self.assertTrue(job.cancel.is_set())
+                job.release.set()
+                self.wait(lambda: control.job is None)
+                self.assertEqual(len(players), played)
+                if destination == 'reset':
+                    completed()
+                elif destination != 'close':
+                    self.wait(control.button.get_mapped)
 
     def test_real_pi_reasoning_latest_answer_and_late_photo(self):
         def reply(body, seq):

@@ -3,10 +3,10 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
-import io
 import os
 from pathlib import Path, PurePosixPath
 import re
+import select
 import shutil
 import signal
 import stat
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from time import monotonic
 
 from ..paths import APP_ID, atomic, encode, manifest, private_dir, sync_dir, xdg
 
@@ -23,6 +24,8 @@ HASH = re.compile(r'[a-f0-9]{40}\Z')
 DIGEST = re.compile(r'[a-f0-9]{64}\Z')
 SAFE = re.compile(r'[a-zA-Z0-9_.-]+\Z')
 DRIVER = ('__init__.py', 'paths.py', 'maintenance/__init__.py', 'maintenance/cli.py')
+ARCHIVE_LIMIT = 96 * 1024 * 1024
+ARCHIVE_CHUNK = 1024 * 1024
 
 
 def environment():
@@ -34,6 +37,60 @@ def environment():
 def cmd(*args, cwd=None, env=None, capture=False, timeout=90):
     return subprocess.run(args, cwd=cwd, env=env or environment(), check=True,
                           stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
+
+
+def spool_archive(cache, rev, packed, *, timeout=90):
+    """Cap Git's total tar bytes and deadline before extracting any member."""
+    args = ['git', '--git-dir', str(cache), 'archive', '--format=tar', rev]
+    deadline = monotonic() + timeout
+    size = 0
+    with subprocess.Popen(args, env=environment(), stdout=subprocess.PIPE) as process:
+        try:
+            pipe = process.stdout.fileno()
+            while True:
+                remaining = deadline - monotonic()
+                if remaining <= 0 or not select.select([pipe], [], [], remaining)[0]:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                block = os.read(pipe, min(ARCHIVE_CHUNK, ARCHIVE_LIMIT + 1 - size))
+                if not block:
+                    break
+                size += len(block)
+                if size > ARCHIVE_LIMIT:
+                    raise ValueError('Release archive too large.')
+                packed.write(block)
+            code = process.wait(timeout=max(0, deadline - monotonic()))
+            if code:
+                raise subprocess.CalledProcessError(code, args)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    packed.seek(0)
+
+
+def extract_archive(packed, target):
+    size = packed.seek(0, os.SEEK_END)
+    packed.seek(0)
+    with tarfile.open(fileobj=packed, mode='r:') as tar:
+        names = set()
+        for member in tar:
+            parts = PurePosixPath(member.name).parts
+            if (not parts or member.name != '/'.join(parts)
+                    or any(not SAFE.fullmatch(p) or p in ('.', '..', '.git', '.venv', '__pycache__') for p in parts)
+                    or member.name in names or member.type not in (tarfile.DIRTYPE, tarfile.REGTYPE, tarfile.AREGTYPE)
+                    or member.issparse() or len(names) > 2000):
+                raise ValueError('Unexpected release archive member.')
+            names.add(member.name)
+            p = target.joinpath(*parts)
+            if member.isdir():
+                p.mkdir(mode=0o700)
+            else:
+                if member.size < 0 or member.offset_data + member.size > size:
+                    raise ValueError('Invalid release archive member size.')
+                with tar.extractfile(member) as stream, p.open('xb') as dest:
+                    shutil.copyfileobj(stream, dest, ARCHIVE_CHUNK)
+                    os.fchmod(dest.fileno(), 0o755 if member.mode & 0o111 else 0o644)
+                    dest.flush()
+                    os.fsync(dest.fileno())
 
 
 def file_digest(p):
@@ -155,26 +212,9 @@ class Install:
         tmp = Path(tempfile.mkdtemp(prefix='.stage-', dir=self.releases))
         new_runtime = created_release = None
         try:
-            packed = self.git('archive', '--format=tar', rev, capture=True)
-            if len(packed) > 40 * 1024 * 1024:
-                raise ValueError('Release archive too large.')
-            with tarfile.open(fileobj=io.BytesIO(packed), mode='r:') as tar:
-                names = set()
-                for member in tar:
-                    parts = PurePosixPath(member.name).parts
-                    if (not parts or any(not SAFE.fullmatch(p) or p in ('.', '..', '.git', '.venv', '__pycache__') for p in parts)
-                            or member.name in names or not (member.isdir() or member.isreg()) or len(names) > 2000):
-                        raise ValueError('Unexpected release archive member.')
-                    names.add(member.name)
-                    p = tmp.joinpath(*parts)
-                    if member.isdir():
-                        p.mkdir(mode=0o700)
-                    else:
-                        with tar.extractfile(member) as stream, p.open('xb') as dest:
-                            shutil.copyfileobj(stream, dest)
-                            os.fchmod(dest.fileno(), 0o755 if member.mode & 0o111 else 0o644)
-                            dest.flush()
-                            os.fsync(dest.fileno())
+            with tempfile.TemporaryFile(dir=self.root) as packed:
+                spool_archive(self.cache, rev, packed)
+                extract_archive(packed, tmp)
             lock = file_digest(tmp / 'uv.lock')
             runtime = self.runtimes / lock
             if not any(r['lock'] == lock for r in m['releases'].values()):

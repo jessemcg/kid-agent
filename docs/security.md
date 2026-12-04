@@ -55,6 +55,15 @@ It is not a sandbox against another program running as the same Linux user.
   and decoded dimensions are capped. Permissions are rechecked before requests
   and publication; withdrawn permission, Reset, close, and superseded turns
   prevent late pictures from publishing. Duplicate keys and pictures stay in RAM.
+- Learn Read aloud starts only on a tap, for the settled rendered answer body and
+  saved voice. The worker inherits only an allowlisted, credential-free environment;
+  stdin carries bounded text, and the player’s seccomp network backstop is enabled
+  before importing Phonon. The exact bundled assets are hash-checked. No question,
+  draft, Pi output, or history goes to the worker. Output is a complete validated
+  in-memory WAV (at most five minutes; three-minute preparation deadline). The app
+  keeps one answer/voice recording in RAM for manual replay. Navigation, a new
+  question, reset, a saved voice change and close invalidate it. No text or audio
+  files are written; older GTK can use an anonymous RAM descriptor for playback.
 - Scoped worker tools edit a serial in-memory staging overlay, not a checkout.
   App metadata, dotfiles, links, opaque binaries and unknown file types are not
   targets of text writes. Snapshot validation uses directory file descriptors,

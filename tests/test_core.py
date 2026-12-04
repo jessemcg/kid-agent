@@ -237,7 +237,12 @@ class LearnTests(unittest.TestCase):
             self.assertTrue(updated.authorized(updated.tutor))
             updated.save()
             self.assertEqual(Preferences.load(), updated)
-            self.assertEqual(path.read_bytes(), encode({'schema': 1, **old}))
+            self.assertEqual(path.read_bytes(), encode({'schema': 1, **old, 'learn_voice': 'zoey'}))
+            for unknown in ('unknown', None, ['zoey']):
+                raw = encode({'schema': 1, **old, 'learn_voice': unknown})
+                path.write_bytes(raw)
+                self.assertEqual(Preferences.load(), updated)
+                self.assertEqual(path.read_bytes(), raw)
             with self.assertRaisesRegex(ValueError, 'Invalid reasoning'):
                 Preferences(tutor_thinking='--tools')
 

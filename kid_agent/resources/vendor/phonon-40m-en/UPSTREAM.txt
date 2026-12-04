@@ -1,0 +1,24 @@
+Phonon 40M English (Q8) by Gradium. The model files are unmodified.
+https://huggingface.co/gradium/phonon-40m-en/tree/bc7e8ae7e543a7a3e4604753e42fbda76ddf0781
+License: Creative Commons Attribution-NonCommercial 4.0 International
+https://creativecommons.org/licenses/by-nc/4.0/
+
+Original filename | size in bytes | SHA-256
+model.q8.gguf | 74553568 | f6acc8f43cb296be31341b4428a6f01b6402659cd0039b624c4aea224936cf95
+config.json | 4634 | 3e89e90b9e7ae5a74c6b4e694960c37fd2ec85906d84adfcc1440c64307aa4f1
+tokenizer.json | 277967 | 691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936
+
+Phonon voices by Gradium, Apache-2.0 (see LICENSE-VOICES).
+https://huggingface.co/gradium/phonon-voices/tree/0ee17205f254b5abc43b266c8a0f215565c352f7
+The two US-English embeddings are unmodified and stored under catalog/.
+
+Original filename | size in bytes | SHA-256
+voices/NbpkqMVS3CJeq2j8.safetensors (Zoey) | 256136 | 97c7f8c253413574406ab80dd23f49c3ebb2517163b00a9bf86b9c4cf43e7e23
+voices/LMDIYE0Oa377Qh6Z.safetensors (Easton) | 256136 | 45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb269021e87d20fbdd4
+
+catalog/voices.jsonl is the upstream voices.jsonl filtered to the two original rows.
+catalog/voices.jsonl | 614 | ba682ed1c67c776939f24255667092741349912c5bddf0b71058ca2af2123165
+
+The separate ptts 0.8.1 runtime is MIT OR Apache-2.0:
+https://github.com/gradium-ai/xn-ptts/tree/v0.8.1
+Kid Agent's code is GPL-3.0-only; it does not relicense these assets or runtime.

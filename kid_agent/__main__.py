@@ -23,6 +23,7 @@ def main(argv=None):
             from .games.files import validate
             from .games.three import bundled_files
             from .agent.policy import ROLES, prompt
+            from .learn.speech import check_bundle
             from .learn.starter_catalog import CardDeck
             from ctypes import CDLL
             import markdown_it
@@ -31,6 +32,8 @@ def main(argv=None):
             print('Snake: files verified')
             validate(bundled_files(), entry=False)
             print('Three.js r187: files and license verified')
+            check_bundle()
+            print('Phonon 40M English: bundled model and both voices verified')
             for role in ROLES:
                 prompt(role, 10)
             if len(CardDeck().cards()) != 3:

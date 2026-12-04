@@ -289,3 +289,44 @@ the article's sunrise photograph in a disposable GTK window and showed the
 correct credit and license in References. Fixtures also covered an already-seen
 lead, an unrelated embedded image, and one broader Commons fallback. The 44-test
 unit/loopback/public-API suite and 12 standard GTK conversation cases passed.
+
+## Learn Read aloud — Phonon 40M (2026-12-04)
+
+Work, Ryzen 9 9950X, managed CPython 3.13, stock `ptts==0.8.1`, CPU only.
+A disposable checkout and HOME/XDG directories used synthetic answers and the
+packaged, hash-verified 40M Q8 model (not the 31M model). The network-denied
+worker produced distinct, non-silent 24 kHz mono PCM16 WAVs:
+
+| Voice | Worker wall time | Peak worker RSS | WAV duration |
+| --- | ---: | ---: | ---: |
+| Zoey | 1.34 s | 329,252 KiB | 12.00 s |
+| Easton | 1.23 s | 329,808 KiB | 11.44 s |
+
+An in-flight real worker was cancelled and reaped in about 55 ms. A disposable
+copy without the model returned the missing-bundle message without emitting audio.
+Tests also covered incompatible CPU flags, bounded request/output and deadline,
+malformed WAVs, rapid taps, failed follow-ups, leaving Learn or Answer, reset,
+saved voice changes, and close with a late result. No live Tutor or child data was used.
+
+`python -m tests.speech_acceptance` and `--dark` passed in a private X11/DBus
+fixture at 320 × 405 with enlarged text. Muted GTK playback reached end for
+both voices, replay reused the same WAV with no worker, and the same button
+stopped playback. A late picture did not replace the current player. The
+speaker's visible focus and separate AT-SPI name were also observed on the
+local desktop in both appearances. `GTK_MEDIA=none` showed the inline failure.
+The live document portal mount was unchanged. These checks do not establish
+subjective audio quality, other distributions, ARM64 or older-laptop performance.
+
+The built wheel (about 65.4 MB) and a test Git archive
+(78,356,480 bytes) contained regular files with all expected asset digests.
+`kid-agent --check` verified the bundle without media playback. On a local
+synthetic release history, the legacy driver refused the oversized archive
+without changing the receipt, selected release, settings or games. The new
+bootstrap installed successfully after legacy uninstall. Source-only update,
+96 MiB cap refusal, rollback and uninstall all preserved private fixture data.
+
+The unit suite (73 cases, 8 opt-in skips), settings acceptance, 14 Learn
+conversation cases, full Learn/Create/Play GUI workflow and offline player probe
+passed. The full conversation suite was not wholly green; the saved-game direct
+button mapping and first-idea focus failures also reproduced on unchanged HEAD
+on the live desktop. The direct-edit Stop case passed when rerun in isolation.

@@ -9,6 +9,7 @@ from ..learn.suggestions import StarterRotation, fill_starters, split_followups
 from ..learn.turn import Evidence, UNCHECKED
 from .common import background, view_title
 from .conversation import Conversation
+from .read_aloud import ReadAloud
 
 OFFLINE = 'Choose a Tutor model in Parent settings to ask questions. Play works offline.'
 
@@ -30,8 +31,10 @@ class StarterJob:
 class Learn:
     def __init__(self, window):
         self.window = window
+        self.read_aloud = ReadAloud(lambda: window.preferences.learn_voice)
         self.conversation = Conversation(window, self.submit, self.reset, initial='Ask', followup='Ask',
-                                         reset_label='Start over', page_title=view_title('learn'), explore=True)
+                                         reset_label='Start over', page_title=view_title('learn'), explore=True,
+                                         answer_action=self.read_aloud)
         self.widget = self.conversation.widget
         self.widget.connect('map', self._first_showing)
         self.prefs = None
@@ -95,6 +98,8 @@ class Learn:
 
     def preferences_changed(self, old):
         current = self.window.preferences
+        if old.learn_voice != current.learn_voice:
+            self.read_aloud.invalidate()
         if self.prefs and current.tutor != self.prefs.tutor:
             self.evidence_generation += 1
             self.conversation.clear_picture()
@@ -115,6 +120,9 @@ class Learn:
         self.prefs = None
         self._cancel_picture()
         self._find_starters()
+
+    def leave(self):
+        self.read_aloud.invalidate()
 
     def close(self):
         self._invalidate_starters()
