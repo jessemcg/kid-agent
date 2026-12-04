@@ -231,6 +231,31 @@ class LearnTests(unittest.TestCase):
                 p.save()
             self.assertEqual(path.read_bytes(), encode({'schema':9}))
 
+    def test_shared_folder_preferences_round_trip_without_migrating_old_settings(self):
+        with TemporaryDirectory() as home, patch.dict(os.environ, {'XDG_CONFIG_HOME': home}):
+            folder = str(Path(home) / 'Kelly games')
+            initial = Preferences(age=11, tutor='test/tutor', learn_voice='easton')
+            initial.save()
+            path = Path(home) / 'kid-agent/settings.json'
+            original = path.read_bytes()
+            self.assertNotIn(b'games_folder', original)
+            self.assertEqual(Preferences.load(), initial)
+            self.assertEqual(path.read_bytes(), original)
+            for bad in ('relative/path', 'https://dropbox.com/folder', ''):
+                with self.assertRaises(ValueError):
+                    Preferences(games_folder=bad, games_identity='c' * 32)
+            shared = Preferences(age=11, tutor='test/tutor', learn_voice='easton',
+                                 games_folder=folder, games_identity='c' * 32)
+            shared.save()
+            self.assertEqual(Preferences.load(), shared)
+            initial.save()
+            self.assertEqual(path.read_bytes(), original)
+            newer = encode({'schema': 999, 'games_folder': folder})
+            path.write_bytes(newer)
+            with self.assertRaises(ValueError):
+                shared.save()
+            self.assertEqual(path.read_bytes(), newer)
+
     def test_retired_switches_ignored_without_rewriting_legacy_settings(self):
         with TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'XDG_CONFIG_HOME': home}):
             path = Path(home) / 'kid-agent/settings.json'

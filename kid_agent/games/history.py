@@ -158,6 +158,20 @@ class Versions:
     card: tuple[tuple[str, str], ...]
 
 
+def check_folders(path, check):
+    """Check permissions in the known Git directory layout during folder selection."""
+    check(path)
+    for name in ('objects', 'refs', 'refs/heads', 'refs/tags', 'refs/kid-agent'):
+        folder = path / name
+        if os.path.lexists(folder):
+            check(folder)
+            if name == 'objects':
+                for prefix in folder.iterdir():
+                    if not re.fullmatch('[0-9a-f]{2}', prefix.name):
+                        raise damaged()
+                    check(prefix)
+
+
 class Repository:
     def __init__(self, path, *, create=False, interrupted=None):
         self.git = executable()
@@ -465,7 +479,9 @@ def refs_digest(refs):
 def journal(root, old_rev, new_rev, old_oid, new_oid, number, refs, staged):
     record = {'schema': 1, 'old': old_rev, 'new': new_rev, 'before': old_oid, 'after': new_oid,
               'version': number, 'refs': refs_digest(refs), 'staged': staged}
-    atomic(root / JOURNAL, encode(record))
+    raw = encode(record)
+    atomic(root / JOURNAL, raw)
+    return raw
 
 
 def pin(repo, refs, old, candidate, number):
@@ -474,10 +490,12 @@ def pin(repo, refs, old, candidate, number):
     repo.transaction([f'verify {MAIN} {old}', f'verify refs/tags/v{number} {ZERO}', f'create {PENDING} {candidate}'])
 
 
-def recover(root, m):
+def recover(root, m, *, written=None):
     """Finish or abandon a journal only as directed by the durable Play manifest."""
     try:
         record = manifest(root / JOURNAL, 2048)
+        if written is not None and (_small(root / JOURNAL, 2048) != written or encode(record) != written):
+            raise damaged()
     except FileNotFoundError:
         return
     if (record.keys() != {'schema', 'old', 'new', 'before', 'after', 'version', 'refs', 'staged'}

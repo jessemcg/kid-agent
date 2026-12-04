@@ -1,4 +1,5 @@
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -85,6 +86,59 @@ class GitHistory(unittest.TestCase):
         self.assertEqual(snapshot(fourth.files), SECOND)
         self.assertEqual(self.git('show', '-s', '--format=%an <%ae>', 'v1'), b'Kid Agent <kid-agent@localhost>\n')
         self.assertEqual(self.git('fsck', '--strict'), b'')
+
+    def test_shared_versions_wait_for_objects_and_never_recover_a_synced_journal(self):
+        a_path, b_path = self.catalog.root.with_name('Home games'), self.catalog.root.with_name('Other games')
+        a_path.mkdir(mode=0o700)
+        a = GameCatalog.inspect(a_path).open()
+        draft = a.create(PLAN.title)
+        first = a.keep(self.approval(draft), FIRST)
+        stale = self.approval(first)
+        second = a.keep(stale, SECOND, message='Changed on A')
+        shutil.copytree(a_path, b_path)
+        b = GameCatalog.inspect(b_path).open()
+        game, = b.scan()[0]
+        self.assertEqual(snapshot(game.files), SECOND)
+        with self.assertRaises(StaleBase):
+            b.keep(self.approval(second), THIRD, message='Approval from A')
+        with self.assertRaises(StaleBase):
+            b.restore(game.id, game.revision, 1, receipt=a.versions(second.id, second.revision).receipt)
+        source = b_path / game.id / history.REPO
+        repo = history.Repository(source)
+        commit = repo.read_commit(repo.refs()[history.MAIN])
+        missing = source / 'objects' / commit.tree[:2] / commit.tree[2:]
+        raw = missing.read_bytes()
+        missing.unlink()
+        self.assertEqual(b.scan()[0], [game])  # Offline Play is independent of Git.
+        with self.assertRaisesRegex(history.HistoryError, 'Wait for Dropbox'):
+            b.versions(game.id, game.revision)
+        self.assertFalse(missing.exists())
+        missing.write_bytes(raw)
+        self.assertEqual([entry.number for entry in b.versions(game.id, game.revision).entries], [2, 1])
+        project = source.parent
+        pending = project / history.JOURNAL
+        pending.write_bytes(b'{"schema":1}')
+        before = {p.relative_to(project): p.read_bytes() for p in project.rglob('*') if p.is_file()}
+        with patch.object(history, 'recover', side_effect=AssertionError('synced journal recovery')):
+            self.assertEqual(b.scan()[0], [game])
+            with self.assertRaisesRegex(history.HistoryError, 'pending transaction'):
+                b.versions(game.id, game.revision)
+        self.assertEqual(before, {p.relative_to(project): p.read_bytes() for p in project.rglob('*') if p.is_file()})
+        pending.unlink()
+        ref = source / 'refs/tags/v2'
+        duplicate = ref.with_name('v2 (conflicted copy)')
+        shutil.copy2(ref, duplicate)
+        with self.assertRaisesRegex(history.HistoryError, 'conflicted'):
+            b.keep(self.approval(game), THIRD, message='Not until conflict resolved')
+        self.assertTrue(duplicate.exists())
+        duplicate.unlink()
+        third = b.keep(self.approval(game), THIRD, message='Turn taken on B')
+        shutil.rmtree(a_path / game.id)
+        shutil.copytree(project, a_path / game.id)
+        refreshed, = a.scan()[0]
+        self.assertEqual(refreshed.revision, third.revision)
+        self.assertEqual(snapshot(refreshed.files), THIRD)
+        self.assertEqual([v.message for v in a.versions(game.id, third.revision).entries][:2], ['Turn taken on B', 'Changed on A'])
 
     def test_nothing_changed_stale_review_and_files_can_be_kept_but_never_overwritten(self):
         first = self.keep(self.draft, FIRST)

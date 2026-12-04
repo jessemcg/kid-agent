@@ -16,13 +16,83 @@ from ..agent.limits import check_submit, utf16_units
 from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
 from .cover import PATH as COVER
 from . import history
-from .files import DIR, fingerprint, materialize, snapshot, validate
+from .files import DIR, fingerprint, materialize, revision_stamp, snapshot, validate
 from .ideas import SLOTS, choose as choose_ideas, from_manifest
 from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, FIRST_COMMIT, PLAN_SUMMARY_LIMITS, card_changes, commit_message, plain
 
 ID = re.compile(r'[0-9a-f]{32}\Z')
 SNAKE_ID = '4149b89d9bf75defa39b9b8de405998f'
 SNAKE_MARKER = '.snake-initialized.json'
+LIBRARY_MARKER = '.kid-agent-library.json'
+WAITING = 'Game files aren’t ready yet. Waiting for sync.'
+CONFLICT = 'Conflicting or unexpected game files. Ask a parent to check Dropbox on both copies before editing.'
+
+
+class LibraryError(ValueError):
+    """The selected folder itself is not available for game operations."""
+
+
+def private_folder(path):
+    try:
+        existing_private_dir(path)
+    except ValueError as exc:
+        raise ValueError(f'Folder must be owned by you with owner-only access (0700), without links: {path}') from exc
+    if path.stat().st_mode & 0o700 != 0o700 or not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise PermissionError(f'Owner read, write and search access is required: {path}')
+    if os.statvfs(path).f_flag & os.ST_RDONLY:
+        raise PermissionError(f'The filesystem is read-only: {path}')
+    return path
+
+
+def library_marker(root):
+    row = manifest(root / LIBRARY_MARKER, 512, owned=True)
+    identity = row.get('id')
+    if row.keys() != {'schema', 'id'} or not isinstance(identity, str) or not ID.fullmatch(identity):
+        raise ValueError('Invalid Kid Agent library identity marker.')
+    return identity
+
+
+def library_entries(root):
+    projects, extras = [], []
+    for entry in root.iterdir():
+        name = entry.name
+        if ID.fullmatch(name):
+            projects.append(name)
+        elif (name in {LIBRARY_MARKER, SNAKE_MARKER, '.library-lock'} or re.fullmatch(r'\.write-[a-z0-9_]{8}', name)):
+            if entry.is_symlink() or not entry.is_file():
+                extras.append(name)
+        elif not (re.fullmatch(r'\.new-[a-z0-9_]{8}', name) and not entry.is_symlink() and entry.is_dir()):
+            extras.append(name)
+    return projects, extras
+
+
+@dataclass(frozen=True)
+class LibraryChoice:
+    root: Path
+    inode: tuple[int, int]
+    identity: str = ''
+    setup: str = ''
+
+    def open(self):
+        identity = self.identity
+        fd = os.open(self.root, DIR)
+        try:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) != self.inode:
+                raise LibraryError('The chosen folder was replaced. Choose it again.')
+            if self.setup:
+                # The open directory is a local-only initializer lock. Do not
+                # write anything until the confirmed inspection still matches.
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if GameCatalog.inspect(self.root) != self:
+                    raise LibraryError('The folder changed. Choose it again or wait for Dropbox to sync.')
+                identity = uuid4().hex
+                atomic(self.root / LIBRARY_MARKER, encode({'schema': 1, 'id': identity}))
+        finally:
+            os.close(fd)
+        catalog = GameCatalog(self.root, identity=identity)
+        catalog.check_root()
+        return catalog
 # Identify only the exact pre-library draft copies. Pong's source is no longer bundled.
 LEGACY_SAMPLES = {
     'snake': ('Snake', 'ff00b4b49669ad3dec890306d348adc4', '728aa4da4835c0d321a22ea4ccbe588a8c28c418',
@@ -51,6 +121,7 @@ class Game:
     revision: str = ''
     kept: bool = False
     ideas: tuple[str, ...] = ()
+    library: str = ''
 
 
 @dataclass(frozen=True)
@@ -115,6 +186,8 @@ class Approval:
         base = fingerprint(files)
         base_card = tuple((field, getattr(game, field)) for field in CARD_LIMITS)
         fields = [game.id, game.revision, base, model, worker_text, game.kept, base_card]
+        if game.library:
+            fields.append(game.library)
         card = ()
         if isinstance(request, DirectChange):
             if not game.kept:
@@ -186,10 +259,91 @@ def _file_lock(folder, name, *, wait=False):
 
 
 class GameCatalog:
-    def __init__(self, root=None):
-        self.root = root or data() / 'projects'
+    def __init__(self, root=None, *, identity=''):
+        self.root = Path(root) if root is not None else data() / 'projects'
+        self.identity = identity
+        self.scope = uuid4().hex if identity else ''
+        self._scan_cache = {}
+
+    @property
+    def shared(self):
+        return bool(self.identity)
+
+    @classmethod
+    def inspect(cls, root):
+        """Read-only inspection for an explicit Parent settings selection."""
+        root = Path(root)
+        if not root.is_absolute() or root != root.resolve():
+            raise ValueError(f'Choose a local folder without symlinks: {root}')
+        private_folder(root)
+        if any(os.path.lexists(parent / marker) for parent in root.parents
+               for marker in (LIBRARY_MARKER, SNAKE_MARKER, 'project.json')):
+            raise ValueError(f'Choose the complete games folder, not a project or a folder inside it: {root}')
+        st = root.stat()
+        inode = (st.st_dev, st.st_ino)
+        entries = set(p.name for p in root.iterdir())
+        if not entries:
+            return LibraryChoice(root, inode, setup='empty')
+        identity = library_marker(root) if LIBRARY_MARKER in entries else ''
+        keys, extras = library_entries(root)
+        if extras or (not identity and (SNAKE_MARKER not in entries or
+                                        entries - set(keys) - {SNAKE_MARKER, '.library-lock'})):
+            raise ValueError(f'Choose an empty dedicated folder or a complete Kid Agent library: {root}')
+        if SNAKE_MARKER in entries and manifest(root / SNAKE_MARKER, 512, owned=True) != {'schema': 1, 'id': SNAKE_ID}:
+            raise ValueError(f'Invalid Snake initialization marker: {root}')
+        if '.library-lock' in entries:
+            st = (root / '.library-lock').lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_mode & 0o077 or st.st_uid != os.getuid():
+                raise ValueError(f'Invalid library lock: {root}')
+        catalog = cls(root, identity=identity)
+        for key in keys:
+            project = private_folder(root / key)
+            catalog._project_entries(project)
+            revisions = project / 'revisions'
+            if not identity or os.path.lexists(revisions):
+                private_folder(revisions)
+                for child in revisions.iterdir():
+                    private_folder(child)
+                    revision_stamp(child)
+            # A marked library may be in the middle of a transfer. Check the
+            # permissions of directories that are already present, but let Play
+            # report any incomplete games without hiding the healthy ones.
+            repo = project / history.REPO
+            if os.path.lexists(repo):
+                history.check_folders(repo, private_folder)
+            if identity:
+                continue
+            path, m = catalog._read(key)
+            for child in path.iterdir():
+                if child.name.startswith(('.history-', '.new-revision-', '.write-')):
+                    raise ValueError(f'Finish the pending game operation before sharing: {path}')
+            if {child.name for child in revisions.iterdir()} != m['revisions'].keys():
+                raise ValueError(f'Incomplete retained revisions: {path}')
+            for rev, row in m['revisions'].items():
+                history.card_fields(row)
+                snapshot(revisions / rev)
+            if os.path.lexists(path / history.JOURNAL):
+                raise ValueError(f'Finish the pending history operation before sharing: {path}')
+            catalog._history(path, m, recover=False, complete=True)
+        return LibraryChoice(root, inode, identity, '' if identity else 'legacy')
+
+    def check_root(self, *, entries=True):
+        if not self.shared:
+            return existing_private_dir(self.root)
+        try:
+            root = private_folder(self.root)
+            if library_marker(root) != self.identity:
+                raise ValueError('The library identity changed.')
+            if entries and any(not re.match(r'[0-9a-f]{32}', name) for name in library_entries(root)[1]):
+                raise ValueError('Unexpected files in this folder. Ask a parent to check the synced library.')
+            return root
+        except (OSError, ValueError) as exc:
+            raise LibraryError(f'Games folder unavailable: {self.root}\n{exc}\n'
+                               'It must be available offline and owned by you, with owner-only access (0700 for folders).') from exc
 
     def _make_root(self):
+        if self.shared:
+            return self.check_root()
         if self.root.absolute() != self.root.resolve():
             raise ValueError('The project library must not use a linked path.')
         return existing_private_dir(private_dir(self.root))
@@ -216,12 +370,45 @@ class GameCatalog:
     def directory(self, key):
         if not isinstance(key, str) or not ID.fullmatch(key):
             raise ValueError('Invalid project ID.')
-        existing_private_dir(self.root)
+        return self._directory(key)
+
+    def _directory(self, key, extras=None):
+        if extras is None:
+            self.check_root()
+        if self.shared:
+            if extras is None:
+                extras = library_entries(self.root)[1]
+            if any(name.startswith(key) for name in extras):
+                raise ValueError(CONFLICT)
+            return private_folder(self.root / key)
         return existing_private_dir(self.root / key)
 
-    def _read(self, key):
-        path = self.directory(key)
-        m = manifest(path / 'project.json')
+    @staticmethod
+    def _project_entries(path):
+        allowed = {'project.json', 'revisions', '.lock', 'UPSTREAM.txt', history.REPO, history.JOURNAL}
+        for child in path.iterdir():
+            if (child.name not in allowed and not re.fullmatch(
+                    r'\.write-[a-z0-9_]{8}|\.new-revision-[a-z0-9_]{8}|\.history-[0-9a-f]{32}', child.name)):
+                raise ValueError(f'{CONFLICT} ({path})')
+            if child.is_symlink():
+                raise ValueError(f'Linked game path: {child}')
+            if child.name == '.lock':
+                st = child.lstat()
+                if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_mode & 0o077:
+                    raise ValueError(f'Game lock must be an owned, owner-only regular file: {child}')
+        revisions = path / 'revisions'
+        if os.path.lexists(revisions):
+            for child in private_folder(revisions).iterdir():
+                if not ID.fullmatch(child.name) or child.is_symlink():
+                    raise ValueError(f'{CONFLICT} ({revisions})')
+
+    def _read(self, key, *, extras=None):
+        if not isinstance(key, str) or not ID.fullmatch(key):
+            raise ValueError('Invalid project ID.')
+        path = self._directory(key, extras)
+        if self.shared:
+            self._project_entries(path)
+        m = manifest(path / 'project.json', owned=self.shared)
         revisions, current = m.get('revisions'), m.get('current')
         if (m.get('id') != key or not isinstance(revisions, dict) or not isinstance(current, str)
                 or current not in revisions):
@@ -231,8 +418,7 @@ class GameCatalog:
                 raise ValueError('Invalid project revision.')
         return path, m
 
-    @staticmethod
-    def _game(path, m):
+    def _game(self, path, m):
         rev = m['current']
         details = m['revisions'][rev]
         files = path / 'revisions' / rev
@@ -251,14 +437,52 @@ class GameCatalog:
         card = dict(title=title, controls=plain(details.get('controls'), 240, 'controls'),
                     goal=plain(details.get('goal'), 240, 'goal'))
         labels = choose_ideas(card, from_manifest(m.get('ideas'), rev)) if details['kept'] else {}
-        return Game(m['id'], files=files, revision=rev, kept=details['kept'],
+        return Game(m['id'], files=files, revision=rev, kept=details['kept'], library=self.scope,
                     ideas=tuple(labels[slot] for slot in SLOTS if slot in labels), **card)
 
     def read(self, key):
         path, m = self._read(key)
         return self._game(path, m), m
 
+    def scan(self):
+        """Read-only view of a custom library. Cache only current revision validation."""
+        root = self.check_root(entries=False)
+        keys, extras = library_entries(root)
+        if any(not re.match(r'[0-9a-f]{32}', name) for name in extras):
+            raise LibraryError(f'Unexpected files in Games folder: {root}')
+        games, problems, art, cache = [], {}, {}, {}
+        for key in sorted(set(keys) | {name[:32] for name in extras}):
+            try:
+                path, m = self._read(key, extras=extras)
+                game = self._game(path, m)
+                private_folder(game.files)
+                stamp = revision_stamp(game.files)
+                previous = self._scan_cache.get(key)
+                if previous and previous[:2] == (game.revision, stamp):
+                    digest = previous[2]
+                else:
+                    cover = snapshot(game.files).get(game.cover)
+                    if revision_stamp(game.files) != stamp:
+                        raise ValueError('Files changed during the scan.')
+                    digest = sha256(cover).digest() if cover is not None else None
+                cache[key] = (game.revision, stamp, digest)
+                art[key] = digest
+                games.append(game)
+            except LibraryError:
+                raise
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                problems[key] = f'{WAITING} ({key[:8]})\n{exc}'
+        self.check_root()
+        self._scan_cache = cache
+        return sorted(games, key=lambda g: (g.title.casefold(), g.id)), problems, art
+
     def projects(self, kept_only=False):
+        if self.shared:
+            try:
+                games, problems, _ = self.scan()
+                return [game for game in games if not kept_only or game.kept], list(problems.values())
+            except LibraryError as exc:
+                return [], [str(exc)]
         errors = []
         games = []
         try:
@@ -301,6 +525,8 @@ class GameCatalog:
                 atomic(tmp / 'UPSTREAM.txt', notice)
             m = {'schema': 1, 'id': key, 'current': rev, 'provenance': provenance, 'revisions': {rev: row}}
             atomic(tmp / 'project.json', encode(m))
+            if self.shared:
+                self.check_root()
             os.rename(tmp, self.root / key)
             sync_dir(self.root)
         finally:
@@ -320,14 +546,20 @@ class GameCatalog:
             if expected is not None and m['current'] != expected:
                 raise ValueError('The saved game changed. Open it again to use the current version.')
             game = self._game(path, m)
-            existing_private_dir(game.files.parent)
-            existing_private_dir(game.files)
+            self._check_files(game)
             yield game
+
+    def _check_files(self, game):
+        existing_private_dir(game.files.parent)
+        existing_private_dir(game.files)
+        if self.shared:
+            revision_stamp(game.files)
+            snapshot(game.files)
 
     def delete(self, key, expected, trash):
         # Serialize deletion of the reserved project with first-load recovery:
         # if publication succeeded but marking didn't, finish marking before Trash.
-        if key == SNAKE_ID:
+        if key == SNAKE_ID and not self.shared:
             self.directory(key)
             with _file_lock(self.root, '.library-lock', wait=True):
                 self._delete(key, expected, trash)
@@ -338,8 +570,12 @@ class GameCatalog:
         with self._lock(key) as (path, m):
             if m['current'] != expected:
                 raise ValueError('The saved game changed. Refresh before deleting it.')
-            self._game(path, m)
-            if key == SNAKE_ID and not os.path.lexists(self.root / SNAKE_MARKER):
+            game = self._game(path, m)
+            if self.shared:
+                self._check_files(game)
+                self._history(path, m)
+                self._recheck(key, m)
+            if not self.shared and key == SNAKE_ID and not os.path.lexists(self.root / SNAKE_MARKER):
                 self._complete_seed()
             trash(path)  # No permanent-delete fallback.
 
@@ -351,6 +587,8 @@ class GameCatalog:
         message = 'The saved files or Play card changed. Reload the game before building again.'
         try:
             game = self._game(root, m)
+            if self.shared:
+                revision_stamp(game.files)
             files = snapshot(game.files)
             current = Approval.bind(game, files, approved.model, approved.request)
         except (ValueError, OSError) as exc:
@@ -359,19 +597,48 @@ class GameCatalog:
             raise StaleBase(message)
         return files
 
-    def _history(self, root, m):
-        history.recover(root, m)
+    def _history(self, root, m, *, recover=True, complete=False):
+        if recover and not self.shared:
+            history.recover(root, m)
+        elif (os.path.lexists(root / history.JOURNAL) or
+              any(p.name.startswith('.history-') for p in root.iterdir())):
+            raise history.HistoryError('Time machine has a pending transaction. Wait for Dropbox to sync. '
+                                       'If it persists, ask a parent to check the original copy; no recovery was attempted.')
+        if self.shared:
+            # A retained revision is part of the same library even though Play
+            # deliberately validates only the current snapshot.
+            for rev in m['revisions']:
+                try:
+                    private_folder(root / 'revisions' / rev)
+                except (OSError, ValueError) as exc:
+                    raise history.HistoryError(f'A retained revision is unavailable. Wait for Dropbox to sync.\n{exc}') from exc
         if 'git_history' in m:
             if m['git_history'] is not True:
                 raise history.damaged()
             try:
+                if self.shared:
+                    history.check_folders(root / history.REPO, private_folder)
                 repo = history.Repository(root / history.REPO)
                 commits, refs = history.published(repo, m)
-            except FileNotFoundError as exc:
-                raise history.damaged() from exc
+                if complete or self.shared:
+                    for commit in commits.values():
+                        repo.contents(commit)  # Detect missing trees/blobs as well as commits.
+            except (OSError, ValueError) as exc:
+                if self.shared:
+                    raise history.HistoryError(f'Time machine history is incomplete or conflicted. Wait for Dropbox to sync. '
+                                               f'If it persists, ask a parent to check both copies.\n{exc}') from exc
+                if isinstance(exc, FileNotFoundError):
+                    raise history.damaged() from exc
+                raise
             return repo, commits, refs
         if os.path.lexists(root / history.REPO):
+            if self.shared:
+                raise history.HistoryError('Unexpected Time machine history. Wait for Dropbox to sync, then ask a parent to check both copies if it persists.')
             raise history.damaged()
+        if self.shared:
+            for rev, row in m['revisions'].items():
+                if row['kept']:
+                    revision_stamp(root / 'revisions' / rev)
         return None, {}, {}
 
     def _publish_version(self, root, m, files, card, details, message, repo, commits, refs, check, *,
@@ -393,6 +660,7 @@ class GameCatalog:
         stage = history.staging_path(root, rev)
         if staged and os.path.lexists(stage):
             raise history.damaged()
+        written = None
         try:
             if staged:
                 repo, commits, refs = history.stage_import(root, stage, m, snake=m['id'] == SNAKE_ID,
@@ -402,7 +670,7 @@ class GameCatalog:
             after = repo.commit(tree or repo.tree(files, card), before, rev, message)
             repo.sync_objects()
             # Journal before the pin, so even interruption during pinning is recoverable.
-            history.journal(root, old, rev, before, after, number, refs, staged)
+            written = history.journal(root, old, rev, before, after, number, refs, staged)
             history.pin(repo, refs, before, after, number)
             with tempfile.TemporaryDirectory(dir=root, prefix='.new-revision-') as scratch:
                 detached = Path(scratch) / rev
@@ -422,7 +690,8 @@ class GameCatalog:
             if actual['current'] != rev:
                 try:
                     if os.path.lexists(root / history.JOURNAL):
-                        history.recover(root, actual)
+                        if not self.shared or written is not None:
+                            history.recover(root, actual, written=written if self.shared else None)
                     elif staged:
                         shutil.rmtree(stage, ignore_errors=True)
                 except (OSError, ValueError):
@@ -431,9 +700,10 @@ class GameCatalog:
         # Play is published. A temporary Git failure must not make the UI retry the publication.
         _, actual = self._read(m['id'])
         try:
-            history.recover(root, actual)
+            if not self.shared or written is not None:
+                history.recover(root, actual, written=written if self.shared else None)
         except (OSError, ValueError):
-            pass  # Time machine or the next explicit publication will finish the idempotent transaction.
+            pass  # Preserve incomplete transactions; a shared reader must never recover them.
         return self._game(root, actual)
 
     def _recheck(self, key, original):
@@ -485,7 +755,10 @@ class GameCatalog:
         row = m['revisions'][current]
         if not row['kept']:
             raise ValueError('Save the game before opening Time machine.')
-        files = snapshot(root / 'revisions' / current)
+        current_files = root / 'revisions' / current
+        if self.shared:
+            revision_stamp(current_files)
+        files = snapshot(current_files)
         card = history.card_fields(row)
         repo, commits, refs = self._history(root, m)
         if repo:
@@ -497,7 +770,7 @@ class GameCatalog:
                        for number, (rev, _) in enumerate(history.legacy_order(m['revisions']), 1)]
             binding = [(v.revision, m['revisions'][v.revision]) for v in entries]
         base_digest = fingerprint(files)
-        receipt = sha256(encode([m['id'], current, base_digest, card, binding])).hexdigest()
+        receipt = sha256(encode([self.scope, m['id'], current, base_digest, card, binding])).hexdigest()
         return history.Versions(tuple(reversed(entries)), receipt, base_digest, tuple(card.items())), files, card, repo, commits, refs
 
     def versions(self, game_id, expected_revision):
@@ -523,7 +796,10 @@ class GameCatalog:
                 files, card = repo.contents(target)
                 tree = target.tree
             else:
-                files = snapshot(root / 'revisions' / version.revision)
+                folder = root / 'revisions' / version.revision
+                if self.shared:
+                    revision_stamp(folder)
+                files = snapshot(folder)
                 card = history.card_fields(m['revisions'][version.revision])
             if (files, card) == (base_files, base_card):
                 raise NothingChanged()

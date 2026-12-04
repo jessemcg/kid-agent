@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass, fields
+import os
 import re
 from .learn.speech import DEFAULT_VOICE, VOICES
 from .paths import atomic, config, encode, manifest, private_dir
@@ -17,6 +18,8 @@ class Preferences:
     planner_thinking: str = 'off'
     builder_thinking: str = 'off'
     learn_voice: str = DEFAULT_VOICE
+    games_folder: str = ''
+    games_identity: str = ''
 
     def __post_init__(self):
         if type(self.age) is not int or not 8 <= self.age <= 12:
@@ -28,6 +31,11 @@ class Preferences:
             raise ValueError('Invalid reasoning effort.')
         if self.learn_voice not in VOICES:
             raise ValueError('Invalid read-aloud voice.')
+        if (not isinstance(self.games_folder, str) or not isinstance(self.games_identity, str)
+                or bool(self.games_folder) != bool(self.games_identity)
+                or self.games_folder and (not os.path.isabs(self.games_folder) or '\0' in self.games_folder
+                                          or not re.fullmatch(r'[0-9a-f]{32}', self.games_identity))):
+            raise ValueError('Invalid saved Games folder or library identity.')
 
     def authorized(self, model):
         return bool(model and model in (self.tutor, self.planner, self.builder))
@@ -48,4 +56,7 @@ class Preferences:
             manifest(path)  # An unknown schema may also have appeared after opening the dialog.
         except FileNotFoundError:
             pass
-        atomic(path, encode({'schema': 1, **asdict(self)}))
+        values = asdict(self)
+        if not self.games_folder:
+            del values['games_folder'], values['games_identity']
+        atomic(path, encode({'schema': 1, **values}))

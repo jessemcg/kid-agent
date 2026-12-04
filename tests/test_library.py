@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import io
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -10,14 +11,14 @@ from unittest.mock import Mock, patch
 
 from kid_agent.__main__ import main
 from kid_agent.games import catalog
-from kid_agent.games.catalog import GameCatalog, SNAKE_ID, SNAKE_MARKER
+from kid_agent.games.catalog import GameCatalog, LibraryError, LIBRARY_MARKER, SNAKE_ID, SNAKE_MARKER, WAITING
 from kid_agent.games.files import snapshot
 from kid_agent.paths import RESOURCES, encode
 
 BUNDLE = RESOURCES / 'starters' / 'snake'
 
 
-class LibraryTests(unittest.TestCase):
+class LibraryFixture:
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -25,6 +26,8 @@ class LibraryTests(unittest.TestCase):
         self.root = self.home / 'projects'
         self.games = GameCatalog(self.root)
 
+
+class LibraryTests(LibraryFixture, unittest.TestCase):
     def test_check_is_read_only(self):
         env = {name: str(self.home / name) for name in
                ('XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME')}
@@ -162,6 +165,116 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             with self.games.access(draft.id, draft.revision):
                 self.fail('a linked revision opened')
+
+
+class SharedLibraryTests(LibraryFixture, unittest.TestCase):
+    def make_replicas(self):
+        left, right = self.home / 'Jesse games', self.home / 'Kelly games'
+        left.mkdir(mode=0o700)
+        choice = GameCatalog.inspect(left)
+        self.assertEqual(choice.setup, 'empty')
+        self.assertEqual(list(left.iterdir()), [])
+        a = choice.open()
+        shutil.copytree(left, right)
+        b = GameCatalog.inspect(right).open()
+        self.assertEqual(a.identity, b.identity)
+        return a, b
+
+    def test_shared_missing_replaced_and_read_only_are_never_initialized(self):
+        a, b = self.make_replicas()
+        self.assertEqual(a.scan(), ([], {}, {}))
+        self.assertFalse((a.root / SNAKE_MARKER).exists())
+        draft = a.create('Shared draft')
+        a.root.chmod(0o500)
+        for action in (a.scan, a.create, lambda: a.read(draft.id)):
+            with self.assertRaisesRegex(LibraryError, 'Owner read, write and search'):
+                action()
+        a.root.chmod(0o700)
+        a.root.rename(self.home / 'disconnected')
+        for action in (a.scan, a.create):
+            with self.assertRaisesRegex(LibraryError, str(a.root)):
+                action()
+        self.assertFalse(a.root.exists())
+        a.root.mkdir(mode=0o700)
+        with self.assertRaises(LibraryError):
+            a.create()
+        self.assertEqual(list(a.root.iterdir()), [])
+        replacement = GameCatalog.inspect(a.root).open()
+        with self.assertRaisesRegex(LibraryError, 'identity changed'):
+            a.scan()
+        self.assertEqual(replacement.scan(), ([], {}, {}))
+        self.assertEqual(b.scan(), ([], {}, {}))
+
+    def test_selection_rejects_unsafe_permissions_links_nonlibraries_and_subfolders(self):
+        a, _ = self.make_replicas()
+        game = a.create()
+        for path in (game.files, game.files.parent, game.files.parents[1]):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                GameCatalog.inspect(path)
+        game.files.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, 'owner-only access.*' + str(game.files)):
+            GameCatalog.inspect(a.root)
+        game.files.chmod(0o700)
+        link = self.home / 'linked'
+        link.symlink_to(a.root)
+        with self.assertRaisesRegex(ValueError, 'without symlinks'):
+            GameCatalog.inspect(link)
+        (a.root / 'unrelated.txt').touch()
+        with self.assertRaisesRegex(ValueError, 'dedicated'):
+            GameCatalog.inspect(a.root)
+        with self.assertRaisesRegex(LibraryError, 'Unexpected files'):
+            a.create()
+        self.assertTrue((a.root / 'unrelated.txt').is_file())
+
+    def test_adopt_complete_legacy_without_rewriting_and_never_reseed_snake(self):
+        snake, = self.games.projects()[0]
+        self.games.delete(snake.id, snake.revision, lambda p: p.rename(self.home / 'trash'))
+        draft = self.games.create()
+        before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        choice = GameCatalog.inspect(self.root)
+        self.assertEqual(choice.setup, 'legacy')
+        shared = choice.open()
+        self.assertEqual([g.id for g in shared.scan()[0]], [draft.id])
+        self.assertEqual(before, {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*')
+                                  if p.is_file() and p.name != LIBRARY_MARKER})
+        self.assertFalse((self.root / SNAKE_ID).exists())
+
+    def test_staged_delivery_same_revision_asset_change_and_conflict(self):
+        a, b = self.make_replicas()
+        draft, sibling = a.create('Draft on A'), b.create('Healthy sibling')
+        project = b.root / draft.id
+        project.mkdir(mode=0o700)
+        shutil.copy2(a.root / draft.id / 'project.json', project)
+        games, problems, _ = b.scan()
+        self.assertEqual(games, [sibling])
+        self.assertIn(WAITING, problems[draft.id])
+        self.assertFalse((project / '.lock').exists())
+        with self.assertRaises(FileNotFoundError):
+            with b.access(draft.id):
+                self.fail('incomplete project opened')
+        shutil.copytree(draft.files.parent, project / 'revisions')
+        with patch.object(catalog, 'snapshot', wraps=catalog.snapshot) as read:
+            games, problems, art = b.scan()
+            self.assertEqual([g.id for g in games], [draft.id, sibling.id])
+            self.assertFalse(problems)
+            self.assertEqual(read.call_count, 1)
+            b.scan()
+            self.assertEqual(read.call_count, 1, 'unchanged revision bytes were reread')
+            current = next(g for g in games if g.id == draft.id)
+            (current.files / 'assets').mkdir(mode=0o700)
+            (current.files / current.cover).write_bytes(b'late cover')
+            _, _, next_art = b.scan()
+            self.assertNotEqual(art[draft.id], next_art[draft.id])
+        duplicate = project / 'project (conflicted copy).json'
+        shutil.copy2(project / 'project.json', duplicate)
+        games, problems, _ = b.scan()
+        self.assertEqual(games, [sibling])
+        self.assertIn('Conflicting', problems[draft.id])
+        trash = Mock()
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            b.delete(draft.id, draft.revision, trash)
+        trash.assert_not_called()
+        self.assertTrue(duplicate.exists())
 
 
 if __name__ == '__main__':

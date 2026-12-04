@@ -129,12 +129,30 @@ def validate(files, *, entry=True):
                         local_reference(files, name, reference)
 
 
+def revision_stamp(root):
+    """Cheap no-link inventory for sync polling; never used to authorize an action."""
+    return _walk(root, stamp=True)
+
+
 def snapshot(root, *, entry=True):
+    files = _walk(root)
+    validate(files, entry=entry)
+    return files
+
+
+def _walk(root, *, stamp=False):
     files = {}
     total = nodes = 0
 
+    def identity(st, name, *, directory=False):
+        if st.st_uid != os.getuid() or directory and st.st_mode & 0o777 != 0o700:
+            raise ValueError(f'Owner-only directory access (0700) and owned files required: {Path(root) / name}')
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_ctime_ns, st.st_mtime_ns)
+
     def walk(fd, prefix):
         nonlocal total, nodes
+        if stamp:
+            files[prefix] = identity(os.fstat(fd), prefix, directory=True)
         with os.scandir(fd) as scan:
             for child in scan:
                 nodes += 1
@@ -150,6 +168,13 @@ def snapshot(root, *, entry=True):
                         os.close(dfd)
                     continue
                 path_parts(name)
+                if stamp:
+                    st = child.stat(follow_symlinks=False)
+                    total += st.st_size
+                    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > FILE or total > TOTAL:
+                        raise ValueError('Game files must be small regular files, not links or devices.')
+                    files[name] = identity(st, name)
+                    continue
                 flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
                 with os.fdopen(os.open(child.name, flags, dir_fd=fd), 'rb') as stream:
                     st = os.fstat(stream.fileno())
@@ -176,7 +201,6 @@ def snapshot(root, *, entry=True):
         walk(fd, '')
     finally:
         os.close(fd)
-    validate(files, entry=entry)
     return files
 
 

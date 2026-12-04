@@ -102,7 +102,9 @@ It is not a sandbox against another program running as the same Linux user.
   Stale bases require a reload and a new explicit build. Previous revisions and
   provenance are kept.
   The only bundled game is first installed as an owned, kept Snake project.
-  Library initialization is locked and marked so deleting it does not reseed it.
+  Default-library initialization is locked and marked so deleting it does not reseed it.
+  Custom libraries have an explicit versioned identity. They are never created,
+  seeded, or replaced by opening a saved path, polling, or creating a game.
   Files and Delete are native app actions, not model tools. Delete checks the
   expected revision under the project lock and moves the whole project to
   desktop Trash; there is no permanent-delete fallback.
@@ -114,9 +116,10 @@ It is not a sandbox against another program running as the same Linux user.
   revision IDs, commit IDs and version number. `project.json` is the atomic
   publication point for Play; under the project lock a conditional Git ref
   transaction advances `main`, adds an immutable lightweight tag and removes
-  the pending ref. Recovery on a history read or publication rechecks refs and
-  the selected revision; it leaves unexpected state alone. Play and Files do
-  not need working Git or attempt recovery. Legacy import is staged per game
+  the pending ref. Default-library recovery rechecks refs and the selected revision;
+  it leaves unexpected state alone. Shared-library readers never replay a journal
+  received from sync. A shared publication can finish only its own transaction.
+  Play and Files do not need working Git or attempt recovery. Legacy import is staged per game
   on explicit publication; marked repositories are never silently regenerated.
   Restore binds a review to the game, revision, card and file digest, rejects
   uncommitted current Files edits, validates a commit's object IDs, tree paths,
@@ -139,6 +142,23 @@ It is not a sandbox against another program running as the same Linux user.
   used by WebKit's Bubblewrap sandbox. It fails closed if that network backstop
   cannot be installed. Normal WebKit Linux sandboxing is not disabled. Trusted
   native Back/Escape and the parent's stop action do not rely on game code.
+- For household sharing, Jesse creates an empty dedicated Dropbox folder and
+  chooses it in Parent settings, saves, and confirms initialization. After sync,
+  Kelly selects his local offline copy of the same folder. Share only with trusted
+  household members on compatible Kid Agent versions. No Dropbox credentials
+  enter the app; only the path and expected identity are stored in local settings.
+  Other XDG data, including credentials, Pi sessions, speech, staging and install
+  state, are not redirected. Switching (including back to the default) leaves
+  both collections in place; Dropbox syncs deletions from the shared collection.
+  Each replica must satisfy local ownership, owner-only directory modes (0700)
+  and no-link checks, and keep the complete tree including dotfiles and required
+  Git objects, refs and directories. Kid Agent does not change the sync client's
+  files or modes to repair an unsafe replica. Play's polling is read-only and
+  validates the current revision for display; it does not prove sync has finished
+  or detect every optional file. Sandbox checks still apply to a player's snapshot.
+  Local locks are not cross-computer locks. Take turns editing (including Files),
+  saving, restoring, or deleting the same game and wait for Dropbox to finish
+  before handoff. Conflict copies are not selected or merged automatically.
 - Quiet-time work and launch state are separate from private settings or game
   data. Only the app's explicit settings save writes its settings. Unknown
   schema versions are not loaded or rewritten. Standalone maintenance uses Git

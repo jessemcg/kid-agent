@@ -15,7 +15,7 @@ from tests.local_provider import MODEL, PLAIN_MODEL, provider
 
 def run():
     modules()
-    from gi.repository import GLib
+    from gi.repository import GLib, Gtk
     from kid_agent.ui.window import App
 
     with ExitStack() as scope:
@@ -42,8 +42,20 @@ def run():
                     window.set_title('Kid Agent settings fixture')
                     window.settings()
                     dialog = window.dialog_settings
-                    assert not dialog.model_section.get_expanded()
+                    assert not dialog.general_section.get_expanded() and not dialog.model_section.get_expanded()
+                    dialog.general_section.set_expanded(True)
+                    assert dialog.folder_label.is_ancestor(dialog.general_section)
                     dialog.model_section.set_expanded(True)
+                    assert dialog.general_section.get_parent() is dialog.model_section.get_parent() is dialog.sections
+                    groups = []
+                    for field in dialog.MODEL_FIELDS:
+                        model = dialog.checks[field][1]
+                        effort = dialog.efforts[field][1]
+                        group = model.get_ancestor(Gtk.ListBox)
+                        assert group is effort.get_ancestor(Gtk.ListBox) and group.has_css_class('boxed-list')
+                        assert group.is_ancestor(dialog.model_section) and group not in groups
+                        groups.append(group)
+                    assert not hasattr(dialog, 'catalog_status')
                     assert dialog.voice.get_selected() == 0
                     options = dialog.voice.get_model()
                     assert [options.get_string(i) for i in range(options.get_n_items())] == ['Zoey (female)', 'Easton (male)']
@@ -86,7 +98,7 @@ def run():
                     assert not dialog.dirty and dialog.model_choice('tutor') == MODEL
                     assert dialog.efforts['tutor'][1].get_selected() == THINKING_LEVELS.index('medium')
                     dialog.fill_models(None, PiError('Fixture catalog unavailable'))
-                    assert 'Unavailable' in dialog.checks['tutor'][0].get_subtitle()
+                    assert 'unavailable' in dialog.checks['tutor'][0].get_label()
                     assert not dialog.efforts['tutor'][1].get_sensitive()
                     assert not dialog.dirty
                     dialog.age.set_value(12)

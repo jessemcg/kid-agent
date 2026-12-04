@@ -157,17 +157,33 @@ class Create:
         return bool(self.opening or self.building or self.candidate or conv.busy or conv.displayed
                     or conv.entry.get_text() or self.plan)
 
+    def switch_catalog(self, catalog):
+        self.game = self.base_files = None
+        self.catalog = catalog
+        self.reload_required = False
+        self.reset_work()
+        self.update_project()
+
     def confirm(self, action, *, reset=False):
+        catalog, generation = self.catalog, self.window.library_generation
+
+        def guarded():
+            if self.window.current_library(catalog, generation):
+                action()
+
         if self.publishing or self.opening or self.window.player or self.window.launching or self.window.closing:
             return
         if self.unsaved():
             ask(self.window, 'Start over?' if reset else 'Leave this idea?',
                 'This conversation, plan and any preview will be cleared. Saved games stay safe.',
-                'Start over' if reset else 'Leave idea', action)
+                'Start over' if reset else 'Leave idea', guarded)
         else:
             action()
 
     def select(self, game, *, reload=False):
+        catalog = self.catalog
+        if game and game.library != catalog.scope:
+            return
         if self.opening or self.publishing or self.window.launching or self.window.player or self.window.closing:
             return
         if (game and not reload and self.game and (game.id, game.revision) == (self.game.id, self.game.revision)
@@ -200,7 +216,8 @@ class Create:
             self.widget.set_sensitive(False)
 
             def load():
-                with self.catalog.access(game.id) as selected:
+                expected = game.revision if catalog.shared and not reload else None
+                with catalog.access(game.id, expected) as selected:
                     # A child can fix a missing or invalid file in Files, even if
                     # the revision cannot yet serve as a build base.
                     try:
@@ -382,8 +399,10 @@ class Create:
                         unauthorized='Choose a Game planner model in Parent settings to send your idea.')
 
         if idea_game:
+            catalog = self.catalog
+
             def check_revision():
-                with self.catalog.access(idea_game.id, idea_game.revision):
+                with catalog.access(idea_game.id, idea_game.revision):
                     pass
 
             def checked(_, error):
@@ -532,6 +551,7 @@ class Create:
             conv.status.set_label('Choose a Game builder model in Parent settings before building.')
             return
         selected = self.game
+        catalog = self.catalog
         direct = isinstance(request, DirectChange)
         if direct and (not selected or not selected.kept):
             return
@@ -583,10 +603,10 @@ class Create:
             conv.entry.set_text('')
 
         def prepare():
-            game = selected or self.catalog.create(request.title)
+            game = selected or catalog.create(request.title)
             approval = Approval.bind(game, base, prefs.builder, request)
             try:
-                return game, approval, self.catalog.base(approval), None
+                return game, approval, catalog.base(approval), None
             except (ValueError, OSError) as exc:
                 return game, approval, None, exc
 
@@ -810,6 +830,7 @@ class Create:
                 or self.window.launching or self.window.closing):
             return
         approval, candidate = self.approval, self.candidate
+        catalog = self.catalog
         generation = self.generation
         first_save = not self.game.kept
         try:
@@ -850,7 +871,7 @@ class Create:
             self.plan_area.append(button('Go to Play', lambda _: self.window.stack.set_visible_child_name('play'), suggest=True))
             self.focus_first_idea()
 
-        background(lambda: self.catalog.keep(approval, candidate.files, message=message, proposed=candidate.card_changes,
+        background(lambda: catalog.keep(approval, candidate.files, message=message, proposed=candidate.card_changes,
                                              ideas=ideas, idea_origin=idea_origin), kept)
 
     def invalidate_history(self):
@@ -868,6 +889,7 @@ class Create:
                     or self.window.closing or self.window.player or self.window.launching)
 
     def open_history(self, *_):
+        catalog = self.catalog
         game, base_files = self.game, self.base_files
         request = object()
         self.history_request = request
@@ -970,7 +992,7 @@ class Create:
             title.grab_focus()
 
         def load_versions():
-            view = self.catalog.versions(game.id, game.revision)
+            view = catalog.versions(game.id, game.revision)
             if (base_files is None or fingerprint(base_files) != view.base_digest
                     or any(getattr(game, key) != value for key, value in view.card)):
                 raise StaleBase('The saved files or Play card changed. Reload the game files and open Time machine again.')
@@ -982,6 +1004,7 @@ class Create:
         if selected is not self.game or not self.can_restore() or not self.window.begin_game(selected.id):
             return
         generation = self.generation
+        catalog = self.catalog
         draft = self.conversation.entry.get_text()
         self.publishing = True
         self.details.set_sensitive(False)
@@ -1005,20 +1028,23 @@ class Create:
                 self.window.play.refresh_if_loaded()
             self.editor(self.history_button)
 
-        background(lambda: self.catalog.restore(selected.id, selected.revision, number, receipt=receipt), restored)
+        background(lambda: catalog.restore(selected.id, selected.revision, number, receipt=receipt), restored)
 
     def files(self):
         selected = self.game
         if not selected or self.opening or not self.window.begin_game(selected.id):
             return
 
+        catalog = self.catalog
+        generation = self.window.library_generation
+
         def locate():
-            with self.catalog.access(selected.id, selected.revision) as game:
+            with catalog.access(selected.id, selected.revision) as game:
                 return game.files
 
         def done(folder, error):
             self.window.end_game(selected.id)
-            if self.window.closing or selected != self.game:
+            if not self.window.current_library(catalog, generation) or selected is not self.game:
                 return
             if error:
                 info(self.window, 'Could not open the game folder', str(error))

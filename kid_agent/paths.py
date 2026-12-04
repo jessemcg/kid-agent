@@ -71,17 +71,28 @@ def encode(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
 
 
-def manifest(path, limit=MANIFEST_LIMIT):
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('Metadata contains duplicate fields.')
+    return result
+
+
+def manifest(path, limit=MANIFEST_LIMIT, *, owned=False):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, 'rb') as f:
         import stat
         st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            raise ValueError('Manifest must be a regular file.')
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or owned and st.st_uid != os.getuid():
+            raise ValueError(f'Metadata must be an owned regular file: {path}' if owned else
+                             'Manifest must be a regular file.')
         raw = f.read(limit + 1)
     if len(raw) > limit:
         raise ValueError('Manifest exceeds its size limit.')
-    value = json.loads(raw)
+    try:
+        value = json.loads(raw, object_pairs_hook=unique_fields)
+    except RecursionError as exc:
+        raise ValueError(f'Metadata is nested too deeply: {path.name}') from exc
     if not isinstance(value, dict) or type(value.get('schema')) is not int or value['schema'] != 1:
         raise ValueError(f"Unsupported manifest version: {path.name}")
     return value

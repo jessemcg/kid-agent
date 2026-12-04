@@ -1,6 +1,10 @@
+from dataclasses import replace
+import os
+from pathlib import Path
+
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from ..games.catalog import GameCatalog
+from ..games.catalog import GameCatalog, private_folder
 from ..games.files import snapshot
 from ..paths import APP_ID, RESOURCES
 from ..player.launch import Player
@@ -59,7 +63,8 @@ class Window(Adw.ApplicationWindow):
         except (ValueError, OSError, TypeError) as exc:
             self.preferences = Preferences()
             self.settings_error = f'Could not read preferences: {exc}'
-        self.catalog = GameCatalog()
+        self.catalog = GameCatalog(self.preferences.games_folder or None, identity=self.preferences.games_identity)
+        self.library_generation = 0
         self.player = None
         self.game_operations = set()
         self.launching = self.stop_launching = False
@@ -116,6 +121,7 @@ class Window(Adw.ApplicationWindow):
             action.connect('activate', callback)
             self.add_action(action)
         self.connect('close-request', self.close_requested)
+        self.connect('notify::is-active', self._active_changed)
         self.set_icon_name(APP_ID)
 
     def _layout(self, narrow, tight):
@@ -128,8 +134,60 @@ class Window(Adw.ApplicationWindow):
         view = self.stack.get_visible_child_name()
         if view != 'learn':
             self.learn.leave()
-        if view == 'play' and not self.play.generation:
+
+    def _active_changed(self, *_):
+        if self.is_active() and self.play.widget.get_mapped():
             self.play.refresh()
+
+    def current_library(self, catalog, generation):
+        return not self.closing and self.catalog is catalog and self.library_generation == generation
+
+    def check_switch(self):
+        if self.closing or self.player or self.launching:
+            raise ValueError('Close the game or preview before changing Games folder.')
+        if self.game_operations or self.create.publishing or self.create.staging or self.create.restore_confirmation:
+            raise ValueError('Finish or close the current game operation before changing Games folder.')
+        if self.create.unsaved():
+            raise ValueError('Finish or save your work in Create, or choose Start over there, before changing Games folder.')
+
+    @staticmethod
+    def inspect_games_folder(folder, current):
+        root = Path(folder)
+        default = GameCatalog().root
+        for other in {default, current.root}:
+            if root.is_relative_to(other) or other.is_relative_to(root):
+                raise ValueError('Choose a separate folder, not a folder inside or containing a game library.')
+        return GameCatalog.inspect(root)
+
+    def save_preferences(self, value, folder, choice=None):
+        """The only catalog handoff: persist first, then invalidate the old UI."""
+        if self.settings_error:
+            raise ValueError(self.settings_error)
+        if folder == self.preferences.games_folder:
+            value.save()
+            self.set_preferences(value)
+            return value
+        self.check_switch()
+        if folder:
+            if not choice or str(choice.root) != folder:
+                raise ValueError('Choose and validate a Games folder first.')
+            # A newer settings schema must not be overwritten or initialize a library.
+            Preferences.load()
+            catalog = choice.open()
+        else:
+            catalog = GameCatalog()
+            if catalog.root != catalog.root.resolve():
+                raise ValueError(f'The default Games folder uses a linked path: {catalog.root}')
+            if os.path.lexists(catalog.root):
+                private_folder(catalog.root)
+        value = replace(value, games_folder=folder, games_identity=catalog.identity)
+        value.save()
+        self.library_generation += 1
+        self.catalog = catalog
+        self.create.switch_catalog(catalog)
+        self.play.switched()
+        self.set_preferences(value)
+        return value
 
     def set_preferences(self, value):
         old = self.preferences
@@ -162,20 +220,25 @@ class Window(Adw.ApplicationWindow):
         self.game_operations.discard(key)
 
     def delete_game(self, game, focus):
+        catalog, generation = self.catalog, self.library_generation
+        if game.library != catalog.scope:
+            return
         editing = self.create.game and self.create.game.id == game.id
         if (self.launching or self.player or (editing and self.create.opening)
                 or (self.create.staging and not self.create.game) or not self.begin_game(game.id)):
             info(self, 'This game is busy', 'Try deleting it again when it is ready.')
             return
         body = 'All saved versions of this game will move to the Trash together.'
+        if catalog.shared:
+            body += '\n\nDeleting this game also removes it from the shared folder on other computers.'
         if not game.kept or (editing and self.create.unsaved()):
             body += ' The unfinished idea for this game will also be removed from Kid Agent.'
         focus.grab_focus()
 
         def finished(_, error):
-            self.end_game(game.id)
-            if self.closing:
+            if not self.current_library(catalog, generation):
                 return
+            self.end_game(game.id)
             focus.set_sensitive(True)
             if error:
                 if focus.get_mapped():
@@ -187,32 +250,47 @@ class Window(Adw.ApplicationWindow):
                 self.play.refresh(deleted=game.id)
 
         def remove():
-            focus.set_sensitive(False)
-            background(lambda: self.catalog.delete(game.id, game.revision, trash_folder), finished)
+            if self.current_library(catalog, generation):
+                focus.set_sensitive(False)
+                background(lambda: catalog.delete(game.id, game.revision, trash_folder), finished)
+
+        def cancel():
+            if self.current_library(catalog, generation):
+                self.end_game(game.id)
 
         ask(self, f'Delete “{game.title}”?', body, 'Move to Trash', remove,
-            cancel_label='Keep game', cancelled=lambda: self.end_game(game.id))
+            cancel_label='Keep game', cancelled=cancel)
 
     def play_game(self, game, focus):
-        if self.player or self.launching or not self.begin_game(game.id):
+        catalog, generation = self.catalog, self.library_generation
+        if game.library != catalog.scope or self.player or self.launching or not self.begin_game(game.id):
             return
         self.launching = True
         focus.set_sensitive(False)
 
         def load():
-            with self.catalog.access(game.id, game.revision) as current:
+            with catalog.access(game.id, game.revision) as current:
                 if not current.kept:
                     raise ValueError('Save the game in Create before playing it here.')
                 return snapshot(current.files)
 
+        def release():
+            self.end_game(game.id)
+            if not focus.get_root() and self.play.widget.get_mapped():
+                replacement = self.play.actions.get(game.id) or next(iter(self.play.actions.values()), None)
+                if replacement and replacement.get_mapped():
+                    replacement.grab_focus()
+
         def ready(value, error):
+            if not self.current_library(catalog, generation):
+                return
             self.launching = False
             focus.set_sensitive(True)
             if self.closing or error:
                 self.end_game(game.id)
                 if not self.closing:
                     info(self, 'This game is not ready', str(error))
-            elif not self.launch_player(value, game.title, focus, release=lambda: self.end_game(game.id)):
+            elif not self.launch_player(value, game.title, focus, release=release):
                 self.end_game(game.id)
 
         background(load, ready)
@@ -299,6 +377,7 @@ class Window(Adw.ApplicationWindow):
     def _cleanup(self):
         self.closing = True
         self.launch_generation += 1
+        self.play.stop_poll()
         self.learn.close()
         self.create.generation += 1
         self.create.conversation.close()

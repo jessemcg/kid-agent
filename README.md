@@ -84,7 +84,40 @@ retries it automatically.
   card. The library starts with one editable Snake example, credited to Steven
   Lambert. **Delete…** moves the whole project, including previous versions, to
   desktop Trash after confirmation. No permanent-delete fallback; deleting
-  Snake does not make it reappear. No feature automatically shares a game.
+  Snake does not make it reappear. Play uses the library selected in Parent settings.
+
+### Share one games folder with your household
+
+1. Jesse creates an **empty, dedicated** Dropbox folder, marks it available offline,
+   and makes sure it has owner-only access. In **Parent settings → General → Games folder**,
+   choose that folder, **Save**, then confirm **Start library**. The chosen folder
+   itself is the library; Kid Agent does not put a `projects/` folder inside it.
+2. **After Dropbox finishes syncing**, Kelly marks his local copy available offline,
+   then chooses his local path to the same folder and saves. If Kid Agent offers
+   to start an empty library on Kelly’s computer, cancel and wait for sync. There is
+   no Dropbox account or connection to set up inside Kid Agent.
+3. Saved and unfinished games appear in **Play** as their files arrive, without
+   restarting either app. Both people can play. **Take turns on the same game**:
+   only one person at a time should Modify, save/commit, restore, delete, or edit
+   through **Files**. Close your work and let Dropbox finish syncing before the
+   other person starts. Dropbox propagates deletions as well as saves. Kid Agent
+   does not merge edits or resolve Dropbox conflicts.
+
+Games already in either default library stay there. **Use default → Save**
+returns to the original collection; switching never copies, merges, moves or
+removes existing games. A complete existing Kid Agent library copied to a
+separate dedicated folder can be used in place; Kid Agent adds its identity
+without rewriting the games. A new shared library starts empty.
+
+Use compatible Kid Agent versions and share only with trusted household
+members. Both local replicas must be owned by their respective local users and
+keep owner-only directories (`0700`); linked paths and online-only files are not
+supported. Keep the complete tree, including dotfiles, retained revisions, Git
+objects/refs and required directories (even empty Git ref directories). A sync
+client that strips these files, directories or modes may not work. If the folder
+is unavailable, use **Retry** in Play or choose another folder in Parent settings.
+If a game is waiting for files, let sync finish before editing it. Play cannot
+detect every missing optional asset or tell you when Dropbox is done.
 
 ## Maintained checkout (Jesse)
 
@@ -213,8 +246,9 @@ examples for ages 8–12.
   title, attribution, license and Commons file page. Images and duplicate
   checks stay in memory until the app closes, even if you choose **Start over**.
 
-Settings live in `$XDG_CONFIG_HOME/kid-agent`; projects, ordinary source and
-retained versions are in `$XDG_DATA_HOME/kid-agent/projects/`. Conversation and
+Settings (including any Games folder override) live in `$XDG_CONFIG_HOME/kid-agent`;
+projects, ordinary source and retained versions are in the selected games folder,
+which defaults to `$XDG_DATA_HOME/kid-agent/projects/`. Conversation and
 build data are temporary; Learn image bytes are in memory. Keepers and settings
 are not removed by maintenance. Installation state uses
 `$XDG_STATE_HOME/kid-agent-install` (standard XDG defaults apply). This is a
@@ -224,7 +258,7 @@ household application, not a locked-down Linux account.
 
 No terminal, account, or remote is needed to use Time machine. Git stores the
 whole game and Play card in each version. The app-owned bare repository lives
-beside `revisions/` at `projects/<game-id>/history.git`. To look, not edit:
+beside `revisions/` at `<games-folder>/<game-id>/history.git`. To look, not edit:
 
 ```sh
 git --git-dir=/path/to/history.git log --all --oneline --decorate
@@ -268,6 +302,8 @@ KID_TEST_DESKTOP_PI=1 "$P" run KidAgent python -m unittest tests.test_builder_de
 KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_live
 # On the active local desktop; uses only fixture model and Wikimedia responses:
 "$P" run KidAgent python -m tests.settings_acceptance
+# Two temporary local replicas; use Back to games in both real offline players:
+"$P" run KidAgent python -m tests.shared_library_acceptance
 "$P" run KidAgent python -m tests.conversation_acceptance
 # Also measure the Learn and Create breakpoints without forced window tiling:
 KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
