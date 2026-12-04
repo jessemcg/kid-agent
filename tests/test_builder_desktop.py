@@ -1,4 +1,5 @@
 """Opt-in real Pi/desktop/player test with synthetic game and loopback model."""
+from contextlib import contextmanager
 import json
 import os
 import pty
@@ -14,6 +15,7 @@ from kid_agent.agent.pi import trusted_agent
 from kid_agent.games.files import FileBroker
 from kid_agent.player.launch import BuildPlaytest
 from tests.local_provider import MODEL, provider
+from tests.test_import import CARD, REPORT, Fixture, build
 
 
 @unittest.skipUnless(os.getenv('KID_TEST_DESKTOP_PI') == '1', 'requires a local graphical Pi installation')
@@ -24,9 +26,69 @@ class BuilderDesktopTests(unittest.TestCase):
     def test_planner_opens_and_plays_prototype_from_scratch(self):
         self.check_game_view('create-planner')
 
+    def test_import_native_desktop_scope_and_fingerprinted_gameplay(self):
+        playtest = BuildPlaytest('Scoped import fixture ' + uuid4().hex[:8])
+        job = build(Fixture(), playtest)
+        self.addCleanup(job.close)
+        target = {}
+        names = ['get_app_state', 'click', 'press_key']
+        outcomes = []
+
+        def reply(body, n):
+            calls = {item['function']['name'] for item in body['tools']}
+            self.assertIn('stage_source_files', calls)
+            self.assertNotIn('offer_plan', calls)
+            result = body['messages'][-1]['content']
+            if n == 1:
+                return '', [('open_playtest', {})]
+            if n == 2:
+                target.update(json.loads(result))
+                return '', [('computer_use_linux_tools', {'tools': ['list_windows', 'setup_accessibility']})]
+            if n == 3:
+                outcomes.append(result)
+                return '', [('computer_use_linux_tools', {'tools': names})]
+            pid = target['pid']
+            state = ('computer_use_linux_get_app_state', {'pid': pid})
+            if n == 4:
+                return '', [('computer_use_linux_get_app_state', {'pid': pid, 'include_screenshot': True})]
+            if n == 5:
+                outcomes.append(result)
+                return '', [('computer_use_linux_get_app_state', {'pid': 1})]
+            if n == 6:
+                outcomes.append(result)
+                sleep(2)
+                return '', [state]
+            if n in (7, 10):
+                tree = json.loads(result)
+                label = 'Plant seed' if n == 7 else 'Restart'
+                val = 'Seeds: 0' if n == 7 else 'Seeds: 1'
+                self.assertIn(val, result)
+                self.assertNotIn('Back to games', result)
+                index = next(node['index'] for node in tree['tree'] if node.get('name') == label)
+                return '', [('computer_use_linux_click', dict(pid=pid, element_index=index, snapshot_id=tree['snapshot_id']))]
+            if n == 8:
+                self.assertIn('Gameplay input sent', result)
+                return '', [('computer_use_linux_press_key', {'pid': pid, 'key': 'Ctrl+L'})]
+            if n == 9:
+                outcomes.append(result)
+                return '', [state]
+            if n == 11:
+                self.assertIn('Gameplay input sent', result)
+                return '', [state]
+            if n == 12:
+                self.assertIn('Seeds: 0', result)
+                return '', [('submit_preview', CARD | REPORT)]
+            return 'Done.', []
+
+        with self.run_worker('create-worker', job.call, reply, variant='import') as requests:
+            self.assertTrue(job.preview.observed)
+            self.assertEqual(job.preview.test_result, REPORT['test_result'])
+            self.assertEqual(len(outcomes), 4)
+            self.assertTrue(all('only the current disposable player' in result for result in outcomes), outcomes)
+            self.assertFalse(any('computer_use_linux_list_windows' in str(req['tools']) for req in requests))
+            self.assertFalse(playtest.alive(target['pid']))
+
     def check_game_view(self, role):
-        package = trusted_agent() / 'npm/node_modules/@agent-sh/computer-use-linux'
-        self.assertTrue((package / 'pi/extension/index.ts').is_file())
         title = 'Desktop fixture ' + uuid4().hex[:8]
         playtest = BuildPlaytest(title)
         self.addCleanup(playtest.close)
@@ -56,12 +118,32 @@ class BuilderDesktopTests(unittest.TestCase):
                 return '', [('computer_use_linux_get_app_state', {'title': title, 'include_screenshot': False})]
             return 'Done.', []
 
+        with self.run_worker(role, tool, reply) as requests:
+            def tools(n):
+                return {item['function']['name'] for item in requests[n]['tools']}
+            self.assertIn('computer_use_linux_tools', tools(0))
+            self.assertNotIn('computer_use_linux_get_app_state', tools(0))
+            if planner:
+                self.assertIn('offer_plan', tools(0))
+                self.assertNotIn('open_playtest', tools(0))
+                self.assertNotIn('write_file', tools(0))
+                self.assertIn('open_prototype', tools(0))
+            self.assertIn('computer_use_linux_get_app_state', tools(2), requests[2]['messages'][-1]['content'])
+            self.assertIn('Back to games', json.dumps(requests[-1]['messages'][-1]['content']))
+            self.assertIn('Acorn collected', json.dumps(requests[-1]['messages'][-1]['content']))
+            self.assertFalse(broker.submitted)
+
+    @staticmethod
+    @contextmanager
+    def run_worker(role, tool, reply, **options):
+        package = trusted_agent() / 'npm/node_modules/@agent-sh/computer-use-linux'
+        assert (package / 'pi/extension/index.ts').is_file()
         with provider(reply) as (source, requests):
             target = source / 'npm/node_modules/@agent-sh/computer-use-linux'
             target.parent.mkdir(parents=True)
             target.symlink_to(package.resolve(), target_is_directory=True)
             events = Queue()
-            bridge = Bridge(role, MODEL, 10, tool, lambda *args: events.put(args), source=source)
+            bridge = Bridge(role, MODEL, 10, tool, lambda *args: events.put(args), source=source, **options)
             master, slave = pty.openpty()
             try:
                 child = subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm'},
@@ -77,23 +159,11 @@ class BuilderDesktopTests(unittest.TestCase):
             thread = Thread(target=drain, daemon=True)
             thread.start()
             try:
-                self.assertEqual(events.get(timeout=25), ('ready', 0, '', None))
+                assert (event := events.get(timeout=25)) == ('ready', 0, '', None), event
                 bridge.submit(1, uuid4().hex, 'Check the game UI.')
-                self.assertEqual(events.get(timeout=15)[0], 'busy')
-                self.assertEqual(events.get(timeout=90)[0], 'completed')
-                def tools(n):
-                    return {item['function']['name'] for item in requests[n]['tools']}
-                self.assertIn('computer_use_linux_tools', tools(0))
-                self.assertNotIn('computer_use_linux_get_app_state', tools(0))
-                if planner:
-                    self.assertIn('offer_plan', tools(0))
-                    self.assertNotIn('open_playtest', tools(0))
-                    self.assertNotIn('write_file', tools(0))
-                    self.assertIn('open_prototype', tools(0))
-                self.assertIn('computer_use_linux_get_app_state', tools(2), requests[2]['messages'][-1]['content'])
-                self.assertIn('Back to games', json.dumps(requests[-1]['messages'][-1]['content']))
-                self.assertIn('Acorn collected', json.dumps(requests[-1]['messages'][-1]['content']))
-                self.assertFalse(broker.submitted)
+                assert (event := events.get(timeout=15))[0] == 'busy', event
+                assert (event := events.get(timeout=90))[0] == 'completed', event
+                yield requests
             finally:
                 bridge.close()
                 child.terminate()

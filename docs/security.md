@@ -5,14 +5,14 @@ parent-maintained Pi (including trusted authentication and provider mapping).
 It does not trust prompts, model-generated files, search results, or game JS.
 It is not a sandbox against another program running as the same Linux user.
 
-- Every model role has a fixed system prompt and role-checked tools. Both the game planner and the game builder explicitly load the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access is unrestricted. The planner can use the whole desktop toolset and launch disposable HTML experiments with `open_prototype`; the player snapshot never becomes a project, approval, or manual Try. Prompt guidance to preserve unrelated user data is not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before sending a planning or building request. The controller checks the Pi model, role and tool names before prompting.
+- Every model role has a fixed system prompt and role-checked tools. Both the game planner and the game builder explicitly load the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access for the planner and ordinary builder is unrestricted; the import variant is restricted as described below. The planner can use the whole desktop toolset and launch disposable HTML experiments with `open_prototype`; the player snapshot never becomes a project, approval, or manual Try. Prompt guidance to preserve unrelated user data is not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before sending a planning or building request. The controller checks the Pi model, role and tool names before prompting.
   Pi starts in a neutral temp cwd with fresh settings, no persisted transcript,
   startup catalog activity, global resources, built-in tools or template expansion.
   The private authenticated bridge binds commands and settled output to the run,
   turn and request. No automatic retry of an uncertain delivery. Tool I/O and
   Markdown parsing never use the GTK thread. Displaying the session is not another
   model request. The session terminal lets the user copy selected output as
-  plain text. Learn rejects terminal input. In both Create roles, the terminal accepts native Pi input,
+  plain text. Learn and GitHub imports reject terminal input. In the planner and ordinary builder, the terminal accepts native Pi input,
   including paste, slash commands and `!` shell commands.
   A shell command runs as the current desktop user, outside the game player and file broker; it can access or
   change real files, including saved games. Kid Agent's structured plan/build tools still require an active
@@ -64,9 +64,56 @@ It is not a sandbox against another program running as the same Linux user.
   keeps one answer/voice recording in RAM for manual replay. Navigation, a new
   question, reset, a saved voice change and close invalidate it. No text or audio
   files are written; older GTK can use an anonymous RAM descriptor for playback.
+- An explicit **Import game** starts a fresh, fixed `create-worker` variant with
+  the chosen builder/effort, no planner and no additional model or credential.
+  A public HTTPS `github.com/owner/repo` link (optional `.git` and trailing slash)
+  is the only accepted source. The owner/repo is bound to the run, not a tool
+  argument. Three import-only tools page the inventory, read bounded UTF-8, and
+  stage selected original bytes atomically, with safe local renames. Requests
+  go only to fixed `api.github.com` and `raw.githubusercontent.com` routes.
+  Every returned address must be public. TLS uses the checked address with
+  hostname verification; no cookies, authorization, proxies, redirects, or
+  automatic retries. GitHub throttling does not affect Wikimedia. The network
+  budget is 10 seconds per request and 90 seconds total, not model time.
+  The first source call resolves the public default branch once. Trees over
+  2,000 entries or marked truncated are refused; selected raw bytes must match
+  both size and Git blob hash in the pinned tree. Links, submodules, LFS pointers,
+  archives, protected paths, dependency installs, CDN assets and servers are
+  not supported. The game has the ordinary 96-file / 2 MiB per file / 12 MiB
+  limits. Nothing is cloned or executed outside the offline player.
+- License recognition requires GitHub's designation to refer to a regular license
+  blob in the pinned tree; the text itself is downloaded and verified against the
+  pinned size and hash. Supported designations: MIT, ISC, 0BSD, BSD-2/3-Clause,
+  Apache-2.0, Zlib, Unlicense, CC0-1.0, and GPL-2.0/3.0 variants. Additional
+  conflicting or unverified licenses, missing permissions, or unavailable editable
+  source are grounds to decline. The checks are conservative, not a legal or content
+  review. Source text and scoped gameplay observations may go to the builder's model
+  service. Binary game assets do not pass through the model; original notices,
+  author credit and the dated adaptation record are kept with the local copy.
+- The import bridge admits only scoped accessibility observation and limited
+  gameplay input (game button actions and unmodified keys) for the current
+  disposable player with matching PID and verified window. Window lists, setup,
+  terminals, arbitrary selectors, coordinates and desktop screenshots are refused:
+  even crops can show unrelated desktop overlays. Only accessible content under
+  the game's web document reaches the model; the bridge returns no other window
+  data. Stop, supersession, and close invalidate pending source/desktop activity
+  and close the disposable player. A reported gameplay result needs an observed
+  change after gameplay input on the tested file fingerprint; a window opening
+  or a builder claim alone is not proof. Inconclusive or unavailable testing uses
+  the manual fallback. Known-broken imports should be repaired or declined.
+- Import staging is separate from the library. A new rendered cover and plain
+  Play card are required. Manual Try tests the frozen candidate; only then does
+  **Save game** prepare an owner-only hidden project and publish by one no-replace
+  rename after checking the selected library again. The first version is already
+  playable (`main` and `v1`, no unfinished ancestor). Retries use the same project
+  ID and verify an already published candidate rather than duplicating it. The
+  project has `UPSTREAM.txt` and an app-owned `import-credits.json` in its playable
+  revision, so credits travel with Files and Git and are retained during edits
+  and restores. No GitHub connection is used after publication.
 - Scoped worker tools edit a serial in-memory staging overlay, not a checkout.
-  App metadata, dotfiles, links, opaque binaries and unknown file types are not
-  targets of text writes. Snapshot validation uses directory file descriptors,
+  App metadata, dotfiles, links, opaque binaries, import credits and unknown file
+  types are not targets of text writes. `replace_text` makes one exact unique
+  edit in a validated staged text file without expanding the full-write limit. Snapshot validation uses directory file descriptors,
   count and byte caps, and verifies local entry references. The approval binds
   the exact plan or direct instruction, project, base revision, file fingerprint,
   and selected builder, including the original Play card for both build paths.

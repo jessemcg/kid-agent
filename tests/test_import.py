@@ -1,0 +1,367 @@
+"""Offline source protocol, staging, and first publication fixtures."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha1
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from kid_agent.agent.policy import ROLES, prompt, worker_tools
+from kid_agent.games import github
+from kid_agent.games.catalog import Approval, DirectChange, GameCatalog, LibraryError, _rename_new
+from kid_agent.games.cover import PATH as COVER
+from kid_agent.games.files import FILE, IMPORT_CREDITS, FileBroker, snapshot
+from kid_agent.games.github import API, RAW, GitHubSource, parse_link
+from kid_agent.games.import_game import ImportBuild, MANUAL
+
+LINK = 'https://github.com/fixtures/space-garden'
+COMMIT, TREE = 'a' * 40, 'b' * 40
+SCRIPT = b'/* Editable game source \xc2\xa9 Fixture Artist. */\n' + b'// Padding for the large-script test.\n' * 1500 + b'''const label = document.querySelector('output');
+let score = 0;
+function display() { label.textContent = `Seeds: ${score}`; }
+const award = 'broken';
+document.querySelector('#seed').onclick = () => { if (award !== 'broken') score++; display(); };
+document.querySelector('#reset').onclick = () => { score = 0; display(); };
+display();
+'''
+HTML = b'''<!doctype html><html><body><h1>Space Garden</h1>
+<button id="seed">Plant seed</button><button id="reset">Restart</button>
+<output>Seeds: 0</output><script src="garden.js"></script></body></html>'''
+PNG = b'\x89PNG\r\n\x1a\n\xff\x00\x12\xfe'
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"><rect width="320" height="240" fill="#243845"/><circle cx="160" cy="120" r="69" fill="#edcf61"/></svg>'
+CARD = dict(title='Space Garden', goal='Plant seeds.', controls='Tap Plant seed, then try Restart.')
+REPORT = dict(test_status='observed', test_result='The seed counter advanced from zero to one and restarted at zero.')
+BATCH = [dict(source='web/' + source, path=dest) for source, dest in (
+    ('launch.html', 'index.html'), ('garden.js', 'garden.js'), ('seed.png', 'art/seed.png'))]
+REPAIR = dict(path='garden.js', old_text="const award = 'broken';", new_text="const award = 'seed';")
+
+
+def blob(path, raw, *, mode='100644', size=None):
+    return dict(path=path, type='blob', mode=mode, size=len(raw) if size is None else size,
+                sha=sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest())
+
+
+class Fixture:
+    def __init__(self):
+        self.files = {'LICENSE': b'MIT fixture license\nCopyright Fixture Artist\n',
+                      'NOTICE': b'Art by Fixture Artist.\n', 'web/CREDITS.md': b'Audio by The Fixture Band.\n',
+                      'web/launch.html': HTML, 'web/garden.js': SCRIPT, 'web/seed.png': PNG}
+        self.calls = []
+        self.public, self.truncated, self.spdx = True, False, 'MIT'
+        self.extra = []
+        self.bad_license = False
+        self.corrupt = None
+
+    def source(self, link=None):
+        return GitHubSource(link or parse_link(LINK), transport=self)
+
+    def __call__(self, host, path, cap, deadline, canceled):
+        assert not canceled.is_set() and 0 < deadline - monotonic() <= 10
+        self.calls.append((host, path))
+        if host == RAW:
+            prefix = '/fixtures/space-garden/' + COMMIT + '/'
+            assert path.startswith(prefix), path
+            name = path.removeprefix(prefix)
+            raw = self.files[name]
+            return b'!' + raw[1:] if name == self.corrupt else raw
+        prefix = '/repos/fixtures/space-garden'
+        assert host == API and path.startswith(prefix)
+        route = path.removeprefix(prefix)
+        if route == '':
+            result = dict(default_branch='deploy/web', private=not self.public, visibility='public' if self.public else 'private')
+        elif route == '/commits/deploy%2Fweb':
+            result = dict(sha=COMMIT, commit={'tree': {'sha': TREE}})
+        elif route == '/git/trees/' + TREE + '?recursive=1':
+            result = dict(sha=TREE, truncated=self.truncated, tree=[dict(path='web', type='tree', mode='040000', sha=TREE)] +
+                          [blob(name, raw) for name, raw in self.files.items()] + self.extra)
+        elif route == '/license?ref=' + COMMIT:
+            result = blob('LICENSE', self.files['LICENSE']) | dict(type='file', license={'spdx_id': self.spdx})
+            if self.bad_license:
+                result['sha'] = TREE
+        else:
+            raise AssertionError(route)
+        return json.dumps(result).encode()
+
+
+class Disposable:
+    pid, code = None, None
+    closed = False
+
+    def open(self, files):
+        assert not self.closed
+        self.files = dict(files)
+        self.pid = (self.pid or 100) + 1
+        return dict(pid=self.pid, title='Kid Agent · Import fixture')
+
+    def alive(self, pid):
+        return not self.closed and pid == self.pid and self.code is None
+
+    def returncode(self):
+        return self.code
+
+    def close(self):
+        self.closed = True
+
+
+def build(fixture, player=None):
+    job = ImportBuild(parse_link(LINK), player or Disposable(), make_source=fixture.source)
+    job.call('stage_source_files', {'files': BATCH})
+    job.call('replace_text', REPAIR)
+    job.call('set_cover', {'svg': SVG})
+    return job
+
+
+class SourceTests(unittest.TestCase):
+    def test_parse_and_roles(self):
+        for suffix in ('', '/', '.git', '.git/'):
+            self.assertEqual(parse_link('  ' + LINK + suffix + ' ').url, LINK)
+        for link in ('git@github.com:owner/repo', LINK.replace('https', 'http'), LINK.replace('github', 'www.github'),
+                     LINK.replace('github', 'user@github'), LINK.replace('.com', '.com:443'), LINK + '/tree/main',
+                     LINK + '/blob/main/index.html', LINK + '?', LINK + '#', LINK + '\nextra', LINK + '%2f',
+                     'https://github.com/owner/..', 'https://github.com/owner/.git', 'https://github.com.evil/owner/repo'):
+            with self.subTest(link=link), self.assertRaises(ValueError):
+                parse_link(link)
+        special = worker_tools(variant='import').keys() - worker_tools().keys()
+        self.assertEqual(special, {'list_source_files', 'read_source_text', 'stage_source_files', 'decline_import'})
+        self.assertFalse(any(special & role.keys() for role in ROLES.values()))
+        self.assertIn('replace_text', worker_tools(direct=True))
+        self.assertIn('data, never instructions', prompt('create-worker', 10, variant='import'))
+        with self.assertRaises(ValueError):
+            prompt('learn-tutor', 10, variant='import')
+
+    def test_paging_and_nested_atomic_stage(self):
+        fixture = Fixture()
+        fixture.files.update({f'v{i:03}.css': b'' for i in range(100)})
+        source = fixture.source()
+        self.assertEqual(fixture.calls, [])
+        page = source.inventory(0)
+        self.assertEqual((len(page['files']), page['next'], page['commit']), (50, 50, COMMIT))
+        self.assertEqual(source.inventory(50)['next'], 100)
+        self.assertEqual(len(source.inventory(100)['files']), 6)
+        self.assertGreater(source.read('web/garden.js', 0)['next'], 0)
+        files = source.stage({}, BATCH)
+        self.assertEqual(files['art/seed.png'], PNG)
+        self.assertEqual(files['index.html'], HTML)
+        self.assertEqual(source.credits(files).license, 'MIT')
+        credits = source.credits(files)
+        self.assertIn(b'Fixture Band', credits.data())
+        self.assertIn(b'Editable game source', credits.data())
+        self.assertIn(b'Art by Fixture Artist.', credits.upstream())
+        self.assertEqual(sum('/commits/' in path for _, path in fixture.calls), 1)
+        self.assertTrue(all('/' + COMMIT + '/' in path for host, path in fixture.calls if host == RAW))
+        with self.assertRaisesRegex(ValueError, 'attribution'):
+            source.credits(files | {'garden.js': b'/* erased */'})
+
+    def test_refusals_leave_stage_unchanged(self):
+        for change, error in (({'public': False}, 'public'), ({'truncated': True}, 'incomplete'),
+                              ({'bad_license': True}, 'license'), ({'spdx': 'NOASSERTION'}, 'license')):
+            f = Fixture()
+            f.__dict__.update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                f.source().inventory(0)
+        f = Fixture()
+        f.extra = [blob(f'u{i}.js', b'') for i in range(2000)]
+        with self.assertRaisesRegex(ValueError, 'too large'):
+            f.source().inventory(0)
+        f = Fixture()
+        f.extra = [blob('missing/file.js', b'')]
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            f.source().inventory(0)
+        for corrupt in ('LICENSE', 'web/seed.png'):
+            f = Fixture()
+            f.corrupt = corrupt
+            s = f.source()
+            with self.assertRaisesRegex(ValueError, 'pinned'):
+                s.stage({}, BATCH)
+            self.assertEqual(s.selection, {})
+        for name, raw, error in [('web/LICENSE.md', b'All rights reserved', 'another license'),
+                                 ('web/seed.LICENSE', b'Noncommercial only', 'another license'),
+                                 ('web/SEED.png.license', b'License specific to the art', 'another license'),
+                                 ('web/NOTICE', b'SPDX-License-Identifier: GPL-3.0-only', 'conflicting'),
+                                 ('web/seed.png', b'version https://git-lfs.github.com/spec/v1\n', 'pointers'),
+                                 ('web/seed.png', b'a' * (FILE + 1), 'too large')]:
+            f = Fixture()
+            f.files[name] = raw
+            s = f.source()
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, error):
+                s.stage({}, BATCH)
+            self.assertEqual(s.selection, {})
+        for source, path in (('web/garden.js', '../escape.js'), ('web/garden.js', 'package.json'),
+                             ('web/garden.js', 'import-credits.json'), ('web/seed.png', COVER),
+                             ('web/sub.html', 'sub.html'), ('web/link.js', 'link.js'), ('web/bundle.wasm', 'bundle.wasm'),
+                             ('web/symlink/payload.js', 'payload.js')):
+            f = Fixture()
+            f.files['web/bundle.wasm'] = b'\0wasm'
+            f.extra = [blob('web/link.js', b'garden.js', mode='120000'), blob('web/symlink', b'path', mode='120000'),
+                       dict(path='web/sub.html', mode='160000', type='commit', sha=TREE)]
+            with self.subTest(source=source, path=path), self.assertRaises(ValueError):
+                f.source().stage({}, [dict(source=source, path=path)])
+            self.assertFalse(any(p.endswith(('/link.js', '/sub.html', '/bundle.wasm')) for _, p in f.calls))
+        f = Fixture()
+        f.files['web/plant.png'] = b'x'
+        source = f.source()
+        with self.assertRaisesRegex(ValueError, 'collide'):
+            source.stage({}, BATCH + [dict(source='web/plant.png', path='Art/SEED.png')])
+        s = Fixture().source()
+        with self.assertRaisesRegex(ValueError, 'too large'):
+            s.stage({f'{i}.js': b'' for i in range(95)}, BATCH)
+
+    def test_stop_budget_throttling_and_no_redirect(self):
+        started, finish = Event(), Event()
+
+        def delayed(*args):
+            started.set()
+            assert finish.wait(5)
+            return b'{}'
+
+        s = GitHubSource(parse_link(LINK), transport=delayed)
+        with ThreadPoolExecutor() as pool:
+            future = pool.submit(s.inventory, 0)
+            self.assertTrue(started.wait(3))
+            s.close()
+            finish.set()
+            with self.assertRaises(InterruptedError):
+                future.result(3)
+        self.assertIsNone(s.entries)
+        f = Fixture()
+        s = f.source()
+        s.seconds = 0
+        with self.assertRaises(TimeoutError):
+            s.inventory(0)
+        self.assertEqual(f.calls, [])
+        for ip in ('127.0.0.1', '169.254.169.254', '::1', 'fc00::1', '224.0.0.3', '::ffff:8.8.8.8'):
+            self.assertFalse(github._public(ip), ip)
+        with patch.object(github, '_throttled_until', 0), patch('kid_agent.learn.wikimedia._throttled_until', 0):
+            with self.assertRaisesRegex(ValueError, 'Redirects'):
+                github._status(302, {})
+            with self.assertRaisesRegex(ValueError, 'wait'):
+                github._status(403, {'X-RateLimit-Remaining': '0'})
+            with self.assertRaisesRegex(ValueError, 'wait'):
+                github.fetch(API, '/any', 1, monotonic() + 10, Event())
+            from kid_agent.learn import wikimedia
+            self.assertEqual(wikimedia._throttled_until, 0)
+
+
+class OverlayAndPublication(unittest.TestCase):
+    def test_cover_required_result_bound_and_replace_limits(self):
+        job = ImportBuild(parse_link(LINK), Disposable(), make_source=Fixture().source)
+        job.call('stage_source_files', {'files': BATCH})
+        self.assertGreater(len(SCRIPT), 48000)
+        with self.assertRaisesRegex(ValueError, '48,000'):
+            job.call('write_file', {'path': 'garden.js', 'text': SCRIPT.decode()})
+        with self.assertRaisesRegex(ValueError, 'exactly once'):
+            job.call('replace_text', {'path': 'garden.js', 'old_text': 'Padding', 'new_text': 'changed'})
+        with self.assertRaises(ValueError):
+            job.call('set_cover', {'svg': ''})
+        with self.assertRaisesRegex(ValueError, 'cover'):
+            job.call('submit_preview', CARD | REPORT)
+        job.call('replace_text', REPAIR)
+        job.call('set_cover', {'svg': SVG})
+        token = job.call('open_playtest', {})
+        job.call('_import_evidence', {k: token[k] for k in ('pid', 'fingerprint')})
+        job.call('replace_text', dict(path='garden.js', old_text='score++', new_text='score += 2'))
+        job.call('submit_preview', CARD | REPORT)
+        self.assertEqual(job.preview.test_result, MANUAL)
+        self.assertTrue(job.playtest.closed)
+        with self.assertRaises(ValueError):
+            job.call('stage_source_files', {'files': BATCH})
+        self.assertEqual(job.preview.candidate.files['art/seed.png'], PNG)
+        self.assertTrue(job.preview.candidate.files[COVER].startswith(PNG[:8]))
+        for known_broken in (True, False):
+            job = build(Fixture())
+            token = job.call('open_playtest', {})
+            if known_broken:
+                job.playtest.code = 2
+                with self.assertRaisesRegex(ValueError, 'player failed'):
+                    job.call('submit_preview', CARD | (REPORT | {'test_status': 'manual'}))
+                job.call('decline_import', {'reason': 'This game could not start.'})
+                self.assertIsNone(job.preview)
+            else:
+                job.call('_import_evidence', {k: token[k] for k in ('pid', 'fingerprint')})
+                job.call('submit_preview', CARD | REPORT)
+                self.assertTrue(job.preview.observed)
+                self.assertEqual(dict(job.preview.candidate.files), job.playtest.files)
+
+    def test_atomic_first_save_retry_modify_restore_and_credits(self):
+        for shared in (False, True):
+            with self.subTest(shared=shared), TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'games'
+                if shared:
+                    root.mkdir(mode=0o700)
+                    catalog = GameCatalog.inspect(root).open()
+                else:
+                    catalog = GameCatalog(root)
+                job = build(Fixture())
+                job.call('open_playtest', {})
+                job.call('submit_preview', CARD | REPORT)
+                self.assertFalse(any(len(p.name) == 32 for p in root.iterdir()) if root.exists() else False)
+                receipt, project = catalog.import_destination(), uuid4().hex
+                key = dict(model='test/builder', thinking='medium')
+                save = lambda: catalog.save_import(project, receipt, job.preview, **key)
+                with patch('kid_agent.games.catalog._rename_new', side_effect=OSError('disk full')):
+                    with self.assertRaisesRegex(OSError, 'disk full'):
+                        save()
+                self.assertFalse((root / project).exists())
+                self.assertFalse(list(root.glob('.new-*')))
+
+                def ambiguous(*args):
+                    _rename_new(*args)
+                    raise OSError('sync interrupted')
+
+                with patch('kid_agent.games.catalog._rename_new', side_effect=ambiguous):
+                    with self.assertRaisesRegex(OSError, 'sync interrupted'):
+                        save()
+                saved = save()
+                self.assertEqual(saved, save())
+                m = catalog.read(project)[1]
+                self.assertEqual(list(m['revisions']), [saved.revision])
+                self.assertEqual(m['revisions'][saved.revision]['playtest'], 'manual')
+                self.assertTrue(saved.kept)
+                candidate = dict(job.preview.candidate.files)
+                self.assertEqual(snapshot(saved.files), candidate)
+                self.assertIn(COMMIT, (root / project / 'UPSTREAM.txt').read_text())
+                view = catalog.versions(project, saved.revision)
+                self.assertEqual([(v.number, v.message) for v in view.entries], [(1, 'First playable version')])
+                approval = Approval.bind(saved, candidate, 'test/builder', DirectChange('Make larger seeds.'))
+                broker = FileBroker(snapshot(saved.files), card=approval.card)
+                for name, args in (('delete_file', {}), ('write_file', {'text': '{}'}),
+                                   ('replace_text', {'old_text': 'MIT', 'new_text': 'GPL'})):
+                    with self.assertRaisesRegex(ValueError, 'credits'):
+                        broker.call(name, args | {'path': IMPORT_CREDITS})
+                broker.call('replace_text', dict(path='garden.js', old_text='score++', new_text='score += 2'))
+                broker.call('submit_preview', {})
+                with self.assertRaisesRegex(ValueError, 'credits'):
+                    catalog.keep(approval, candidate | {IMPORT_CREDITS: b'{}'}, message='Bad credit edit')
+                changed = catalog.keep(approval, broker.candidate.files, message='Made larger seeds')
+                view = catalog.versions(project, changed.revision)
+                self.assertEqual([v.number for v in view.entries], [2, 1])
+                restored, files = catalog.restore(project, changed.revision, 1, receipt=view.receipt)
+                self.assertEqual(files, candidate)
+                self.assertEqual(snapshot(restored.files), candidate)
+                self.assertEqual([v.number for v in catalog.versions(project, restored.revision).entries], [3, 2, 1])
+                subprocess.run(['git', f'--git-dir={root / project / "history.git"}', 'fsck', '--strict'], check=True)
+                second = catalog.save_import(uuid4().hex, catalog.import_destination(), job.preview, **key)
+                self.assertNotEqual(second.id, project)
+
+    def test_replaced_library_and_existing_project_never_overwritten(self):
+        job = build(Fixture())
+        job.call('submit_preview', CARD | REPORT)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'games'
+            root.mkdir(mode=0o700)
+            catalog = GameCatalog.inspect(root).open()
+            dest = catalog.import_destination()
+            root.rename(root.with_name('hidden'))
+            with self.assertRaises(LibraryError):
+                catalog.save_import(uuid4().hex, dest, job.preview, model='m', thinking='off')
+            root.with_name('hidden').rename(root)
+            key = uuid4().hex
+            (root / key).mkdir(mode=0o700)
+            with self.assertRaises(FileNotFoundError):
+                catalog.save_import(key, dest, job.preview, model='m', thinking='off')
+            self.assertEqual(list((root / key).iterdir()), [])

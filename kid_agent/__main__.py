@@ -23,7 +23,7 @@ def main(argv=None):
             from .games.files import validate
             from .games.history import HistoryError, check_git
             from .games.three import bundled_files
-            from .agent.policy import ROLES, prompt
+            from .agent.policy import IMPORT_VARIANT, ROLES, prompt, worker_tools
             from .learn.speech import check_bundle
             from .learn.starter_catalog import CardDeck
             from ctypes import CDLL
@@ -37,6 +37,9 @@ def main(argv=None):
             print('Phonon 40M English: bundled model and both voices verified')
             for role in ROLES:
                 prompt(role, 10)
+            prompt('create-worker', 10, variant=IMPORT_VARIANT)
+            worker_tools(variant=IMPORT_VARIANT)
+            print('GitHub import: packaged builder skill available')
             if len(CardDeck().cards()) != 3:
                 raise ValueError('Missing bundled Learn starter cards.')
             try:

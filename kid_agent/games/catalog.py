@@ -1,5 +1,6 @@
 """Project owners, immutable publication, and explicit revision selection."""
 from contextlib import contextmanager
+from ctypes import CDLL
 from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
@@ -16,7 +17,7 @@ from ..agent.limits import check_submit, utf16_units
 from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
 from .cover import PATH as COVER
 from . import history
-from .files import DIR, fingerprint, materialize, revision_stamp, snapshot, validate
+from .files import DIR, IMPORT_CREDITS, fingerprint, materialize, revision_stamp, snapshot, validate
 from .ideas import SLOTS, choose as choose_ideas, from_manifest
 from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, FIRST_COMMIT, PLAN_SUMMARY_LIMITS, card_changes, commit_message, plain
 
@@ -256,6 +257,24 @@ def _file_lock(folder, name, *, wait=False):
             os.close(fd)
     finally:
         os.close(parent)
+
+
+def _rename_new(fd, source, dest):
+    # Linux guarantees no replacement, even if a conflicting empty directory
+    # arrives after the identity and collision checks (e.g. a sync client).
+    rename = CDLL(None, use_errno=True).renameat2
+    if rename(fd, os.fsencode(source), fd, os.fsencode(dest), 1) != 0:  # RENAME_NOREPLACE
+        from ctypes import get_errno
+        error = get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+@dataclass(frozen=True)
+class ImportDestination:
+    root: Path
+    scope: str
+    identity: str
+    inode: tuple[int, int] | None
 
 
 class GameCatalog:
@@ -513,6 +532,96 @@ class GameCatalog:
             key = uuid4().hex
         return self._publish(key, row, BLANK, {'blank': True})
 
+    def import_destination(self):
+        # No library creation or sample initialization during an import or Try.
+        if self.root.absolute() != self.root.resolve():
+            raise LibraryError('The game library must not use a linked path.')
+        try:
+            st = self.check_root().stat()
+            inode = (st.st_dev, st.st_ino)
+        except FileNotFoundError:
+            if self.shared:
+                raise
+            inode = None  # The ordinary default folder may not exist yet.
+        return ImportDestination(self.root, self.scope, self.identity, inode)
+
+    def save_import(self, key, destination, preview, *, model, thinking):
+        if not isinstance(key, str) or not ID.fullmatch(key) or key == SNAKE_ID:
+            raise ValueError('Invalid import project ID.')
+        current = self.import_destination()
+        if (current.root, current.scope, current.identity) != (destination.root, destination.scope, destination.identity) or (
+                destination.inode is not None and current.inode != destination.inode):
+            raise LibraryError('The selected library changed. Reopen it before saving the import.')
+        files = preview.candidate.files
+        credits = preview.credits
+        if files.get(IMPORT_CREDITS) != credits.data() or COVER not in files:
+            raise ValueError('Import files, cover or credits are incomplete.')
+        validate(files)
+        card = history.card_fields(preview.candidate.card_changes)
+        digest = fingerprint(files)
+        provenance = dict(source=credits.source, commit=credits.commit, license=credits.license,
+                          credits=sha256(files[IMPORT_CREDITS]).hexdigest(), builder=model, thinking=thinking)
+        receipt = sha256(encode([key, card, digest, provenance])).hexdigest()
+        # Default is created only on an explicit Save. Never create a custom library here.
+        root = self._make_root()
+        root_fd = os.open(root, DIR)
+        tmp = temp_inode = None
+        try:
+            opened = os.fstat(root_fd)
+            inode = (opened.st_dev, opened.st_ino)
+            if ((destination.inode is not None and destination.inode != inode) or
+                    self.import_destination().inode != inode):
+                raise LibraryError('The games folder was replaced. Nothing was saved.')
+            if os.path.lexists(root / key):
+                game, m = self.read(key)
+                if (m.get('import_receipt') == receipt and len(m['revisions']) == 1 and game.kept
+                        and history.card_fields(m['revisions'][game.revision]) == card
+                        and fingerprint(snapshot(game.files)) == digest):
+                    self._history(root / key, m, recover=False, complete=True)
+                    return game  # Save already crossed the atomic publication point.
+                raise FileExistsError('This import ID is already in use. Nothing was overwritten.')
+            tmp = Path(tempfile.mkdtemp(dir=root, prefix='.new-'))
+            temp_stat = tmp.stat()
+            temp_inode = (temp_stat.st_dev, temp_stat.st_ino)
+            rev = uuid4().hex
+            revisions = private_dir(tmp / 'revisions')
+            materialize(revisions / rev, files)
+            sync_dir(revisions)
+            atomic(tmp / 'UPSTREAM.txt', credits.upstream())
+            repo = history.Repository(tmp / history.REPO, create=True)
+            oid = repo.commit(repo.tree(files, card), history.ZERO, rev, FIRST_COMMIT)
+            repo.sync_objects()
+            repo.transaction([f'create {history.MAIN} {oid}', f'create refs/tags/v1 {oid}'])
+            row = {**card, 'kept': True, 'playtest': 'manual'}
+            m = dict(schema=1, id=key, current=rev, provenance=provenance, git_history=True,
+                     import_receipt=receipt, revisions={rev: row})
+            atomic(tmp / 'project.json', encode(m))
+            repo.contents(history.published(repo, m)[0][1])
+            sync_dir(tmp)
+            if self.import_destination().inode != inode or os.stat(tmp.name, dir_fd=root_fd, follow_symlinks=False).st_ino != temp_inode[1]:
+                raise LibraryError('The games folder was replaced. Nothing was saved.')
+            _rename_new(root_fd, tmp.name, key)
+            os.fsync(root_fd)
+            return self._game(root / key, m)
+        finally:
+            try:
+                if tmp and temp_inode:
+                    state = tmp.lstat()
+                    if (state.st_dev, state.st_ino) == temp_inode and stat.S_ISDIR(state.st_mode):
+                        shutil.rmtree(tmp, ignore_errors=True)
+            except FileNotFoundError:
+                pass
+            finally:
+                os.close(root_fd)
+
+    @staticmethod
+    def _check_credits(m, files):
+        record = m.get('provenance', {})
+        if isinstance(record, dict) and 'credits' in record:
+            raw = files.get(IMPORT_CREDITS)
+            if raw is None or sha256(raw).hexdigest() != record['credits']:
+                raise ValueError('The app-owned import credits changed. Restore the original credits in Files before editing.')
+
     def _publish(self, key, row, files, provenance, notice=None):
         rev = uuid4().hex
         tmp = Path(tempfile.mkdtemp(dir=self.root, prefix='.new-'))
@@ -590,6 +699,7 @@ class GameCatalog:
             if self.shared:
                 revision_stamp(game.files)
             files = snapshot(game.files)
+            self._check_credits(m, files)
             current = Approval.bind(game, files, approved.model, approved.request)
         except (ValueError, OSError) as exc:
             raise StaleBase(message) from exc
@@ -726,6 +836,7 @@ class GameCatalog:
                 details = {'approved_plan': approved.digest}
             card = history.card_fields(card)
             validate(files)
+            self._check_credits(m, files)
             repo, commits, refs = self._history(root, m)
             if current['kept']:
                 if repo:
@@ -801,6 +912,7 @@ class GameCatalog:
                     revision_stamp(folder)
                 files = snapshot(folder)
                 card = history.card_fields(m['revisions'][version.revision])
+            self._check_credits(m, files)
             if (files, card) == (base_files, base_card):
                 raise NothingChanged()
 

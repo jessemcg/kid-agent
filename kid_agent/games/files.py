@@ -22,6 +22,7 @@ TEXT = {'.html', '.css', '.js', '.mjs', '.json', '.svg'}
 COUNT, FILE, TOTAL = 96, 2 * 1024 * 1024, 12 * 1024 * 1024
 PART = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\Z')
 RESERVED = {'project.json', 'pack.json', 'settings.json', 'package.json', 'license', 'notice', 'copying', 'upstream'}
+IMPORT_CREDITS = 'import-credits.json'  # Valid playable data, never a worker write target.
 DIR = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC
 
 
@@ -297,6 +298,8 @@ class FileBroker:
             return 'Preview candidate validated. End the turn now.'
         path = args.get('path')
         path_parts(path)
+        if name != 'read_file' and path.split('/')[0].casefold() == IMPORT_CREDITS:
+            raise ValueError('Import credits are maintained by Kid Agent.')
         if Path(path).suffix not in TEXT:
             raise ValueError('Only text game assets may be read or edited by the builder.')
         if name == 'read_file':
@@ -306,10 +309,20 @@ class FileBroker:
                 raise ValueError('Invalid read offset.')
             text = raw.decode()
             return {'text': text[offset:offset+18000], 'next': offset+18000 if len(text) > offset+18000 else None}
-        if name == 'write_file':
-            text = args.get('text')
-            if not isinstance(text, str) or len(text) > 48000:
-                raise ValueError('Write must contain at most 48,000 characters.')
+        if name in ('write_file', 'replace_text'):
+            if name == 'replace_text':
+                old, new = args.get('old_text'), args.get('new_text')
+                if not isinstance(old, str) or not 1 <= len(old) <= 8000 or not isinstance(new, str) or len(new) > 8000:
+                    raise ValueError('Use a nonempty match and at most 8,000 characters per replacement argument.')
+                before = self.files[path].decode()
+                start = before.find(old)
+                if start < 0 or before.find(old, start + 1) >= 0:
+                    raise ValueError('The old text must match exactly once in the staged file.')
+                text = before[:start] + new + before[start + len(old):]
+            else:
+                text = args.get('text')
+                if not isinstance(text, str) or len(text) > 48000:
+                    raise ValueError('Write must contain at most 48,000 characters.')
             trial = {**self.files, path: text.encode()}
             validate(trial, entry=False)
             self.files = trial

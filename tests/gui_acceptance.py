@@ -85,7 +85,7 @@ def run():
             return '', [('offer_plan', PLAN)]
         if 'write_file' in names:
             counts['builder'] += 1
-            assert names == {'list_files', 'read_file', 'write_file', 'delete_file', 'set_cover', 'submit_preview'}
+            assert names == {'list_files', 'read_file', 'write_file', 'replace_text', 'delete_file', 'set_cover', 'submit_preview'}
             user, = [text_content(m['content']) for m in messages if m['role'] == 'user']  # Fresh worker; no planner history.
             direct = user in (BLUE, UP)
             submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
@@ -255,7 +255,7 @@ def run():
             elif stage == 4 and create.conversation.entry.get_mapped():
                 conv = create.conversation
                 assert create.game is None and not conv.stop_button.get_visible() and not create.files_button.get_visible()
-                assert create.prompt.get_label() == 'What’s your game idea?'
+                assert create.prompt.get_label() == 'Type a game idea or paste a GitHub link'
                 conv.entry.set_text('A draft that stays here')
                 conv.stack.set_visible_child_name('pi')
                 conv.stack.set_visible_child_name('answer')

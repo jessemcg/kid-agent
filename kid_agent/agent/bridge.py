@@ -15,17 +15,23 @@ from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
 from .limits import check_submit
 from .pi import FLAGS, agent_env, executable, prepare, trusted_agent, verify_version
-from .policy import ROLES, guided_worker, prompt
+from .policy import DESKTOP_TOOLS, IMPORT_INTERNAL, IMPORT_VARIANT, ROLES, guided_worker, prompt, worker_tools
 
 LIMIT = 256 * 1024
 
 
 class Bridge:
-    def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off', startup_budget=None):
+    def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off', startup_budget=None,
+                 variant=None):
         if thinking not in THINKING_LEVELS:
             raise ValueError('Invalid reasoning effort.')
         self.role, self.model, self.tool, self.event = role, model, tool, event
-        self.tools = ROLES[role] if tools is None else tools
+        if variant is not None and (role != 'create-worker' or variant != IMPORT_VARIANT or tools is not None):
+            raise ValueError('Invalid role variant.')
+        self.variant = variant
+        self.tools = worker_tools(variant=variant) if variant else ROLES[role] if tools is None else tools
+        if not variant and self.tools.keys() & (worker_tools(variant=IMPORT_VARIANT).keys() - ROLES['create-worker'].keys()):
+            raise ValueError('Import tools require the fixed import variant.')
         self.desktop = None
         if role in ('create-planner', 'create-worker'):
             entry = (source or trusted_agent()) / 'npm/node_modules/@agent-sh/computer-use-linux/pi/extension/index.ts'
@@ -47,12 +53,12 @@ class Bridge:
             self.listener.listen(1)
             self.listener.settimeout(0.15)
             prompt_file = root / 'policy.txt'
-            atomic(prompt_file, prompt(role, age).encode())
+            atomic(prompt_file, prompt(role, age, variant=variant).encode())
             program = executable()
             self.env = agent_env(directory, program)
             self.env.update(KID_AGENT_ROLE=role, KID_AGENT_RUN=self.run, KID_AGENT_TOKEN=self.token,
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model, KID_AGENT_DESKTOP='1' if self.desktop else '0',
-                            KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
+                            KID_AGENT_VARIANT=variant or '', KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
             verify_version(program, self.env, self.cwd, budget=startup_budget)
             self.argv = [program, '--agent-dir', str(directory), *FLAGS,
                          *(['--extension', str(self.desktop)] if self.desktop else []),
@@ -60,7 +66,9 @@ class Bridge:
                          '--thinking', thinking, '--system-prompt', str(prompt_file)]
             # The CLI allowlist persists after startup. Include the extension's
             # namespace so its loader can activate native tools during Create.
-            allowed = [*self.tools, *(['computer_use_linux_*'] if self.desktop else [])]
+            desktop_allow = (['computer_use_linux_' + tool for tool in ('tools', *DESKTOP_TOOLS)]
+                             if variant else ['computer_use_linux_*'])
+            allowed = [*self.tools, *(desktop_allow if self.desktop else [])]
             self.argv += ['--tools', ','.join(allowed)] if allowed else ['--no-tools']
         except Exception:
             if hasattr(self, 'listener'):
@@ -213,12 +221,16 @@ class Bridge:
                             self.event('busy', *requested, None)
                         elif kind == 'tool' and ack:
                             name, args, call = msg.get('name'), msg.get('args'), msg.get('call')
-                            if (not isinstance(name, str) or name not in self.tools or not isinstance(args, dict)
-                                    or not isinstance(call, str) or len(call) > 12 or call in calls or len(calls) >= 80):
+                            internal = IMPORT_INTERNAL if self.variant and self.desktop else {}
+                            if not isinstance(name, str) or not isinstance(args, dict):
+                                raise ValueError('Invalid Pi tool call.')
+                            schema = self.tools[name][1] if name in self.tools else internal.get(name)
+                            if (schema is None or not isinstance(call, str) or len(call) > 12 or call in calls
+                                    or len(calls) >= (160 if internal else 80)):
                                 raise ValueError('Invalid or excessive Pi tool calls.')
                             calls.add(call)
                             if not canceled.is_set():
-                                jobs.put_nowait((requested, name, args, self.tools[name][1], call, tool, canceled))
+                                jobs.put_nowait((requested, name, args, schema, call, tool, canceled))
                         elif kind in ('completed', 'aborted', 'failed', 'rejected') and (ack or kind == 'rejected'):
                             text = msg.get('text')
                             if kind == 'completed' and (not isinstance(text, str) or not text.strip() or len(text) > 32000 or '\0' in text):

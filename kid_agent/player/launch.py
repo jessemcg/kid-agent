@@ -48,6 +48,15 @@ class BuildPlaytest:
                 raise ValueError('This build has ended.')
         return {'title': f'Kid Agent · {self.title}', 'pid': player.process.pid}
 
+    def alive(self, pid):
+        with self.lock:
+            return (not self.closed and self.player is not None and self.player.process.pid == pid
+                    and self.player.process.poll() is None)
+
+    def returncode(self):
+        with self.lock:
+            return self.player.process.poll() if self.player else None
+
     def close(self):
         with self.lock:
             self.closed = True

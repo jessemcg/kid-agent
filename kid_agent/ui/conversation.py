@@ -131,17 +131,19 @@ class Presentation:
     question: str | None
     on_failure: Callable[[str], None] | None = None
     from_choice: bool = False
+    stop_immediately: bool = False
 
 
 class Conversation:
     def __init__(self, window, submit, reset, *, initial, followup, reset_label,
                  page_title, composer_heading=None, context=None, explore=False, direct_submit=None,
-                 answer_action=None):
+                 answer_action=None, import_submit=None):
         self.window, self.submit_callback, self.reset_callback = window, submit, reset
         self.answer_action = answer_action
         self.initial, self.followup = initial, followup
         self.explore, self.compact, self.read_position = explore, False, 0
-        self.saved_edit = self.guided_edit = self.narrow_composer = False
+        self.saved_edit = self.guided_edit = self.narrow_composer = self.fresh_create = False
+        self.import_button = None
         box = self.box = vbox(7)
         self.widget = conversation_layout(box, has_page_title=True)
         box.append(page_title)
@@ -292,6 +294,10 @@ class Conversation:
             self.direct_button = button('Make this change', direct_submit, suggest=False)
             flow_add(self.action_row, self.direct_button)
             self.direct_button.bind_property('visible', self.direct_button.get_parent(), 'visible')
+            if import_submit is not None:
+                self.import_button = button('Import game', lambda _: import_submit(self.entry.get_text().strip()))
+                flow_add(self.action_row, self.import_button)
+                self.import_button.bind_property('visible', self.import_button.get_parent(), 'visible')
             self.composer.append(self.action_row)
             self.composer_group.append(composer_heading)
             self.stop_button = button('Stop', self.stop)
@@ -405,8 +411,8 @@ class Conversation:
         self.spinner.set_visible(self.busy)
         self.spinner.set_spinning(self.busy)
 
-    def set_saved_edit(self, *, saved, guided):
-        self.saved_edit, self.guided_edit = saved, guided
+    def set_saved_edit(self, *, saved, guided, fresh=False):
+        self.saved_edit, self.guided_edit, self.fresh_create = saved, guided, fresh
         self.update()
 
     def _create_actions(self):
@@ -415,7 +421,11 @@ class Conversation:
         self.send_button.set_label('Plan it' if offer_direct else send_label)
         self.direct_button.set_visible(offer_direct and not self.locked)
         self.direct_button.set_sensitive(self.send_button.get_sensitive() and bool(self.entry.get_text().strip()))
-        self.composer.set_orientation(Gtk.Orientation.VERTICAL if self.narrow_composer and offer_direct
+        offer_import = bool(self.import_button and self.fresh_create and not (self.locked or self.busy or self.displayed))
+        if self.import_button:
+            self.import_button.set_visible(offer_import)
+            self.import_button.set_sensitive(self.send_button.get_sensitive() and bool(self.entry.get_text().strip()))
+        self.composer.set_orientation(Gtk.Orientation.VERTICAL if self.narrow_composer and (offer_direct or offer_import)
                                       else Gtk.Orientation.HORIZONTAL)
         self.stop_button.set_visible(self.busy)
         self.stop_button.set_sensitive(self.busy and not self.stop_requested)
@@ -443,11 +453,11 @@ class Conversation:
     def request_reset(self, *_):
         self.reset_callback()
 
-    def start(self, question=None, *, on_failure=None, status=None, from_choice=False):
+    def start(self, question=None, *, on_failure=None, status=None, from_choice=False, stop_immediately=False):
         """Accept a turn before any async staging, startup or bridge acknowledgement."""
         if self.busy or self.closed:
             return None
-        self.active = Presentation(question, on_failure, from_choice)
+        self.active = Presentation(question, on_failure, from_choice, stop_immediately)
         if self.answer_action is not None:
             self.answer_action.invalidate()
         self.stop_requested = False
@@ -673,7 +683,7 @@ class Conversation:
 
     def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, tools=None,
                thinking='off', authorize=None, unauthorized='Choose a Tutor model in Parent settings to ask questions.',
-               plan_message=False):
+               plan_message=False, variant=None):
         if presentation is None or presentation is not self.active:
             return
         self.pending = (prompt, done, tool, authorize, unauthorized, plan_message)
@@ -694,11 +704,13 @@ class Conversation:
                 return
             self.bridge = bridge
             self._terminal_start(stamp, bridge)
-        background(lambda: Bridge(role, model, age, tool, event, source=source, tools=tools, thinking=thinking), prepared)
+        background(lambda: Bridge(role, model, age, tool, event, source=source, tools=tools, thinking=thinking,
+                                  **({'variant': variant} if variant else {})), prepared)
 
     def _terminal_start(self, stamp, bridge):
         clear(self.terminal_area)
-        terminal = SessionTerminal(interactive=bridge.role in ('create-planner', 'create-worker'))
+        terminal = SessionTerminal(interactive=bridge.role in ('create-planner', 'create-worker')
+                                   and getattr(bridge, 'variant', None) is None)
         # Create's status row also holds Stop; leave it room at the minimum height.
         terminal.set_size(*((29, 5) if self.explore else (24, 3)))
         terminal.set_scroll_on_output(False)
@@ -826,7 +838,10 @@ class Conversation:
     def stop(self, *_):
         if not self.busy or self.stop_requested:
             return
-        if self.current and self.bridge:
+        if self.active.stop_immediately:
+            self.close_run()
+            self.fail(self.active, 'aborted')
+        elif self.current and self.bridge:
             self.stop_requested = True
             try:
                 self.bridge.stop(*self.current[:2])

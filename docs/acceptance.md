@@ -1,5 +1,64 @@
 # Kid Agent acceptance
 
+## Import a GitHub game
+
+- Run `kid-agent --check` and `python -m unittest -v tests.test_import`. The
+  offline GitHub fixture covers link parsing, paging, nested assets, exact
+  pinned bytes, source/notice conflicts, cancellation, limits, and separate
+  throttling. Publication uses disposable default and shared libraries. Simulate
+  failures before and just after the no-replace rename; retry the same project,
+  then modify, commit, restore and run `git fsck --strict` with credits intact.
+- Run `python -m tests.import_acceptance` on an untiled desktop for real GTK
+  and a loopback Pi builder. Check mixed Send/Import keyboard navigation at
+  875 × 690 and **320 × 405**, tab/draft preservation, builder-only dispatch,
+  one job per activation pair, Stop during fetch and player testing, changing
+  model/effort before dispatch, decline, fallback, and Save gating/retry. Use
+  `KID_IMPORT_INTERACTIVE=1` on the `test_link_uses_selected_builder_save_retry_and_ordinary_modify`
+  case to open the real manual preview: plant a seed, restart and return. The
+  default test controls only the manual-player result; the worker-player Stop
+  case uses a real disposable player.
+- `KID_TEST_DESKTOP_PI=1 python -m unittest -v tests.test_builder_desktop`
+  uses the installed Linux Computer Use extension and a loopback provider. The
+  import case must refuse setup/window listings, screenshot capture, a foreign
+  PID, and a modified keyboard shortcut. It should observe **Seeds: 0 → 1 → 0**
+  through the scoped player's web accessibility tree and bind the report to
+  those files. Run on an unlocked desktop with verified window targeting. If
+  unavailable, the app offers manual Try rather than broadening the scope.
+- Opt in to public network access with `python -m tests.import_1024_probe`
+  (no model, no real library). It fetches 1024 Moves at
+  `d82863909d8b583dc0d4d35228597a8ec3ff0d20`, stages its verified files and GPL
+  license, corrects the legacy charset and shader bindings, and renders a new
+  cover. In the real player, start the game and look for the teal board and cube.
+  Wait out the introductory tutorial, then make one move and Restart. Confirm
+  **0 → 1 → 0**, return with **Back to games**, and confirm the check after
+  returning. The test then publishes exactly one playable v1 in a temporary
+  library. Reopen the saved copy and repeat, without contacting GitHub again.
+  No copy of the example or special import rule ships in Kid Agent.
+
+### Home results — GitHub import, 2026-12-04
+
+- Read-only `--check` passed. The 98-case unit/loopback Pi run passed with
+  five opt-in cases skipped. The targeted native desktop test passed separately:
+  the fixture builder was refused unrelated calls, could plant a seed and
+  restart, and its result came from the scoped tree. The GTK import suite passed
+  with larger text at both window sizes. In the real manual Try, the seed counter
+  changed from zero to one and back to zero; the unchanged library and exact-file
+  save/retry checks passed. No hosted builder was used.
+- The pinned GitHub probe ran in a disposable local GNOME session with separate
+  runtime and app data. A temporary test wrapper captured WebKit's rendered view;
+  the teal board and cube were visible in the preview and saved replay. Game
+  controls took the counter **0 → 1 → 0** both times. The new cover and credits
+  were in the sole v1, and the reopened files matched the preview. These were
+  scripted adaptations and observed interactions, not model claims; no claim is
+  made about all levels or sounds.
+- The player isolation probe reported Canvas 2D, WebGL2, Web Audio, and local
+  Wasm; the external HTTP listener received no requests. The existing interactive
+  GUI regression and shared-library tests completed with fixture data. The broad
+  conversation suite had two failures also reproduced on unchanged `HEAD`: the
+  Create choices test timed out waiting for a mapped direct-action button, and
+  the narrow Learn reader measured 65 px instead of 100 px. The live document
+  portal mount stayed unchanged.
+
 ## Time machine and local Git
 
 With the disposable checkout and temporary app data described below:

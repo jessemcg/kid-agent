@@ -1,12 +1,15 @@
 """Guided plans and explicit saved-game edits share a preview and save lifecycle."""
+from dataclasses import dataclass
 from uuid import uuid4
 
 from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
 from ..agent.limits import check_submit
-from ..agent.policy import worker_tools
-from ..games.catalog import Approval, BLANK, DirectChange, NothingChanged, Plan, StaleBase
+from ..agent.policy import IMPORT_VARIANT, worker_tools
+from ..games.catalog import Approval, BLANK, DirectChange, ImportDestination, NothingChanged, Plan, StaleBase
 from ..games.files import FileBroker, fingerprint, snapshot, suggested_note
+from ..games.github import LINK_LIKE, parse_link
+from ..games.import_game import ImportBuild, ImportedPreview
 from ..games.ideas import choose, split_reply
 from ..games.metadata import commit_message, plain
 from ..player.launch import BuildPlaytest
@@ -17,12 +20,25 @@ from .conversation import AnswerText, Conversation
 from .markdown import append, tag_buffer
 
 
+IMPORT_LABEL = 'Type a game idea or paste a GitHub link'
+
+
+@dataclass(frozen=True)
+class ImportReview:
+    project: str
+    destination: ImportDestination
+    model: str
+    thinking: str
+    preview: ImportedPreview
+
+
 class Create:
     def __init__(self, window):
         self.window = window
         self.catalog = window.catalog
         self.game = self.plan = self.approval = self.candidate = self.base_files = self.planner_prefs = None
         self.plan_context = self.plan_epoch = self.idea_origin = self.builder_dialog = None
+        self.import_job = self.import_review = self.import_actions = None
         self.preview_ideas = {}
         self.idea_key = self.first_idea = None
         self.tried = self.building = self.staging = self.opening = self.publishing = self.reload_required = False
@@ -63,7 +79,8 @@ class Create:
         self.plan_area = vbox(8)
         self.conversation = Conversation(window, self.idea, self.start_over, initial='Send', followup='Send',
                                          reset_label='Start over', page_title=view_title('create'),
-                                         composer_heading=heading, context=self.plan_area, direct_submit=self.make_change)
+                                         composer_heading=heading, context=self.plan_area, direct_submit=self.make_change,
+                                         import_submit=self.import_game)
         for action in (self.files_button, self.history_button, self.conversation.reset_button):
             action.add_css_class('flat')
             flow_add(self.project_actions, action)
@@ -77,6 +94,8 @@ class Create:
         self.project_row.set_orientation(Gtk.Orientation.VERTICAL if narrow else Gtk.Orientation.HORIZONTAL)
         self.conversation.narrow(narrow)
         self.conversation.set_compact(compact)
+        if self.import_actions is not None:
+            self.import_actions.set_orientation(Gtk.Orientation.VERTICAL if narrow else Gtk.Orientation.HORIZONTAL)
 
     def update_project(self):
         self.close_history()
@@ -95,14 +114,15 @@ class Create:
         self.project_identity.set_visible(self.game is not None)
         self.files_button.set_visible(self.game is not None)
         self.history_button.set_visible(bool(self.game and self.game.kept))
-        question = 'What would you like to change?' if self.game else 'What’s your game idea?'
-        self.prompt.set_label(question)
-        self.conversation.entry.update_property([Gtk.AccessibleProperty.LABEL], [question])
         self.update_editor()
 
     def update_editor(self):
         saved = bool(self.game and self.game.kept)
-        self.conversation.set_saved_edit(saved=saved, guided=self.planner_prefs is not None)
+        fresh = not (self.game or self.planner_prefs or self.import_job or self.import_review)
+        question = ('What would you like to change?' if self.game else IMPORT_LABEL if fresh else 'What’s your game idea?')
+        self.prompt.set_label(question)
+        self.conversation.entry.update_property([Gtk.AccessibleProperty.LABEL], [question])
+        self.conversation.set_saved_edit(saved=saved, guided=self.planner_prefs is not None, fresh=fresh)
         game = self.game
         key = ((game.id, game.revision, game.ideas) if saved and game.ideas and not
                (self.planner_prefs or self.building or self.candidate or self.reload_required) else None)
@@ -263,6 +283,9 @@ class Create:
         self.confirm(fresh_idea, reset=True)
 
     def release_build(self):
+        if self.import_job:
+            self.import_job.close()
+            self.import_job = None
         if self.plan_prototype:
             self.plan_prototype.close()
             self.plan_prototype = None
@@ -278,7 +301,8 @@ class Create:
         self.close_history()
         self.clear_note()
         self.conversation.reset()
-        self.plan = self.approval = self.candidate = self.planner_prefs = None
+        self.plan = self.approval = self.candidate = self.planner_prefs = self.import_review = None
+        self.import_actions = None
         self.plan_context = self.plan_epoch = self.idea_origin = None
         self.preview_ideas = {}
         if self.builder_dialog:
@@ -302,6 +326,9 @@ class Create:
         conv = self.conversation
         if (self.opening or self.building or self.candidate or conv.busy or conv.closed or self.builder_dialog
                 or self.window.closing or (self.game and self.window.game_busy(self.game.id))):
+            return
+        if not (self.game or self.planner_prefs or from_choice) and LINK_LIKE.fullmatch(question):
+            conv.status.set_label('Use Import game to bring in a GitHub game.')
             return
         prefs = self.planner_prefs or self.window.preferences
         if not prefs.planner or self.window.preferences.planner != prefs.planner:
@@ -676,6 +703,79 @@ class Create:
 
         background(prepare, staged)
 
+    def import_game(self, draft):
+        conv = self.conversation
+        if (self.game or self.planner_prefs or self.opening or self.building or self.candidate or conv.busy
+                or conv.closed or conv.locked or conv.displayed or self.window.player or self.window.launching
+                or self.window.closing):
+            return
+        try:
+            link = parse_link(draft)
+        except ValueError as exc:
+            conv.status.set_label(str(exc))
+            return
+        prefs = self.window.preferences
+        if not prefs.builder:
+            conv.status.set_label('Choose a Game builder model in Parent settings before importing.')
+            return
+        project = uuid4().hex
+        catalog, generation = self.catalog, self.window.library_generation
+        job = self.import_job = ImportBuild(link, BuildPlaytest(f'Import playtest · {project[:12]}'))
+        self.building = conv.locked = True  # gate double activation before any async work
+        conv.close_run()
+        conv.show_terminal_placeholder()
+        conv.terminal = None
+
+        def failed(kind):
+            conv.close_run()
+            self.building = conv.locked = False
+            self.release_build()
+            self.update_editor()
+            if kind == 'failed':
+                detail = job.declined or job.source.failure or job.last_error or 'The builder didn’t finish preparing this game.'
+                conv.status.set_label(f'{detail} Nothing was saved.')
+
+        turn = conv.start(draft, on_failure=failed, status='Checking the games folder…', stop_immediately=True)
+        self.update_editor()
+        changed_builder = 'The Game builder selection changed. Check Parent settings and try again.'
+
+        def authorized():
+            current = self.window.preferences
+            return (self.window.current_library(catalog, generation) and not job.source.canceled.is_set()
+                    and current.builder == prefs.builder and current.builder_thinking == prefs.builder_thinking)
+
+        def prepared(destination, error):
+            if turn is not conv.active or job is not self.import_job or self.window.closing:
+                job.close()
+                return
+            if error or not authorized():
+                conv.fail(turn, 'unavailable', str(error) if error else changed_builder)
+                return
+
+            def done(presentation, _answer):
+                if presentation is not conv.active or job is not self.import_job or self.window.closing:
+                    return
+                conv.close_run()
+                if not job.preview:
+                    conv.fail(presentation, 'failed')
+                    return
+
+                def ready():
+                    self.import_review = ImportReview(project, destination, prefs.builder, prefs.builder_thinking, job.preview)
+                    self.candidate = job.preview.candidate
+                    self.building = False
+                    self.release_build()
+                    self.preview_controls()
+
+                conv.present_context(presentation, self.plan_area, on_ready=ready, status='Ready for you to try')
+
+            conv.launch(turn, 'create-worker', prefs.builder, prefs.age,
+                        f'Prepare the public GitHub game at {link.url} for Kid Agent. Use the scoped source tools.',
+                        job.call, done, variant=IMPORT_VARIANT, thinking=prefs.builder_thinking,
+                        authorize=authorized, unauthorized=changed_builder)
+
+        background(catalog.import_destination, prepared)
+
     def reload_control(self):
         if self.game:
             self.reload_required = True
@@ -689,7 +789,8 @@ class Create:
 
     def preview_controls(self):
         clear(self.plan_area)
-        request = self.approval.request
+        imported = self.import_review
+        request = self.approval.request if self.approval else None
         candidate = self.candidate
         direct = isinstance(request, DirectChange)
         saved = bool(self.game and self.game.kept)
@@ -697,7 +798,18 @@ class Create:
         if saved:
             panel.add_css_class('conversation-card')
             self.plan_area.append(panel)
-        if direct:
+        if imported:
+            card, credits = candidate.card_changes, imported.preview.credits
+            title = text(card['title'], 'title-2')
+            title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            panel.append(title)
+            for label in (f"Goal: {card['goal']}", f"Controls: {card['controls']}",
+                          f'Source: {credits.source} · {credits.commit[:12]} · {credits.license}',
+                          ('Builder reported: ' if imported.preview.observed else '') + imported.preview.test_result):
+                line = text(label)
+                line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                panel.append(line)
+        elif direct:
             if candidate.card_changes:
                 panel.append(text('Changes to the Play card', 'heading'))
                 for field, value in candidate.card_changes.items():
@@ -745,11 +857,18 @@ class Create:
 
             entry.connect('changed', note_changed)
         else:
-            actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5)
             self.save_button = button('Save game', for_preview(self.keep), suggest=self.tried)
-            flow_add(actions, self.try_button)
-            flow_add(actions, self.save_button)
-            flow_add(actions, button('Change the plan', for_preview(self.revise)))
+            discard = button('Discard import' if imported else 'Change the plan', for_preview(self.revise))
+            if imported:
+                # Normal Tab order, even with the middle (Save) button disabled.
+                orientation = Gtk.Orientation.VERTICAL if self.conversation.narrow_composer else Gtk.Orientation.HORIZONTAL
+                actions = self.import_actions = Gtk.Box(orientation=orientation, spacing=6, halign=Gtk.Align.START)
+                for control in (self.try_button, self.save_button, discard):
+                    actions.append(control)
+            else:
+                actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5)
+                for control in (self.try_button, self.save_button, discard):
+                    flow_add(actions, control)
             self.plan_area.append(actions)
         self.update_preview_buttons()
 
@@ -768,10 +887,11 @@ class Create:
             self.try_button.add_css_class('suggested-action')
 
     def try_it(self, focus):
-        if (not self.candidate or not self.approval or self.building or self.window.player or self.window.launching
+        receipt = self.import_review or self.approval
+        if (not self.candidate or not receipt or self.building or self.window.player or self.window.launching
                 or self.window.closing):
             return
-        key = self.approval.project
+        key = receipt.project
         if not self.window.begin_game(key):
             return
         candidate = self.candidate
@@ -784,12 +904,15 @@ class Create:
                 self.tried = code == 0
                 self.update_preview_buttons()
                 self.try_button.grab_focus()
-                keep = 'Commit your changes' if self.game.kept else 'Save the game'
+                keep = 'Commit your changes' if self.game and self.game.kept else 'Save the game'
                 self.conversation.status.set_label(f'Manual try complete. {keep} if you like it.'
                                                    if self.tried else 'The preview did not finish. Nothing was saved.')
 
-        title = (self.approval.request.title if isinstance(self.approval.request, Plan)
-                 else candidate.card_changes.get('title', dict(self.approval.card)['title']))
+        if self.import_review:
+            title = candidate.card_changes['title']
+        else:
+            title = (self.approval.request.title if isinstance(self.approval.request, Plan)
+                     else candidate.card_changes.get('title', dict(self.approval.card)['title']))
         if not self.window.launch_player(dict(candidate.files), title, focus, finished):
             finished(-1)
 
@@ -797,18 +920,23 @@ class Create:
         if not self.candidate or self.building or self.window.player or self.window.launching or self.window.closing:
             return
         candidate = self.candidate
-        request = self.approval.request
-        saved = self.game.kept
+        imported = self.import_review
+        request = self.approval.request if self.approval else None
+        saved = bool(self.game and self.game.kept)
 
         def proceed():
             if candidate is not self.candidate or self.building or self.window.player or self.window.launching or self.window.closing:
                 return
-            self.discard_preview(request)
-            if saved:
-                self.conversation.status.set_label('Changes discarded. Your saved game stayed the same.')
+            if imported:
+                self.reset_work()
+                self.conversation.status.set_label('Import discarded. Nothing was saved.')
+            else:
+                self.discard_preview(request)
+                if saved:
+                    self.conversation.status.set_label('Changes discarded. Your saved game stayed the same.')
             self.conversation.entry.grab_focus()
 
-        label = 'Discard changes' if saved else 'Change the plan'
+        label = 'Discard import' if imported else 'Discard changes' if saved else 'Change the plan'
         ask(self.window, f'{label}?', 'The current preview will be cleared. Your saved game stays safe.', label, proceed,
             cancel_label='Keep preview')
 
@@ -826,13 +954,14 @@ class Create:
             self.review()
 
     def keep(self, *_):
-        if (not self.candidate or not self.approval or not self.tried or self.building or self.window.player
+        imported, candidate = self.import_review, self.candidate
+        approval = imported or self.approval
+        if (not candidate or not approval or not self.tried or self.building or self.window.player
                 or self.window.launching or self.window.closing):
             return
-        approval, candidate = self.approval, self.candidate
         catalog = self.catalog
         generation = self.generation
-        first_save = not self.game.kept
+        first_save = not self.game or not self.game.kept
         try:
             message = None if first_save else commit_message(self.note_text)
         except ValueError:
@@ -852,7 +981,7 @@ class Create:
                 return
             self.details.set_sensitive(True)
             if error:
-                if isinstance(error, (StaleBase, FileNotFoundError)):
+                if not imported and isinstance(error, (StaleBase, FileNotFoundError)):
                     self.reload_required = True
                     self.discard_preview(approval.request)
                 elif isinstance(error, NothingChanged):
@@ -871,8 +1000,14 @@ class Create:
             self.plan_area.append(button('Go to Play', lambda _: self.window.stack.set_visible_child_name('play'), suggest=True))
             self.focus_first_idea()
 
-        background(lambda: catalog.keep(approval, candidate.files, message=message, proposed=candidate.card_changes,
-                                             ideas=ideas, idea_origin=idea_origin), kept)
+        def publish():
+            if imported:
+                return catalog.save_import(imported.project, imported.destination, imported.preview,
+                                           model=imported.model, thinking=imported.thinking)
+            return catalog.keep(approval, candidate.files, message=message, proposed=candidate.card_changes,
+                                ideas=ideas, idea_origin=idea_origin)
+
+        background(publish, kept)
 
     def invalidate_history(self):
         self.history_request = None

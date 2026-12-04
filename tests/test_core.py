@@ -94,7 +94,8 @@ class GameTests(unittest.TestCase):
         guided = worker_tools(direct=False)
         direct = worker_tools(direct=True)
         self.assertEqual(set(direct), set(guided))
-        self.assertEqual(len(direct), 7)
+        self.assertEqual(len(direct), 8)
+        self.assertIn('replace_text', direct)
         self.assertEqual(ROLES['create-worker']['submit_preview'][1]['properties'], {'commit_note': {'type': 'string', 'maxLength': 72}})
         self.assertEqual(direct['submit_preview'][1]['required'], [])
         for proposal in ({'bad': '?'}, {'title': ' '}, {'title': 'a' * 71}, {'goal': '!' * 241},

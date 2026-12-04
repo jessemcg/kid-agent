@@ -1013,7 +1013,8 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(title.compute_bounds(w.stack)[1].get_y(), top)
         self.assertIs(title.get_next_sibling(), c.tab_row)
         self.assertTrue(all(tab.has_css_class('flat') for tab in c.tabs))
-        self.assertEqual(create.prompt.get_label(), 'What’s your game idea?')
+        self.assertEqual(create.prompt.get_label(), 'Type a game idea or paste a GitHub link')
+        self.assertTrue(c.import_button.get_mapped())
         self.assertIsNone(create.game)
         self.assertEqual([b.get_label() for b in descendants(create.project_actions)
                           if isinstance(b, Gtk.Button) and b.get_mapped()], ['Start over'])
@@ -1062,7 +1063,8 @@ class ConversationAcceptance(unittest.TestCase):
         next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Start over').emit('clicked')
         self.wait(lambda: create.game is None and not dialog.get_mapped())
         self.assertEqual(conv.entry.get_text(), '')
-        self.assertEqual(create.prompt.get_label(), 'What’s your game idea?')
+        self.assertEqual(create.prompt.get_label(), 'Type a game idea or paste a GitHub link')
+        self.assertTrue(conv.import_button.get_visible())
         self.assertEqual(w.catalog.projects()[0], [snake])
 
     def test_create_choices_send_once_keep_draft_and_fall_back_to_write_in(self):

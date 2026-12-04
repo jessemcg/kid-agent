@@ -8,10 +8,10 @@ and lists the extensions loaded for this child session, not the parent’s exten
 The scrollbar appears only when the session has scrollback. It shows any
 reasoning the selected model actually exposes. To share output, select text in
 **Pi session**, then press **Ctrl+Shift+C** or choose **Copy** from the right-click menu.
-In Create, click the terminal and type directly into Pi while planning or building. Enter sends a message;
+In Create, click the terminal and type directly into Pi while planning or building your own game. Enter sends a message;
 Pi handles its normal shortcuts, slash commands and `!` shell commands. Shell commands run as your desktop
 user, not inside the game sandbox. Use Create's plan and build controls for results you want to review and save.
-Learn's terminal stays read-only.
+Learn and GitHub imports have a read-only Pi terminal.
 When the reply is ready, Kid Agent opens **Answer** at the start of the latest formatted turn. Follow-ups
 still use the same Pi session. Switching tabs doesn't submit a message or clear a
 draft. If a turn fails, the last complete answer stays available; Kid Agent never
@@ -79,12 +79,42 @@ retries it automatically.
   manager. If you edit a Git-backed game there, keep those edits through Create
   before bringing back a version. Changes to the files or Play card after review
   require reopening the game.
+- **Import a GitHub game**: In a fresh **Create** session, paste a public repository
+  link like `https://github.com/owner/game` (a trailing slash or `.git` is fine), then choose
+  **Import game**. **Send** and Enter still plan written ideas. Use the repository link,
+  not a branch, file or page link. The selected **Game builder** prepares and tests the
+  default-branch snapshot and draws a new cover; no Game planner or image model is needed.
+  Check the source and the test result and choose **Try it**. Only after returning from the
+  preview can you choose **Save game**. **Discard import** or **Stop** leaves no new Play card.
+  The first save is **Version 1 · First playable version**. **Play**, **Modify**, **Files**
+  and **Time machine** then work offline for that copy. Importing the same repository again
+  makes another independent game, not an update.
 - **Play**: Play saved games without a model, or choose **Modify** to open that
   same game in Create. **Esc** or **Back to games** returns to the originating
   card. The library starts with one editable Snake example, credited to Steven
   Lambert. **Delete…** moves the whole project, including previous versions, to
   desktop Trash after confirmation. No permanent-delete fallback; deleting
   Snake does not make it reappear. Play uses the library selected in Parent settings.
+
+### Games you can import
+
+Use a small, self-contained HTML/CSS/JavaScript game at the root or in a checked-in
+web folder. No servers, native engines, dependency installs, archives, submodules,
+CDNs or Wasm builds. The final game fits the ordinary 96-file, 2 MiB per file and
+12 MiB total limits, including cover and credits. A public repository isn't enough:
+Kid Agent checks the license file at the pinned commit. Recognized licenses are
+MIT, ISC, 0BSD, BSD-2/3-Clause, Apache-2.0, Zlib, Unlicense, CC0-1.0, and GPL-2.0/3.0
+variants. Conflicting notices or missing permissions or editable source can stop an
+import. Source links, commit, notices, and adaptation credit travel with Files and Git
+copies. Check the original terms before sharing a copy.
+
+GitHub receives credential-free requests for the public repository and its files.
+The Game builder's provider receives the submitted link, relevant source text and
+any accessible gameplay observations; binary assets are copied locally. During an
+import the desktop tools can inspect only the verified disposable player's accessible
+game content and send limited gameplay input. They cannot take desktop screenshots.
+Canvas-only or unverifiable results get a manual Try prompt. A builder test never
+replaces your Try or marks a saved game “agent tested.”
 
 ### Share one games folder with your household
 
@@ -271,7 +301,7 @@ app's revision ID. For experiments, use `git clone --no-hardlinks
 replace files in the app-owned repository. Local
 Git history does not replace the retained, playable folders. Old projects show
 **Earlier save** entries until an explicit commit or confirmed restore imports
-that game's history. Imported dates aren't known; Git uses the Unix epoch as a
+that game's history. Those legacy save dates aren't known; Git uses the Unix epoch as a
 placeholder. Browsing doesn't migrate games. If Git is missing or history is
 damaged, Kid Agent can still play saved games; `kid-agent --check` checks for
 local Git without installing anything.
@@ -289,7 +319,7 @@ Web Audio, WebGL/WebGL2 and local WebAssembly depend on the system/player;
 test manually. WebGPU, proprietary codecs, CDN code, multiplayer services,
 and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
-When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. This is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
+When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. For planning and ordinary builds this is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. GitHub imports use the restricted desktop path described above. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
 ## Development and licenses
 
@@ -304,7 +334,10 @@ KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_l
 "$P" run KidAgent python -m tests.settings_acceptance
 # Two temporary local replicas; use Back to games in both real offline players:
 "$P" run KidAgent python -m tests.shared_library_acceptance
+"$P" run KidAgent python -m tests.import_acceptance
 "$P" run KidAgent python -m tests.conversation_acceptance
+# Opt-in pinned public GitHub source + manual player check (disposable project):
+"$P" run KidAgent python -m tests.import_1024_probe
 # Also measure the Learn and Create breakpoints without forced window tiling:
 KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
 "$P" run KidAgent python -m tests.gui_acceptance
