@@ -89,7 +89,7 @@ def run():
             user, = [text_content(m['content']) for m in messages if m['role'] == 'user']  # Fresh worker; no planner history.
             direct = user in (BLUE, UP)
             submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
-            assert set(submit['properties']) == ({'title', 'goal', 'controls'} if direct else set())
+            assert set(submit['properties']) == ({'title', 'goal', 'controls', 'commit_note'} if direct else {'commit_note'})
             if tail['role'] == 'tool':
                 if direct:
                     if user == BLUE:
@@ -101,7 +101,7 @@ def run():
             if direct:
                 assert body.get('reasoning_effort') == 'medium'
                 return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML if user == BLUE else W_HTML}),
-                            ('submit_preview', {} if user == BLUE else {'controls': CONTROLS})]
+                            ('submit_preview', {'commit_note': 'Made the apples blue'} if user == BLUE else {'controls': CONTROLS})]
             return '', [('write_file', {'path':path,'text':contents}) for path,contents in (
                 ('index.html',GAME), ('style.css',CSS), ('game.js',GAME_JS), ('score.js',SCORE_JS))] + [('set_cover', {'svg': '<svg><circle cx="160" cy="120" r="90" fill="lime"/></svg>'}), ('submit_preview', {})]
         raise AssertionError('Unexpected model request')
@@ -138,8 +138,9 @@ def run():
             assert (trashed_project / 'project.json').is_file()
             if path.name == SNAKE_ID:
                 assert (trashed_project / 'UPSTREAM.txt').is_file()
-                assert len(list((trashed_project / 'revisions').iterdir())) == 3
+                assert len(list((trashed_project / 'revisions').iterdir())) == 4
                 assert all((rev / 'assets' / 'cover.png').is_file() for rev in (trashed_project / 'revisions').iterdir())
+                assert (trashed_project / 'history.git' / 'refs/tags/v4').is_file()
             trashed.append(path.name)
         scope.enter_context(patch.object(window_ui, 'trash_folder', trash))
         def fixture_picture(context, seen, allowed):
@@ -330,15 +331,20 @@ def run():
                 assert not create.idea_group.get_visible() and not any(name.startswith('vendor/') for name in create.candidate.files)
                 assert w.catalog.projects(kept_only=True)[0] == [starter]
                 assert create.candidate.files['assets/cover.png'].startswith(b'\x89PNG')
+                assert not create.history_button.get_visible()
+                assert not (create.game.files.parents[1] / 'history.git').exists()
                 blank = create.game
                 create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
                 print('Try Jumping Frogs, then return (blank project).', flush=True)
                 jump(9)
             elif stage == 9 and create.tried:
+                assert not (blank.files.parents[1] / 'history.git').exists()
                 create.keep()
                 jump(10)
             elif stage == 10 and not create.building:
                 assert create.game.id == blank.id and create.game.revision != blank.revision
+                assert create.conversation.status.get_label() == 'You made your first Git commit! Find it in Time machine.'
+                assert w.catalog.versions(blank.id, create.game.revision).entries[0].message == 'First playable version'
                 assert create.game.ideas == IDEAS and create.idea_group.get_mapped()
                 assert w.catalog.read(blank.id)[0].ideas == IDEAS
                 assert {g.id for g in w.catalog.projects(kept_only=True)[0]} == {starter.id, blank.id}
@@ -394,7 +400,9 @@ def run():
                 conv = create.conversation
                 assert content(conv) == 'Look for a blue apple.' and not conv.choice_heading.get_visible()
                 assert not create.candidate.card_changes and not create.save_button.get_sensitive()
-                assert create.plan_area.get_first_child().get_label() == 'No Play card changes.'
+                assert create.plan_area.get_first_child().get_first_child().get_label() == 'No Play card changes.'
+                assert create.note_entry.get_text() == 'Made the apples blue'
+                create.note_entry.set_text('Blue apples look great! & fun')
                 assert approved[1:] == [BLUE] and counts['builder'] == 4 and counts['planner'] == 4
                 assert w.catalog.projects(kept_only=True)[0] == w.catalog.projects()[0]
                 assert len(w.catalog.projects()[0]) == 2
@@ -405,7 +413,7 @@ def run():
                 print('Look for a blue apple in Snake, then return.', flush=True)
                 jump(13)
             elif stage == 13 and create.tried:
-                assert create.save_button.get_sensitive()
+                assert create.save_button.get_sensitive() and create.note_entry.get_text() == 'Blue apples look great! & fun'
                 assert (starter.files.parent.parent / 'project.json').read_bytes() == snake_before
                 create.save_button.emit('clicked')
                 create.save_button.emit('clicked')
@@ -415,6 +423,7 @@ def run():
                 assert blue_game.id == starter.id and blue_game.revision != starter.revision
                 assert (blue_game.title, blue_game.goal, blue_game.controls) == (starter.title, starter.goal, starter.controls)
                 assert snapshot(blue_game.files) == {**original, 'index.html': BLUE_HTML.encode()}
+                assert w.catalog.versions(blue_game.id, blue_game.revision).entries[0].message == 'Blue apples look great! & fun'
                 create.conversation.entry.set_text(UP)
                 create.conversation.direct_button.emit('clicked')
                 jump(13.2)
@@ -424,15 +433,16 @@ def run():
                 assert create.preview_ideas == {'look': 'Add a route with stepping stones'}
                 assert not create.idea_group.get_visible()
                 assert content(create.conversation) == 'Press W to turn up.'
-                assert [child.get_label() for child in create.plan_area if isinstance(child, Gtk.Label)] == [
+                assert [child.get_label() for child in create.plan_area.get_first_child() if isinstance(child, Gtk.Label)][:2] == [
                     'Changes to the Play card', 'Controls: ' + CONTROLS]
+                assert create.note_entry.get_text() == 'Changed the controls'
                 assert w.catalog.read(starter.id)[0] == blue_game
-                action(create.plan_area, 'Edit this change').emit('clicked')
+                action(create.plan_area, 'Discard changes').emit('clicked')
                 answer_dialog('cancel')
                 jump(13.3)
             elif stage == 13.3 and not w.get_visible_dialog():
                 assert create.candidate and not create.save_button.get_sensitive()
-                action(create.plan_area, 'Edit this change').emit('clicked')
+                action(create.plan_area, 'Discard changes').emit('clicked')
                 answer_dialog('yes')
                 jump(13.4)
             elif stage == 13.4 and not w.get_visible_dialog():
@@ -472,6 +482,20 @@ def run():
                 assert 'stepping stones' not in manifest and 'Add a route with garden gates' in saved_snake.ideas
                 assert data['ideas']['revision'] == saved_snake.revision
                 create.conversation.entry.set_text('Keep this until Trash succeeds')
+                create.history_popover.popup()
+                jump(14.1)
+            elif stage == 14.1 and (rows := next((x for x in descendants(create.history_panel) if isinstance(x, Gtk.ListBox)), None)):
+                assert 'Using now' in rows.get_row_at_index(0).get_child().get_child().get_label()
+                rows.get_row_at_index(1).get_child().set_active(True)
+                assert w.catalog.read(starter.id)[0] == saved_snake
+                action(create.history_panel, 'Bring back version 2').emit('clicked')
+                answer_dialog('yes')
+                jump(14.2)
+            elif stage == 14.2 and not create.publishing and create.game != saved_snake:
+                saved_snake = create.game
+                assert snapshot(saved_snake.files) == snapshot(blue_game.files)
+                assert saved_snake.controls == starter.controls and create.conversation.entry.get_text() == 'Keep this until Trash succeeds'
+                assert w.catalog.versions(saved_snake.id, saved_snake.revision).entries[0].message == 'Brought back version 2'
                 w.stack.set_visible_child_name('play')
                 jump(15)
             elif stage == 15 and len(w.play.actions) == 2 and w.play.actions[starter.id].get_mapped():
@@ -531,7 +555,7 @@ def run():
                 jump(23)
                 completion = True
                 result = 0
-                print('PASS: Learn, planned game, direct cosmetic and controls edits, isolated Try/Save, Files and Trash.', flush=True)
+                print('PASS: Learn, new game, direct edits, isolated Try, Git commits, Time machine, Files and Trash.', flush=True)
                 if not os.environ.get('KID_GUI_HOLD'):
                     w.quit()
                 return False

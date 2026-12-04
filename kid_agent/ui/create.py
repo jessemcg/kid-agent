@@ -5,10 +5,10 @@ from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
 from ..agent.limits import check_submit
 from ..agent.policy import worker_tools
-from ..games.catalog import Approval, BLANK, DirectChange, Plan, StaleBase
-from ..games.files import FileBroker, snapshot
+from ..games.catalog import Approval, BLANK, DirectChange, NothingChanged, Plan, StaleBase
+from ..games.files import FileBroker, fingerprint, snapshot, suggested_note
 from ..games.ideas import choose, split_reply
-from ..games.metadata import plain
+from ..games.metadata import commit_message, plain
 from ..player.launch import BuildPlaytest
 from .assets import thumbnail
 from .common import (ask, background, button, clear, flow_add, info, open_folder, pill, pill_flow,
@@ -27,6 +27,9 @@ class Create:
         self.idea_key = self.first_idea = None
         self.tried = self.building = self.staging = self.opening = self.publishing = self.reload_required = False
         self.build_project = self.build_playtest = self.plan_prototype = None
+        self.note_preview = self.note_entry = self.note_hint = None
+        self.note_text = ''
+        self.history_request = self.restore_confirmation = None
         self.generation = 0
 
         self.heading = heading = vbox(8)
@@ -40,6 +43,14 @@ class Create:
                                            row_spacing=2, max_children_per_line=3, halign=Gtk.Align.START)
         self.project_row.append(self.project_actions)
         self.files_button = button('Files', lambda _: self.files())
+        self.history_button = Gtk.MenuButton(label='Time machine')
+        self.history_button.set_always_show_arrow(True)
+        self.history_panel = vbox(7)
+        self.history_panel.set_size_request(218, -1)
+        self.history_popover = Gtk.Popover(child=self.history_panel)
+        self.history_popover.connect('show', self.open_history)
+        self.history_popover.connect('closed', lambda *_: self.invalidate_history())
+        self.history_button.set_popover(self.history_popover)
         self.prompt = text('', 'heading')
         self.idea_group = vbox(5)
         idea_title = text('Pick an idea to plan', 'heading')
@@ -53,12 +64,13 @@ class Create:
         self.conversation = Conversation(window, self.idea, self.start_over, initial='Send', followup='Send',
                                          reset_label='Start over', page_title=view_title('create'),
                                          composer_heading=heading, context=self.plan_area, direct_submit=self.make_change)
-        for action in (self.files_button, self.conversation.reset_button):
+        for action in (self.files_button, self.history_button, self.conversation.reset_button):
             action.add_css_class('flat')
             flow_add(self.project_actions, action)
             # Invisible actions must not leave a blank FlowBox cell.
             action.bind_property('visible', action.get_parent(), 'visible', GObject.BindingFlags.SYNC_CREATE)
         self.details = self.widget = self.conversation.widget
+        self.widget.connect('unmap', lambda *_: self.close_history())
         self.update_project()
 
     def layout(self, *, narrow, compact):
@@ -67,6 +79,7 @@ class Create:
         self.conversation.set_compact(compact)
 
     def update_project(self):
+        self.close_history()
         row_home = self.heading if self.game else self.conversation.composer_group
         if self.project_row.get_parent() is not row_home:
             self.project_row.get_parent().remove(self.project_row)
@@ -81,6 +94,7 @@ class Create:
             self.project_identity.append(self.project_name)
         self.project_identity.set_visible(self.game is not None)
         self.files_button.set_visible(self.game is not None)
+        self.history_button.set_visible(bool(self.game and self.game.kept))
         question = 'What would you like to change?' if self.game else 'What’s your game idea?'
         self.prompt.set_label(question)
         self.conversation.entry.update_property([Gtk.AccessibleProperty.LABEL], [question])
@@ -244,6 +258,8 @@ class Create:
 
     def reset_work(self):
         self.generation += 1
+        self.close_history()
+        self.clear_note()
         self.conversation.reset()
         self.plan = self.approval = self.candidate = self.planner_prefs = None
         self.plan_context = self.plan_epoch = self.idea_origin = None
@@ -607,7 +623,8 @@ class Create:
             self.approval = approval
             self.build_playtest = BuildPlaytest(f'Builder playtest · {game.title} · {game.id[:8]}')
             broker = FileBroker(files, card=dict(approval.card) if direct else None,
-                                first_build=not game.kept, playtest=self.build_playtest.open)
+                                first_build=not game.kept, playtest=self.build_playtest.open,
+                                note_exclude=(approval.worker_text, self.idea_origin))
 
             def done(turn, answer):
                 if turn is not conv.active or self.window.closing:
@@ -646,40 +663,93 @@ class Create:
             clear(self.plan_area)
             self.plan_area.append(button('Reload game files', lambda _: self.select(self.game, reload=True)))
 
+    def clear_note(self):
+        self.note_preview = self.note_entry = self.note_hint = None
+        self.note_text = ''
+
     def preview_controls(self):
         clear(self.plan_area)
         request = self.approval.request
         candidate = self.candidate
         direct = isinstance(request, DirectChange)
+        saved = bool(self.game and self.game.kept)
+        panel = vbox(7) if saved else self.plan_area
+        if saved:
+            panel.add_css_class('conversation-card')
+            self.plan_area.append(panel)
         if direct:
             if candidate.card_changes:
-                self.plan_area.append(text('Changes to the Play card', 'heading'))
+                panel.append(text('Changes to the Play card', 'heading'))
                 for field, value in candidate.card_changes.items():
                     line = text(f'{field.capitalize()}: {value}')
                     line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                    self.plan_area.append(line)
+                    panel.append(line)
             else:
-                self.plan_area.append(text('No Play card changes.', 'dim-label'))
+                panel.append(text('No Play card changes.', 'dim-label'))
         else:
-            self.plan_area.append(self.summary(request))
-        buttons = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5)
+            panel.append(self.summary(request))
 
         def for_preview(action):
             def activate(control):
-                if candidate is self.candidate and control.is_ancestor(buttons) and buttons.is_ancestor(self.plan_area):
+                if (candidate is self.candidate and control.get_mapped() and control.is_sensitive()
+                        and control.is_ancestor(self.plan_area)):
                     action(control)
             return activate
 
         self.try_button = button('Try it', for_preview(self.try_it), suggest=not self.tried)
-        self.save_button = button('Save game', for_preview(self.keep), suggest=self.tried)
-        self.save_button.set_sensitive(self.tried)
-        flow_add(buttons, self.try_button)
-        flow_add(buttons, self.save_button)
-        flow_add(buttons, button('Edit this change' if direct else 'Change the plan', for_preview(self.revise)))
-        self.plan_area.append(buttons)
+        if saved:
+            self.try_button.set_halign(Gtk.Align.START)
+            panel.append(self.try_button)
+            panel.append(text('A commit is a save point with a note about what changed.'))
+            label = text('Commit message', 'heading')
+            panel.append(label)
+            if candidate is not self.note_preview:
+                guided_controls = not direct and request.controls != dict(self.approval.base_card).get('controls')
+                self.note_text = ('Changed the controls' if guided_controls and not candidate.commit_note
+                                  else suggested_note(candidate, self.base_files))
+                self.note_preview = candidate
+            entry = self.note_entry = Gtk.Entry(text=self.note_text, width_chars=1, max_width_chars=26)
+            entry.update_property([Gtk.AccessibleProperty.LABEL], ['Commit message'])
+            panel.append(entry)
+            self.note_hint = text('Use 1–72 printable characters on one line.', 'error')
+            panel.append(self.note_hint)
+            actions = pill_flow()
+            self.save_button = pill(actions, 'Commit changes', for_preview(self.keep))
+            pill(actions, 'Discard changes', for_preview(self.revise))
+            panel.append(actions)
+
+            def note_changed(control):
+                if candidate is self.candidate and control is self.note_entry:
+                    self.note_text = control.get_text()
+                    self.update_preview_buttons()
+
+            entry.connect('changed', note_changed)
+        else:
+            actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=5)
+            self.save_button = button('Save game', for_preview(self.keep), suggest=self.tried)
+            flow_add(actions, self.try_button)
+            flow_add(actions, self.save_button)
+            flow_add(actions, button('Change the plan', for_preview(self.revise)))
+            self.plan_area.append(actions)
+        self.update_preview_buttons()
+
+    def update_preview_buttons(self):
+        valid = True
+        if self.note_preview is self.candidate and self.note_hint is not None:
+            try:
+                commit_message(self.note_text)
+            except ValueError:
+                valid = False
+            self.note_hint.set_visible(not valid)
+        self.save_button.set_sensitive(self.tried and valid)
+        if self.tried:
+            self.try_button.remove_css_class('suggested-action')
+        else:
+            self.try_button.add_css_class('suggested-action')
 
     def try_it(self, focus):
-        if not self.candidate or not self.approval or self.building or self.window.player or self.window.launching:
+        if (not self.candidate or not self.approval or self.building or self.window.player or self.window.launching
+                or self.window.closing):
             return
         key = self.approval.project
         if not self.window.begin_game(key):
@@ -690,11 +760,12 @@ class Create:
 
         def finished(code):
             self.window.end_game(key)
-            if candidate is self.candidate:
+            if candidate is self.candidate and not self.window.closing:
                 self.tried = code == 0
-                self.preview_controls()
+                self.update_preview_buttons()
                 self.try_button.grab_focus()
-                self.conversation.status.set_label('Manual try complete. Save it if you like it.'
+                keep = 'Commit your changes' if self.game.kept else 'Save the game'
+                self.conversation.status.set_label(f'Manual try complete. {keep} if you like it.'
                                                    if self.tried else 'The preview did not finish. Nothing was saved.')
 
         title = (self.approval.request.title if isinstance(self.approval.request, Plan)
@@ -703,22 +774,26 @@ class Create:
             finished(-1)
 
     def revise(self, *_):
-        if not self.candidate or self.building or self.window.player or self.window.launching:
+        if not self.candidate or self.building or self.window.player or self.window.launching or self.window.closing:
             return
         candidate = self.candidate
         request = self.approval.request
-        direct = isinstance(request, DirectChange)
+        saved = self.game.kept
 
         def proceed():
             if candidate is not self.candidate or self.building or self.window.player or self.window.launching or self.window.closing:
                 return
             self.discard_preview(request)
+            if saved:
+                self.conversation.status.set_label('Changes discarded. Your saved game stayed the same.')
             self.conversation.entry.grab_focus()
 
-        label = 'Edit this change' if direct else 'Change the plan'
-        ask(self.window, f'{label}?', 'The current preview will be cleared. Your saved game stays safe.', label, proceed)
+        label = 'Discard changes' if saved else 'Change the plan'
+        ask(self.window, f'{label}?', 'The current preview will be cleared. Your saved game stays safe.', label, proceed,
+            cancel_label='Keep preview')
 
     def discard_preview(self, request):
+        self.clear_note()
         self.preview_ideas = {}
         if isinstance(request, DirectChange):
             self.reset_work()
@@ -735,36 +810,202 @@ class Create:
                 or self.window.launching or self.window.closing):
             return
         approval, candidate = self.approval, self.candidate
+        generation = self.generation
+        first_save = not self.game.kept
+        try:
+            message = None if first_save else commit_message(self.note_text)
+        except ValueError:
+            self.update_preview_buttons()
+            return
         ideas, idea_origin = self.preview_ideas, self.idea_origin
         if not self.window.begin_game(approval.project):
             return
+        focus = self.window.get_focus()
         self.building = self.publishing = True
         self.details.set_sensitive(False)
 
         def kept(game, error):
             self.window.end_game(approval.project)
             self.building = self.publishing = False
-            if self.window.closing:
+            if self.window.closing or generation != self.generation or candidate is not self.candidate:
                 return
             self.details.set_sensitive(True)
             if error:
                 if isinstance(error, (StaleBase, FileNotFoundError)):
                     self.reload_required = True
                     self.discard_preview(approval.request)
-                else:
-                    self.preview_controls()
-                self.conversation.status.set_label(f'Could not save this game: {error}')
+                elif isinstance(error, NothingChanged):
+                    self.discard_preview(approval.request)
+                elif focus and focus.get_mapped() and focus.is_ancestor(self.plan_area):
+                    focus.grab_focus()
+                self.conversation.status.set_label(str(error) if isinstance(error, NothingChanged)
+                                                   else f'Could not save this game: {error}')
                 return
             self.reset_work()
             self.game, self.base_files = game, dict(candidate.files)
             self.update_project()
-            self.conversation.status.set_label('Saved! Find this game in Play.')
+            self.conversation.status.set_label('You made your first Git commit! Find it in Time machine.'
+                                               if first_save else 'Changes committed. Find them in Time machine.')
             self.window.play.refresh_if_loaded()
             self.plan_area.append(button('Go to Play', lambda _: self.window.stack.set_visible_child_name('play'), suggest=True))
             self.focus_first_idea()
 
-        background(lambda: self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes,
+        background(lambda: self.catalog.keep(approval, candidate.files, message=message, proposed=candidate.card_changes,
                                              ideas=ideas, idea_origin=idea_origin), kept)
+
+    def invalidate_history(self):
+        self.history_request = None
+
+    def close_history(self):
+        self.invalidate_history()
+        self.restore_confirmation = None
+        if self.history_popover.get_visible():
+            self.history_popover.popdown()
+
+    def can_restore(self):
+        return not (self.plan or self.candidate or self.planner_prefs or self.conversation.busy
+                    or self.building or self.opening or self.staging or self.publishing or self.reload_required
+                    or self.window.closing or self.window.player or self.window.launching)
+
+    def open_history(self, *_):
+        game, base_files = self.game, self.base_files
+        request = object()
+        self.history_request = request
+        self.restore_confirmation = None
+        generation = self.generation
+        clear(self.history_panel)
+        title = text('Saved versions', 'heading')
+        title.set_accessible_role(Gtk.AccessibleRole.HEADING)
+        title.set_focusable(True)  # Initial popover focus must not select a history row.
+        self.history_panel.append(title)
+        status = text('Looking for versions…')
+        status.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        status.set_max_width_chars(22)
+        self.history_panel.append(status)
+        if not game or not game.kept or not self.window.begin_game(game.id):
+            status.set_label('This game is busy. Open Time machine again when it is ready.')
+            return
+
+        def current():
+            return (request is self.history_request and game is self.game and generation == self.generation
+                    and not self.window.closing and self.widget.get_mapped() and self.history_popover.get_visible())
+
+        def ready(view, error):
+            self.window.end_game(game.id)
+            if not current():
+                return
+            if error:
+                status.set_label(str(error))
+                if isinstance(error, StaleBase):
+                    self.reload_control()
+                return
+            self.history_panel.remove(status)
+            rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
+            rows.set_focusable(False)
+            scroll = Gtk.ScrolledWindow(child=rows, hscrollbar_policy=Gtk.PolicyType.NEVER, overlay_scrolling=False,
+                                        min_content_height=60, max_content_height=136, propagate_natural_height=True)
+            self.history_panel.append(scroll)
+            selection = None
+            first = None
+            for version in view.entries:
+                row = Gtk.ListBoxRow(activatable=False, selectable=False, focusable=False)
+                marker = f'Version {version.number}' + (' · Using now' if version.current else '')
+                label = f'{marker}\n{version.message}'
+                line = text(label)
+                line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                line.set_max_width_chars(18)
+                option = Gtk.CheckButton(child=line, hexpand=True)
+                option.update_property([Gtk.AccessibleProperty.LABEL], [label])
+                if first is None:
+                    first = option
+                else:
+                    option.set_group(first)
+                option.connect('toggled', lambda b, v=version: select(b, v))
+                row.set_child(option)
+                rows.append(row)
+            hint = text('Your newer versions stay here.' if self.can_restore()
+                        else 'Finish your plan or preview before bringing back a version.', 'dim-label')
+            hint.set_max_width_chars(22)
+            self.history_panel.append(hint)
+            restore = button('Bring back a version', lambda control: confirm(control), suggest=True)
+            restore.set_sensitive(False)
+            self.history_panel.append(restore)
+
+            def select(option, version):
+                nonlocal selection
+                if option.get_active():
+                    selection = version
+                elif selection is version:
+                    selection = None
+                restore.set_label(f'Bring back version {selection.number}' if selection else 'Bring back a version')
+                caption = restore.get_child()
+                caption.set_wrap(True)
+                caption.set_max_width_chars(19)
+                restore.set_sensitive(selection is not None and self.can_restore())
+
+            def confirm(control):
+                if selection is None or not current() or not self.can_restore() or not control.is_sensitive():
+                    return
+                version = selection
+                self.history_popover.popdown()
+                ticket = self.restore_confirmation = object()
+
+                def agree():
+                    if ticket is not self.restore_confirmation:
+                        return
+                    self.restore_confirmation = None
+                    if (game is self.game and generation == self.generation and self.can_restore()
+                            and self.widget.get_mapped()):
+                        self.bring_back(game, version.number, view.receipt)
+
+                def cancel():
+                    if ticket is self.restore_confirmation:
+                        self.restore_confirmation = None
+                        self.history_button.grab_focus()
+
+                ask(self.window, f'Bring back version {version.number}?', 'Your newer versions stay here.',
+                    f'Bring back version {version.number}', agree, destructive=False,
+                    cancel_label='Keep using this version', cancelled=cancel)
+
+            title.grab_focus()
+
+        def load_versions():
+            view = self.catalog.versions(game.id, game.revision)
+            if (base_files is None or fingerprint(base_files) != view.base_digest
+                    or any(getattr(game, key) != value for key, value in view.card)):
+                raise StaleBase('The saved files or Play card changed. Reload the game files and open Time machine again.')
+            return view
+
+        background(load_versions, ready)
+
+    def bring_back(self, selected, number, receipt):
+        if selected is not self.game or not self.can_restore() or not self.window.begin_game(selected.id):
+            return
+        generation = self.generation
+        draft = self.conversation.entry.get_text()
+        self.publishing = True
+        self.details.set_sensitive(False)
+
+        def restored(value, error):
+            self.window.end_game(selected.id)
+            self.publishing = False
+            if self.window.closing or generation != self.generation or selected is not self.game:
+                return
+            self.details.set_sensitive(True)
+            if error:
+                if isinstance(error, StaleBase):
+                    self.reload_control()
+                self.conversation.status.set_label(str(error))
+            else:
+                self.reset_work()
+                self.game, self.base_files = value
+                self.update_project()
+                self.conversation.entry.set_text(draft)
+                self.conversation.status.set_label(f'Brought back version {number}. Your newer versions stayed in Time machine.')
+                self.window.play.refresh_if_loaded()
+            self.editor(self.history_button)
+
+        background(lambda: self.catalog.restore(selected.id, selected.revision, number, receipt=receipt), restored)
 
     def files(self):
         selected = self.game

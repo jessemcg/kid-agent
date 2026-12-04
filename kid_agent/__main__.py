@@ -21,6 +21,7 @@ def main(argv=None):
         if args.check:
             from .games.catalog import check_sample
             from .games.files import validate
+            from .games.history import HistoryError, check_git
             from .games.three import bundled_files
             from .agent.policy import ROLES, prompt
             from .learn.speech import check_bundle
@@ -38,6 +39,12 @@ def main(argv=None):
                 prompt(role, 10)
             if len(CardDeck().cards()) != 3:
                 raise ValueError('Missing bundled Learn starter cards.')
+            try:
+                check_git()
+            except (OSError, HistoryError) as exc:
+                print(f'Git check failed: {exc}', file=sys.stderr)
+                return 1
+            print('Git: available for local game history')
             print('GTK, Adwaita, VTE, WebKitGTK and resource checks passed.')
             return 0
     except (ImportError, OSError, ValueError, RuntimeError) as exc:

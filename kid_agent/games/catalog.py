@@ -15,9 +15,10 @@ from uuid import uuid4
 from ..agent.limits import check_submit, utf16_units
 from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
 from .cover import PATH as COVER
-from .files import DIR, fingerprint, materialize, snapshot
+from . import history
+from .files import DIR, fingerprint, materialize, snapshot, validate
 from .ideas import SLOTS, choose as choose_ideas, from_manifest
-from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, PLAN_SUMMARY_LIMITS, card_changes, plain
+from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, FIRST_COMMIT, PLAN_SUMMARY_LIMITS, card_changes, commit_message, plain
 
 ID = re.compile(r'[0-9a-f]{32}\Z')
 SNAKE_ID = '4149b89d9bf75defa39b9b8de405998f'
@@ -101,6 +102,7 @@ class Approval:
     request: Plan | DirectChange
     digest: str
     card: tuple[tuple[str, str], ...] = ()
+    base_card: tuple[tuple[str, str], ...] = ()
 
     @property
     def worker_text(self):
@@ -111,18 +113,24 @@ class Approval:
         worker_text = request.worker_text()
         check_submit(worker_text, plan_message=isinstance(request, Plan))
         base = fingerprint(files)
-        fields = [game.id, game.revision, base, model, worker_text]
+        base_card = tuple((field, getattr(game, field)) for field in CARD_LIMITS)
+        fields = [game.id, game.revision, base, model, worker_text, game.kept, base_card]
         card = ()
         if isinstance(request, DirectChange):
             if not game.kept:
                 raise ValueError('Save the game before making a direct change.')
-            card = tuple((field, getattr(game, field)) for field in CARD_LIMITS)
-            fields.extend(('direct-change', card))
-        return cls(game.id, game.revision, base, model, request, sha256(encode(fields)).hexdigest(), card)
+            card = base_card
+            fields.append('direct-change')
+        return cls(game.id, game.revision, base, model, request, sha256(encode(fields)).hexdigest(), card, base_card)
 
 
 class StaleBase(ValueError):
     pass
+
+
+class NothingChanged(ValueError):
+    def __init__(self):
+        super().__init__('Nothing changed.')
 
 
 def _legacy_provenance(name):
@@ -170,7 +178,7 @@ def _file_lock(folder, name, *, wait=False):
                 raise BlockingIOError('This game is busy. Try again when it is ready.') from exc
             if not os.path.samestat(os.fstat(parent), folder.lstat()):
                 raise ValueError('The game folder changed.')
-            yield
+            yield fd
         finally:
             os.close(fd)
     finally:
@@ -302,7 +310,7 @@ class GameCatalog:
     @contextmanager
     def _lock(self, key):
         path, _ = self._read(key)
-        with _file_lock(path, '.lock'):
+        with _file_lock(path, '.lock') as fd, history.inherit_lock(fd):
             yield self._read(key)
 
     @contextmanager
@@ -351,57 +359,183 @@ class GameCatalog:
             raise StaleBase(message)
         return files
 
-    def keep(self, approved, files, *, proposed=None, ideas=None, idea_origin=None):
+    def _history(self, root, m):
+        history.recover(root, m)
+        if 'git_history' in m:
+            if m['git_history'] is not True:
+                raise history.damaged()
+            try:
+                repo = history.Repository(root / history.REPO)
+                commits, refs = history.published(repo, m)
+            except FileNotFoundError as exc:
+                raise history.damaged() from exc
+            return repo, commits, refs
+        if os.path.lexists(root / history.REPO):
+            raise history.damaged()
+        return None, {}, {}
+
+    def _publish_version(self, root, m, files, card, details, message, repo, commits, refs, check, *,
+                         legacy_files, labels=None, tree=None):
+        old, rev = m['current'], uuid4().hex
+        revisions = existing_private_dir(root / 'revisions')
+        if os.path.lexists(revisions / rev):
+            raise ValueError('A new revision could not be allocated. Try again.')
+        updated = dict(m, git_history=True, current=rev,
+                       revisions={**m['revisions'], rev: {**card, **details, 'kept': True, 'parent': old}})
+        updated.pop('ideas', None)
+        core = encode(updated)
+        if len(core) > MANIFEST_LIMIT:
+            raise ValueError('The project manifest exceeds its size limit.')
+        if labels:
+            updated['ideas'] = {'revision': rev, 'labels': labels}
+        with_ideas = encode(updated)
+        staged = repo is None
+        stage = history.staging_path(root, rev)
+        if staged and os.path.lexists(stage):
+            raise history.damaged()
+        try:
+            if staged:
+                repo, commits, refs = history.stage_import(root, stage, m, snake=m['id'] == SNAKE_ID,
+                                                           overrides=legacy_files)
+            number = max(commits, default=0) + 1
+            before = refs.get(history.MAIN, history.ZERO)
+            after = repo.commit(tree or repo.tree(files, card), before, rev, message)
+            repo.sync_objects()
+            # Journal before the pin, so even interruption during pinning is recoverable.
+            history.journal(root, old, rev, before, after, number, refs, staged)
+            history.pin(repo, refs, before, after, number)
+            with tempfile.TemporaryDirectory(dir=root, prefix='.new-revision-') as scratch:
+                detached = Path(scratch) / rev
+                materialize(detached, files)
+                if os.path.lexists(revisions / rev):
+                    raise ValueError('A new revision could not be allocated. Try again.')
+                os.rename(detached, revisions / rev)
+                sync_dir(revisions)
+            if repo.refs() != {**refs, history.PENDING: after}:
+                raise history.damaged()
+            check()
+            atomic(root / 'project.json', with_ideas if len(with_ideas) <= MANIFEST_LIMIT else core)
+        except Exception:
+            # Replacement can succeed even if its directory sync raises. Never ask for a second save
+            # in that case, and never remove a selected (or unverifiable) revision.
+            _, actual = self._read(m['id'])
+            if actual['current'] != rev:
+                try:
+                    if os.path.lexists(root / history.JOURNAL):
+                        history.recover(root, actual)
+                    elif staged:
+                        shutil.rmtree(stage, ignore_errors=True)
+                except (OSError, ValueError):
+                    pass  # Retain the journal for a later retry, not a guessed rollback.
+                raise
+        # Play is published. A temporary Git failure must not make the UI retry the publication.
+        _, actual = self._read(m['id'])
+        try:
+            history.recover(root, actual)
+        except (OSError, ValueError):
+            pass  # Time machine or the next explicit publication will finish the idempotent transaction.
+        return self._game(root, actual)
+
+    def _recheck(self, key, original):
+        _, actual = self._read(key)
+        if actual != original:
+            raise StaleBase('The saved game changed. Reload the game files before continuing.')
+        return actual
+
+    def keep(self, approved, files, *, message=None, proposed=None, ideas=None, idea_origin=None):
         with self._lock(approved.project) as (root, m):
-            self._check_base(approved, root, m)
+            base_files = self._check_base(approved, root, m)
+            current = m['revisions'][m['current']]
             if approved.card:
                 changes = card_changes({} if proposed is None else proposed, dict(approved.card))
-                receipt = {'approved_change': approved.digest}
+                card = dict(approved.card) | changes
+                details = {'approved_change': approved.digest}
             else:
                 card_changes({} if proposed is None else proposed)  # Planned builds cannot override the plan.
-                details = {field: getattr(approved.request, field) for field in CARD_LIMITS}
-                receipt = {'approved_plan': approved.digest}
-            rev = uuid4().hex
-            revisions = existing_private_dir(root / 'revisions')
-            new = revisions / rev
-            try:
-                materialize(new, files)
-                sync_dir(revisions)
-                _, m = self._read(approved.project)
-                self._check_base(approved, root, m)
-                if approved.card:
-                    parent = m['revisions'][m['current']]
-                    details = {field: parent[field] for field in CARD_LIMITS} | changes
-                m['revisions'][rev] = {**details, **receipt, 'kept': True,
-                                      'parent': m['current'], 'playtest': 'manual'}
-                m['current'] = rev
-                m.pop('ideas', None)  # Keep at most the latest set, not a per-revision history.
-                core = encode(m)
-                if len(core) > MANIFEST_LIMIT:
-                    raise ValueError('The project manifest exceeds its size limit.')
-                request = approved.request
-                exclude = ((request.instruction,) if approved.card else
-                           (request.changes, request.goal, idea_origin))
-                labels = choose_ideas(details, ideas, exclude=exclude)
-                m['ideas'] = {'revision': rev, 'labels': labels}
-                with_ideas = encode(m)
-                atomic(root / 'project.json', with_ideas if len(with_ideas) <= MANIFEST_LIMIT else core)
-            except Exception:
-                # Never remove a revision if replace succeeded and directory fsync failed.
-                try:
-                    still_old = self._read(approved.project)[1]['current'] != rev
-                except Exception:
-                    still_old = False
-                if still_old:
-                    shutil.rmtree(new, ignore_errors=True)
-                raise
-        return self.read(approved.project)[0]
+                card = {field: getattr(approved.request, field) for field in CARD_LIMITS}
+                details = {'approved_plan': approved.digest}
+            card = history.card_fields(card)
+            validate(files)
+            repo, commits, refs = self._history(root, m)
+            if current['kept']:
+                if repo:
+                    tip = next(commit for commit in commits.values() if commit.revision == m['current'])
+                    prior = repo.contents(tip)
+                else:
+                    prior = base_files, history.card_fields(current)
+                if (files, card) == prior:
+                    raise NothingChanged()
+                note = commit_message(message)
+            else:
+                note = FIRST_COMMIT
+            request = approved.request
+            exclude = ((request.instruction,) if approved.card else (request.changes, request.goal, idea_origin))
+            labels = choose_ideas(card, ideas, exclude=exclude)
 
-    def restore(self, key, current, target):
+            def check():
+                self._check_base(approved, root, self._recheck(approved.project, m))
+
+            return self._publish_version(root, m, files, card, {**details, 'playtest': 'manual'}, note,
+                                         repo, commits, refs, check, legacy_files={m['current']: base_files}, labels=labels)
+
+    def _version_review(self, root, m, expected):
+        current = m['current']
+        if current != expected:
+            raise StaleBase('The saved game changed. Reload the game files and open Time machine again.')
+        row = m['revisions'][current]
+        if not row['kept']:
+            raise ValueError('Save the game before opening Time machine.')
+        files = snapshot(root / 'revisions' / current)
+        card = history.card_fields(row)
+        repo, commits, refs = self._history(root, m)
+        if repo:
+            entries = [history.Version(number, c.revision, c.message, c.revision == current)
+                       for number, c in commits.items()]
+            binding = refs
+        else:
+            entries = [history.Version(number, rev, history.legacy_message(number, snake=m['id'] == SNAKE_ID), rev == current)
+                       for number, (rev, _) in enumerate(history.legacy_order(m['revisions']), 1)]
+            binding = [(v.revision, m['revisions'][v.revision]) for v in entries]
+        base_digest = fingerprint(files)
+        receipt = sha256(encode([m['id'], current, base_digest, card, binding])).hexdigest()
+        return history.Versions(tuple(reversed(entries)), receipt, base_digest, tuple(card.items())), files, card, repo, commits, refs
+
+    def versions(self, game_id, expected_revision):
+        with self._lock(game_id) as (root, m):
+            return self._version_review(root, m, expected_revision)[0]
+
+    def restore(self, key, current, number, *, receipt):
+        if type(number) is not int or number < 1:
+            raise ValueError('That retained version is not available.')
         with self._lock(key) as (root, m):
-            if m['current'] != current or not m['revisions'].get(target, {}).get('kept'):
+            reviewed, base_files, base_card, repo, commits, refs = self._version_review(root, m, current)
+            if reviewed.receipt != receipt:
+                raise StaleBase('The saved files or Play card changed. Reload and open Time machine again.')
+            version = next((v for v in reviewed.entries if v.number == number), None)
+            if version is None:
                 raise ValueError('That retained version is not available.')
-            snapshot(root / 'revisions' / target)
-            m['current'] = target
-            atomic(root / 'project.json', encode(m))
-        return self.read(key)[0]
+            tree = None
+            if repo:
+                tip = next(c for c in commits.values() if c.revision == current)
+                if repo.contents(tip) != (base_files, base_card):
+                    raise ValueError('The saved files or Play card have uncommitted edits. Keep them through Create before bringing back a version.')
+                target = commits[version.number]
+                files, card = repo.contents(target)
+                tree = target.tree
+            else:
+                files = snapshot(root / 'revisions' / version.revision)
+                card = history.card_fields(m['revisions'][version.revision])
+            if (files, card) == (base_files, base_card):
+                raise NothingChanged()
+
+            def check():
+                self._recheck(key, m)
+                if snapshot(root / 'revisions' / current) != base_files:
+                    raise StaleBase('The saved files changed. Reload and open Time machine again.')
+                if not repo and snapshot(root / 'revisions' / version.revision) != files:
+                    raise StaleBase('That earlier save changed. Open Time machine again.')
+
+            game = self._publish_version(root, m, files, card, {'restored_from': version.revision},
+                                         f'Brought back version {number}', repo, commits, refs, check,
+                                         legacy_files={current: base_files, version.revision: files}, tree=tree)
+            return game, files

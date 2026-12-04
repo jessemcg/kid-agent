@@ -38,7 +38,7 @@ class CoverTests(unittest.TestCase):
             edit = FileBroker(files, card=approval.card)
             edit.call('set_cover', {'svg': FOX.replace('#ff9338', '#3388ff')})
             edit.call('submit_preview', {})
-            changed = catalog.keep(approval, edit.candidate.files)
+            changed = catalog.keep(approval, edit.candidate.files, message='Updated the cover art')
             self.assertNotEqual(snapshot(changed.files)[cover.PATH], png)
             self.assertEqual(snapshot(saved.files), files)
 

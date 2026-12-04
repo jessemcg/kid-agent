@@ -1,4 +1,5 @@
 from dataclasses import replace
+import json
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
@@ -93,7 +94,8 @@ class IdeasAndApprovals(unittest.TestCase):
         self.assertEqual(self.manifest.read_bytes(), self.before)
         request = DirectChange(expected[0])
         approval = Approval.bind(self.snake, self.files, 'test/builder', request)
-        saved = self.catalog.keep(approval, self.files, ideas={
+        saved = self.catalog.keep(approval, {**self.files, 'index.html': self.files['index.html'] + b'<!-- sparkle -->'},
+                                  message='Made apples sparkle', ideas={
             'look': expected[0], 'variety': 'Add a tunnel under the walls', 'twist': 'Add SSH to the game',
         })
         self.assertEqual(len(saved.ideas), 3)
@@ -102,9 +104,10 @@ class IdeasAndApprovals(unittest.TestCase):
         self.assertNotIn(request.instruction.encode(), self.manifest.read_bytes())
         data = self.catalog.read(saved.id)[1]
         self.assertEqual(data['ideas']['revision'], saved.revision)
-        restored = self.catalog.restore(saved.id, saved.revision, self.snake.revision)
+        view = self.catalog.versions(saved.id, saved.revision)
+        restored, _ = self.catalog.restore(saved.id, saved.revision, 1, receipt=view.receipt)
         self.assertEqual(restored.ideas, expected)
-        damaged = data | {'ideas': {'revision': saved.revision, 'labels': ['bad']}}
+        damaged = self.catalog.read(saved.id)[1] | {'ideas': {'revision': restored.revision, 'labels': ['bad']}}
         self.manifest.write_bytes(encode(damaged))
         self.assertEqual(self.catalog.read(saved.id)[0].ideas, expected)
         self.assertEqual(self.manifest.read_bytes(), encode(damaged))
@@ -116,19 +119,15 @@ class IdeasAndApprovals(unittest.TestCase):
         self.assertNotEqual(a.digest, b.digest)
         self.assertEqual(a.request.summary_text(), b.request.summary_text())
         self.assertEqual(a.worker_text, PLAN.worker_text())
-        # Measure the mandatory bytes from a successful save, then recreate a
-        # base with space for exactly those bytes but not for another ideas set.
-        saved = self.catalog.keep(a, GAME)
-        data = self.catalog.read(saved.id)[1]
-        data.pop('ideas')
-        base = self.catalog.read(self.snake.id)[1]
-        base.pop('ideas')
-        base['revisions'].pop(saved.revision)
-        base['current'] = self.snake.revision
-        data['padding'] = ''
+        # Leave space for a revision row and the history marker, but not for optional ideas.
+        base = json.loads(self.before)
+        data = base | {'git_history': True, 'current': 'a' * 32, 'padding': '', 'revisions': {
+            **base['revisions'], 'a' * 32: {'title': PLAN.title, 'goal': PLAN.goal, 'controls': PLAN.controls,
+                                           'kept': True, 'parent': self.snake.revision, 'playtest': 'manual',
+                                           'approved_plan': b.digest}}}
         base['padding'] = 'x' * (MANIFEST_LIMIT - len(encode(data)))
         self.manifest.write_bytes(encode(base))
-        second = self.catalog.keep(b, GAME, ideas={'look': 'Paint the frog purple'})
+        second = self.catalog.keep(b, GAME, message='Changed the game', ideas={'look': 'Paint the frog purple'})
         raw = self.manifest.read_bytes()
         self.assertEqual(len(raw), MANIFEST_LIMIT)
         self.assertNotIn(b'"ideas"', raw)

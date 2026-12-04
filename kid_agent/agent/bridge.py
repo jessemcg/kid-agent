@@ -15,7 +15,7 @@ from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
 from .limits import check_submit
 from .pi import FLAGS, agent_env, executable, prepare, trusted_agent, verify_version
-from .policy import ROLES, prompt
+from .policy import ROLES, guided_worker, prompt
 
 LIMIT = 256 * 1024
 
@@ -74,7 +74,7 @@ class Bridge:
 
     def submit(self, turn, request, text, tool=None, *, authorize=None, plan_message=False):
         if plan_message and not (self.role == 'create-planner' or self.role == 'create-worker'
-                                 and not self.tools['submit_preview'][1]['properties']):
+                                 and guided_worker(self.tools)):
             raise ValueError('Only guided Create plan messages can use the larger text limit.')
         check_submit(text, plan_message=plan_message)
         self.out.put_nowait(('submit', turn, request, text, tool or self.tool, authorize, plan_message))

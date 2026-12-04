@@ -57,10 +57,18 @@ retries it automatically.
   still needs a selected Game planner. **Plan it** (or Enter) also starts the
   guided conversation for a typed change. If you already know it, choose **Make this
   change** instead. That needs a Game builder but no Game planner. **Start over** returns to a fresh game idea without changing a saved game.
-  **Try it** opens an isolated offline preview. A direct-edit preview shows what
-  to try and any proposed Play card changes; **Edit this change** lets you discard
-  the preview and get your instruction back. Only after a successful manual try
-  can **Save game** publish a new game or a new version under the same game ID.
+  **Try it** opens an isolated offline preview. After a successful Try, **Save
+  game** publishes a new game and makes **Version 1 · First playable version**,
+  your first local Git commit. For changes to a saved game, use **Commit changes**
+  after trying that preview. Edit the **Commit message** to say what changed
+  (1–72 printable characters on one line). A commit is a save point with a note.
+  **Discard changes** keeps the saved game as-is and returns to the instruction
+  or plan. Approving a plan, building, or trying the preview doesn't make a commit.
+  From **Play → Modify**, open **Time machine** beside **Files** to see every
+  saved version. Choose a row, then use **Bring back version …** to confirm.
+  This makes a new version with the older contents, without Pi or another Try.
+  Your newer versions stay in the list. Identical files and Play card details
+  don't make another version.
   The builder illustrates each new game's library cover from its idea during the first build. Ask to change the cover just like any other edit; otherwise it stays the same. If the illustration fails, the game can still be saved with the games icon.
   The new save can carry three screened ideas from the builder; reviewed local
   ideas fill gaps and work for older and restored versions, too.
@@ -68,7 +76,9 @@ retries it automatically.
   again. For a fresh idea, **Start over** is the only button below the input. Choose **Play** in the top menu to find saved games.
   Unfinished projects are also in **Play**, with **Continue** instead of a play button.
   **Files** opens the selected project's current saved folder in the system file
-  manager.
+  manager. If you edit a Git-backed game there, keep those edits through Create
+  before bringing back a version. Changes to the files or Play card after review
+  require reopening the game.
 - **Play**: Play saved games without a model, or choose **Modify** to open that
   same game in Create. **Esc** or **Back to games** returns to the originating
   card. The library starts with one editable Snake example, credited to Steven
@@ -79,7 +89,7 @@ retries it automatically.
 ## Maintained checkout (Jesse)
 
 This CPU-only app needs managed Python 3.13, system GTK 4, libadwaita ≥ 1.5,
-Noto Color Emoji (for native GTK/Pango font fallback), GTK4 VTE 3.91, WebKitGTK 6.0, Soup 3, Bubblewrap and libseccomp, plus Cairo
+Noto Color Emoji (for native GTK/Pango font fallback), GTK4 VTE 3.91, WebKitGTK 6.0, Soup 3, Bubblewrap, libseccomp and Git, plus Cairo
 and GI development headers for the locked Python packages. PyGObject 3.54
 requires **girepository-2.0** (not only the old girepository-1.0). See
 [`scripts/install-bootstrap.sh`](scripts/install-bootstrap.sh) for package names.
@@ -210,6 +220,28 @@ are not removed by maintenance. Installation state uses
 `$XDG_STATE_HOME/kid-agent-install` (standard XDG defaults apply). This is a
 household application, not a locked-down Linux account.
 
+### Look at a game's local Git history
+
+No terminal, account, or remote is needed to use Time machine. Git stores the
+whole game and Play card in each version. The app-owned bare repository lives
+beside `revisions/` at `projects/<game-id>/history.git`. To look, not edit:
+
+```sh
+git --git-dir=/path/to/history.git log --all --oneline --decorate
+```
+
+`main` is the version in use; tags `v1`, `v2`, and so on keep every approved
+version reachable. A commit has `game/`, `card.json`, and a trailer with the
+app's revision ID. For experiments, use `git clone --no-hardlinks
+/path/to/history.git my-game-copy`; don't change refs, run Git cleanup, or
+replace files in the app-owned repository. Local
+Git history does not replace the retained, playable folders. Old projects show
+**Earlier save** entries until an explicit commit or confirmed restore imports
+that game's history. Imported dates aren't known; Git uses the Unix epoch as a
+placeholder. Browsing doesn't migrate games. If Git is missing or history is
+damaged, Kid Agent can still play saved games; `kid-agent --check` checks for
+local Git without installing anything.
+
 ## Game compatibility
 
 Use local HTML, CSS, SVG, JavaScript modules, Canvas 2D and local assets.
@@ -252,7 +284,8 @@ bundled Snake example is adapted from Steven Lambert’s **Basic Snake**, licens
 CC0-1.0. Its [upstream notice](kid_agent/resources/starters/snake/UPSTREAM.txt)
 and provenance are kept with the example project. The bundled cover and blank
 game template are also dedicated CC0-1.0. Existing projects, including those
-previously made from Basic Pong or Basic Snake, are not replaced or migrated.
+previously made from Basic Pong or Basic Snake, keep their own files and credit.
+They aren't bulk-migrated.
 Independent child creations do not receive this application's license. Bundled
 Three.js r187 is MIT-licensed; see its [license](kid_agent/resources/vendor/three-r187/LICENSE)
 and [provenance and hashes](kid_agent/resources/vendor/three-r187/UPSTREAM.txt).

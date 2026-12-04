@@ -11,7 +11,7 @@ import stat
 from types import MappingProxyType
 from urllib.parse import urlsplit, unquote
 
-from .metadata import card_changes
+from .metadata import card_changes, screen_commit_note
 from . import cover, three
 
 MIME = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -206,12 +206,24 @@ def materialize(root, files, *, entry=True):
 class Candidate:
     files: Mapping[str, bytes]
     card_changes: Mapping[str, str]
+    commit_note: str | None = None
+
+
+def suggested_note(candidate, base):
+    if candidate.commit_note:
+        return candidate.commit_note
+    if 'controls' in candidate.card_changes:
+        return 'Changed the controls'
+    if base is not None and candidate.files.get(cover.PATH) != base.get(cover.PATH):
+        return 'Updated the cover art'
+    return 'Updated the game'
 
 
 class FileBroker:
     """The model sees only this bounded in-memory overlay for a single staging job."""
-    def __init__(self, files, *, card=None, first_build=False, playtest=None):
+    def __init__(self, files, *, card=None, first_build=False, playtest=None, note_exclude=()):
         self.playtest = playtest
+        self.note_exclude = tuple(note_exclude)
         self.needs_cover_attempt = first_build and cover.PATH not in files
         self.files = dict(files)
         self.owns_three = three.MODULE in files and (three.CORE in files or three.requested(files, static_references))
@@ -246,7 +258,7 @@ class FileBroker:
                 raise ValueError('Draw this new game’s library illustration with set_cover before submitting.')
             files = self.files
             try:
-                changes = card_changes(args, self.card)
+                changes = card_changes({key: value for key, value in args.items() if key != 'commit_note'}, self.card)
                 files = three.attach(files, self.owns_three, static_references)
                 validate(files)
             except ValueError as exc:
@@ -256,7 +268,8 @@ class FileBroker:
                     raise ValueError(self.preview_error) from exc
                 raise
             self.preview_error = None
-            self.candidate = Candidate(MappingProxyType(dict(files)), MappingProxyType(changes))
+            note = screen_commit_note(args.get('commit_note'), exclude=self.note_exclude)
+            self.candidate = Candidate(MappingProxyType(dict(files)), MappingProxyType(changes), note)
             return 'Preview candidate validated. End the turn now.'
         path = args.get('path')
         path_parts(path)

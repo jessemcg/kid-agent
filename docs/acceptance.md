@@ -1,6 +1,56 @@
 # Kid Agent acceptance
 
-## Current checks: small first builds, detailed handoff, saved-game ideas
+## Time machine and local Git
+
+With the disposable checkout and temporary app data described below:
+
+- Run `kid-agent --check` and `python -m unittest -v tests.test_history`.
+  Inspect the fixture's ordinary Git log and immutable tags; `git fsck --strict`
+  must pass. Version 3's restored tree must equal version 1 (including binary art
+  and `card.json`), with version 2 as parent. Bringing back version 2 again must
+  retain all earlier tags. The suite also exercises interrupted publication and
+  ref advancement, unchanged previews, stale receipts, uncommitted Files edits,
+  missing Git, linked or damaged history, the manifest limit, and branched legacy import.
+- Run `python -m tests.gui_acceptance` for real isolated Try and Play on a local
+  loopback model and synthetic games. Confirm that **Try it** alone publishes
+  neither the first save nor an edit, and that **Commit changes** keeps the exact
+  edited note. Check the safe default **Keep preview**, then discard a direct
+  edit and verify its instruction returns. Test Files and whole-project Trash.
+- Run the conversation acceptance cases `test_time_machine_guided_review_copy_retry_cancel_and_restore`
+  and `test_direct_try_failure_and_stale_save_require_fresh_build`. They test a
+  real loopback planner and worker, guided discard, note validation, Try status,
+  a failed save and retry, no new model calls, stale preview, restart, restore
+  cancellation and draft preservation. Try a current or identical version and
+  verify **Nothing changed** leaves the version count alone.
+- Run `test_time_machine_geometry_keyboard_and_theme` with
+  `KID_GTK_GEOMETRY=1` on an untiled display. At **320 × 405** with Sans 16,
+  test selection without publication, Tab/arrow focus, wrapping history rows and
+  the disabled Commit and Bring back buttons. Check light and dark, and repeat
+  with `ADW_DEBUG_HIGH_CONTRAST=1` for a fixture-only high-contrast run. Do not
+  change the desktop's saved accessibility preferences.
+
+### Home results — Time machine, 2026-12-04
+
+- Read-only `--check` passed. The 84-case unit suite (including real Git 2.53
+  and loopback Pi) passed with four opt-in cases skipped. Journal tests used
+  disposable libraries and injected failures; no actual system power cut was
+  attempted. Standard Git verified the tags, parent and restored tree, binary
+  cover bytes, fixed author, literal note and strict object checks.
+- The GNOME GUI fixture passed with actual isolated previews, saved shelf Play,
+  Files dispatch, and a fixture Trash destination. A separate native Trash check
+  moved a synthetic Snake project with its revisions, Git history and credit.
+  The frog counter advanced in both the preview and saved game. The Snake preview showed a blue apple;
+  the W key binding was verified in the saved source. The player capability
+  probe confirmed Canvas 2D, WebGL2, Web Audio and local Wasm, and the HTTP
+  listener recorded no requests.
+- At **320 × 405** with Sans 16, GTK geometry and focus checks passed with
+  light, dark and high contrast. Fixture captures showed the wrapped review
+  controls, version notes, scroll bar, and **Using now**. The isolated Wayland
+  conversation run passed the affected cases; the full run had one Create
+  choices timeout that also occurred on unchanged `HEAD`. The live document
+  portal mount was unchanged. No real projects, settings or model accounts were used.
+
+## Previous checks: small first builds, detailed handoff, saved-game ideas
 
 Use the disposable-checkout procedure below. Run `kid-agent --check` before
 opening an app window; it verifies the pinned Three.js modules, license and
@@ -79,11 +129,12 @@ and after. Do not run a second portal session against the live runtime directory
   frog preview and saved shelf game, press Space or use **Jump** and check that
   the score changes. In Snake, look for a blue apple, then try W in the controls
   preview. Return with **Esc** or **Back to games**. Check the exact worker
-  instruction, no planner request for either direct edit, locked Save until Try,
+  instruction, no planner request for either direct edit, locked Save or Commit until Try,
   no Play card changes for blue apples, and only Controls changed for W.
   The fixture exercises **Files** and **Delete…** on synthetic games. For native
   Trash, set `KID_GUI_REAL_TRASH=1` and use a private `TMPDIR` on the same
-  filesystem as HOME. It verifies all three Snake revisions, covers and credit.
+  filesystem as HOME. It verifies the retained Snake revisions, covers, credit
+  and Git history, including the new restore version.
 - Run the unit, loopback Pi, conversation, settings and player suites in the
   README. Check actual pill activation, write-ins and draft preservation as well
   as rejected choices and Stop during a build. Measure Create and Learn at wide

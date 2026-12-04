@@ -1047,8 +1047,8 @@ class ConversationAcceptance(unittest.TestCase):
         snake, = w.catalog.projects(kept_only=True)[0]
         create.select(snake)
         self.wait(lambda: create.game == snake and conv.reset_button.get_mapped())
-        self.assertEqual([b.get_label() for b in descendants(create.project_actions) if isinstance(b, Gtk.Button)],
-                         ['Files', 'Start over'])
+        self.assertEqual([cell.get_child().get_label() for cell in create.project_actions],
+                         ['Files', 'Time machine', 'Start over'])
         conv.entry.set_text('A change to Snake')
         conv.reset_button.emit('clicked')
         dialog = w.get_visible_dialog()
@@ -1209,7 +1209,7 @@ class ConversationAcceptance(unittest.TestCase):
         create.select(snake)
         self.wait(create.idea_group.get_mapped)
         w.set_preferences(Preferences(planner=MODEL, builder=MODEL))
-        entered, release = Event(), Event()
+        entered, release, unlocked = Event(), Event(), Event()
         self.scope.callback(release.set)
         access = GameCatalog.access
 
@@ -1217,8 +1217,11 @@ class ConversationAcceptance(unittest.TestCase):
         def held(catalog, *args):
             entered.set()
             release.wait(5)
-            with access(catalog, *args) as game:
-                yield game
+            try:
+                with access(catalog, *args) as game:
+                    yield game
+            finally:
+                unlocked.set()
 
         draft = 'Do not delete this draft'
         c.entry.set_text(draft)
@@ -1229,13 +1232,17 @@ class ConversationAcceptance(unittest.TestCase):
                 self.wait(entered.is_set)
                 c.stop()
                 release.set()
+                self.wait(unlocked.is_set)
             self.assertFalse(c.busy)
             self.assertEqual(c.entry.get_text(), draft)
             old.emit('clicked')
             self.assertFalse(c.busy)
             files = snapshot(snake.files)
-            saved = w.catalog.keep(Approval.bind(snake, files, MODEL, DirectChange('Make apples blue')), files)
+            saved = w.catalog.keep(Approval.bind(snake, files, MODEL, DirectChange('Make apples blue')),
+                                  {**files, 'index.html': files['index.html'] + b'<!-- edited -->'}, message='Changed Snake')
+            self.wait(lambda: create.first_idea and create.first_idea.get_mapped() and create.first_idea.is_sensitive())
             create.first_idea.emit('clicked')
+            self.assertTrue(c.busy)
             self.wait(lambda: create.reload_required and not c.busy)
             self.assertEqual(c.entry.get_text(), draft)
             create.plan_area.get_first_child().emit('clicked')
@@ -1518,6 +1525,227 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertIn('Reload the game', c.status.get_label())
         self.assertEqual(manifest.read_bytes(), before)
         self.assertEqual(list(snake.files.parent.iterdir()), [snake.files])
+
+    @unittest.skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires an untiled 320 × 405 window')
+    def test_time_machine_geometry_keyboard_and_theme(self):
+        from kid_agent.games.catalog import Approval, DirectChange
+        from kid_agent.games.files import FileBroker, snapshot
+        from tests.gui_acceptance import BLUE, BLUE_HTML
+        settings = Gtk.Settings.get_default()
+        style = Adw.StyleManager.get_default()
+        if os.environ.get('ADW_DEBUG_HIGH_CONTRAST') == '1':
+            self.assertTrue(style.get_high_contrast())
+        self.addCleanup(setattr, settings.props, 'gtk_font_name', settings.props.gtk_font_name)
+        self.addCleanup(style.set_color_scheme, style.get_color_scheme())
+        settings.props.gtk_font_name = 'Sans 16'
+        original = Window.__init__
+        self.window.quit()
+
+        def configure(w, app):
+            original(w, app)
+            w.set_default_size(320, 405)
+
+        with patch.object(Window, '__init__', configure):
+            self.open_window()
+        w, create = self.window, self.window.create
+        snake, = w.catalog.projects(kept_only=True)[0]
+        approval = Approval.bind(snake, snapshot(snake.files), MODEL, DirectChange(BLUE))
+        files = {**snapshot(snake.files), 'index.html': BLUE_HTML.encode()}
+        long_note = 'I made the bright blue apples easier to see in the dark garden. Yay!'
+        saved = w.catalog.keep(approval, files, message=long_note)
+        create.select(saved)
+        self.wait(lambda: create.game == saved and create.history_button.get_width() > 0)
+        self.assertEqual((w.get_width(), w.get_height()), (320, 405))
+        for theme in (Adw.ColorScheme.FORCE_LIGHT, Adw.ColorScheme.FORCE_DARK):
+            style.set_color_scheme(theme)
+            self.assertTrue(create.history_button.grab_focus())
+            create.history_button.activate()
+            self.wait(lambda: any(isinstance(x, Gtk.ListBox) and x.get_mapped() and x.get_height() > 0
+                                  for x in descendants(create.history_panel)))
+            rows = next(x for x in descendants(create.history_panel) if isinstance(x, Gtk.ListBox))
+            first = rows.get_row_at_index(0).get_child()
+            restore = next(x for x in descendants(create.history_panel) if isinstance(x, Gtk.Button)
+                           and (x.get_label() or '').startswith('Bring back'))
+            self.assertFalse(first.get_active())
+            self.assertFalse(restore.get_sensitive(), restore.get_label())
+            self.assertLessEqual(create.history_popover.get_width(), 320)
+            self.assertLessEqual(create.history_popover.get_height(), 405)
+            self.assertGreaterEqual(first.get_child().get_layout().get_line_count(), 3)
+            self.assertTrue(first.grab_focus())
+            w.set_focus_visible(True)
+            self.assertTrue(first.get_state_flags() & Gtk.StateFlags.FOCUS_VISIBLE)
+            second = rows.get_row_at_index(1).get_child()
+            self.assertTrue(rows.child_focus(Gtk.DirectionType.DOWN))
+            self.assertIs(w.get_focus(), second)
+            if not second.get_active():
+                second.activate()
+            self.assertTrue(restore.get_sensitive())
+            self.assertTrue(create.history_panel.child_focus(Gtk.DirectionType.TAB_FORWARD))
+            self.assertIs(w.get_focus(), restore)
+            create.history_popover.popdown()
+            self.wait(lambda: not create.history_popover.get_mapped())
+            self.assertEqual(w.catalog.read(saved.id)[0], saved)
+
+        create.approval = Approval.bind(saved, files, MODEL, DirectChange('Make the apples red'))
+        broker = FileBroker(snapshot(snake.files), card=create.approval.card)
+        broker.call('submit_preview', {'commit_note': 'Made the apples red'})
+        create.candidate = broker.candidate
+        create.conversation.locked = True
+        create.conversation.update()
+        create.preview_controls()
+        self.wait(lambda: create.save_button.get_width() > 0)
+        discard = next(x for x in descendants(create.plan_area) if isinstance(x, Gtk.Button) and x.get_label() == 'Discard changes')
+        self.assertFalse(create.save_button.get_sensitive())
+        self.assertTrue(discard.get_sensitive())
+        self.assertTrue(create.note_entry.grab_focus())
+        self.assertTrue(create.note_entry.has_focus() or w.get_focus().is_ancestor(create.note_entry))
+        create.tried = True
+        create.update_preview_buttons()
+        for action in (create.save_button, discard):
+            self.assertTrue(action.has_css_class('question-pill'))
+            bounds = action.compute_bounds(create.plan_area)[1]
+            self.assertLessEqual(bounds.get_x() + bounds.get_width(), create.plan_area.get_width())
+        self.assertTrue(create.plan_area.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertIs(w.get_focus(), create.save_button)
+        self.assertTrue(create.plan_area.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertIs(w.get_focus(), discard)
+        self.assertEqual((w.get_width(), w.get_height()), (320, 405))
+
+    def test_time_machine_guided_review_copy_retry_cancel_and_restore(self):
+        from kid_agent.games.catalog import GameCatalog
+        from kid_agent.games.files import snapshot
+        from tests.gui_acceptance import BLUE, BLUE_HTML, text_content
+        from tests.test_core import PLAN
+        from dataclasses import asdict, replace
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        data = snake.files.parent.parent
+        original = snapshot(snake.files)
+        edited = 'My blue apples! <blue> & 🍎'
+        plan = asdict(replace(PLAN, title=snake.title, goal=snake.goal, controls=snake.controls,
+                              changes='Use a blue fill for the apples.'))
+
+        def reply(body, _):
+            names = {t['function']['name'] for t in body['tools']}
+            if body['messages'][-1]['role'] == 'tool':
+                return 'Look for a blue apple.', []
+            if 'offer_plan' in names:
+                return '', [('offer_plan', plan)]
+            submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
+            self.assertEqual(set(submit['properties']), {'commit_note'})
+            self.assertIn('Use a blue fill', text_content(body['messages'][-1]['content']))
+            return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML}),
+                        ('submit_preview', {'commit_note': 'Made the apples blue'})]
+
+        source, requests = self.scope.enter_context(provider(reply))
+        self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
+        w.set_preferences(Preferences(planner=MODEL, builder=MODEL))
+        create.select(snake)
+        self.wait(c.direct_button.get_mapped)
+        c.entry.set_text(BLUE)
+        c.send()
+        self.wait(lambda: create.plan is not None and not c.busy)
+        create.make()
+        self.wait(lambda: create.candidate is not None and create.try_button.get_mapped())
+        self.assertFalse((data / 'history.git').exists())
+        self.assertEqual(create.note_entry.get_text(), 'Made the apples blue')
+        self.assertFalse(create.save_button.get_sensitive())
+        create.note_entry.set_text(edited)
+        c.stack.set_visible_child_name('pi')
+        c.stack.set_visible_child_name('answer')
+        self.assertEqual(create.note_entry.get_text(), edited)
+        self.assertFalse(create.save_button.get_sensitive())
+
+        def response(value):
+            dialog = w.get_visible_dialog()
+            label = dialog.get_response_label(value)
+            next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == label).emit('clicked')
+            self.wait(lambda: w.get_visible_dialog() is None)
+
+        create.revise()
+        self.assertEqual(w.get_visible_dialog().get_response_label('cancel'), 'Keep preview')
+        self.assertEqual(w.get_visible_dialog().get_default_response(), 'cancel')
+        response('cancel')
+        self.assertEqual(create.note_entry.get_text(), edited)
+        preview = create.candidate
+        create.revise()
+        response('yes')
+        self.assertIsNone(create.candidate)
+        self.assertIsNotNone(create.plan)
+        self.assertFalse((data / 'history.git').exists())
+        create.make()
+        self.wait(lambda: create.candidate is not None and create.try_button.get_mapped())
+        self.assertIsNot(preview, create.candidate)
+        self.assertEqual(create.note_entry.get_text(), 'Made the apples blue')
+        create.note_entry.set_text(edited)
+        with patch.object(w, 'launch_player', side_effect=lambda files, title, focus, done: (done(0), True)[1]):
+            create.try_button.emit('clicked')
+        self.assertTrue(create.tried)
+        self.assertEqual(create.note_entry.get_text(), edited)
+        self.assertFalse((data / 'history.git').exists())
+        create.note_entry.set_text('a' * 73)
+        self.assertFalse(create.save_button.get_sensitive())
+        create.save_button.emit('clicked')
+        self.assertFalse(create.publishing)
+        create.note_entry.set_text(edited)
+        with patch.object(w.catalog, 'keep', side_effect=OSError('fixture disk full')):
+            create.save_button.emit('clicked')
+            self.wait(lambda: not create.publishing)
+            self.assertIn('fixture disk full', c.status.get_label())
+            self.assertEqual(create.note_entry.get_text(), edited)
+            self.assertTrue(create.save_button.get_sensitive())
+        create.save_button.emit('clicked')
+        create.save_button.emit('clicked')
+        self.wait(lambda: not create.publishing and create.game.revision != snake.revision)
+        blue = create.game
+        self.assertEqual(len(w.catalog.versions(blue.id, blue.revision).entries), 2)
+        self.assertEqual(w.catalog.versions(blue.id, blue.revision).entries[0].message, edited)
+        self.assertEqual(len(requests), 6)
+        self.assertNotIn(edited, repr(requests))
+
+        w.quit()
+        self.open_window()  # Same temp library, fresh window and catalog, no conversation to restore.
+        w, create = self.window, self.window.create
+        self.assertIsInstance(w.catalog, GameCatalog)
+        c = create.conversation
+        w.stack.set_visible_child_name('play')
+        self.wait(lambda: blue.id in w.play.actions and w.play.actions[blue.id].get_mapped())
+        action = w.play.actions[blue.id]
+        next(b for b in descendants(action.get_parent().get_parent()) if isinstance(b, Gtk.Button)
+             and b.get_label() == 'Modify').emit('clicked')
+        self.wait(lambda: create.game == blue and create.history_button.get_mapped())
+        c.entry.set_text('Keep this unsent draft')
+
+        def earlier():
+            create.history_popover.popup()
+            self.wait(lambda: any(isinstance(x, Gtk.ListBox) for x in descendants(create.history_panel)))
+            rows = next(x for x in descendants(create.history_panel) if isinstance(x, Gtk.ListBox))
+            first = rows.get_row_at_index(0).get_child()
+            self.assertIn('Using now', first.get_child().get_label())
+            self.assertIn(edited, first.get_child().get_label())
+            self.assertFalse(first.get_active())
+            rows.get_row_at_index(1).get_child().set_active(True)
+            self.assertEqual(w.catalog.read(blue.id)[0], blue)
+            return next(b for b in descendants(create.history_panel) if isinstance(b, Gtk.Button)
+                        and b.get_label() == 'Bring back version 1')
+
+        earlier().emit('clicked')
+        self.assertIn('Your newer versions stay here.', w.get_visible_dialog().get_body())
+        response('cancel')
+        self.assertEqual(c.entry.get_text(), 'Keep this unsent draft')
+        earlier().emit('clicked')
+        response('yes')
+        self.wait(lambda: not create.publishing and create.game.revision != blue.revision)
+        self.assertEqual(create.base_files, original)
+        self.assertEqual(create.game.ideas, snake.ideas)
+        self.assertEqual(create.game.controls, snake.controls)
+        self.assertEqual(c.entry.get_text(), 'Keep this unsent draft')
+        self.assertEqual(snapshot(create.game.files), original)
+        time_machine = w.catalog.versions(blue.id, create.game.revision)
+        self.assertEqual([entry.message for entry in time_machine.entries],
+                         ['Brought back version 1', edited, 'First playable version'])
+        self.assertEqual(len(requests), 6)
 
     def test_create_cancel_during_materialization_cannot_dispatch_a_worker(self):
         from kid_agent.games.catalog import GameCatalog, Plan

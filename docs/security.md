@@ -69,7 +69,7 @@ It is not a sandbox against another program running as the same Linux user.
   targets of text writes. Snapshot validation uses directory file descriptors,
   count and byte caps, and verifies local entry references. The approval binds
   the exact plan or direct instruction, project, base revision, file fingerprint,
-  and selected builder. Direct edits additionally bind the original Play card.
+  and selected builder, including the original Play card for both build paths.
   They require an explicit **Make this change** on a kept game. Create sends submitted ideas,
   plan changes and direct edit instructions without a local sensitive-text or personal-details check. Builder selection and effort are
   rechecked before dispatch. A fresh worker receives only the accepted prompt,
@@ -84,11 +84,15 @@ It is not a sandbox against another program running as the same Linux user.
   when needed after reconnect. The scoped `set_cover` tool renders bounded, allowlisted SVG drawing elements into a fixed 320×240 PNG in staging only; it grants no general binary writes or filesystem access. Failed cover attempts leave the previous art intact. With desktop support, `open_playtest` can also open or replace a disposable isolated player during the build, without submitting, consuming manual Try, or saving. Direct edits use the same staging tools; only
   `submit_preview` can propose optional title, goal and controls fields. The
   app validates and freezes the actual card differences with the preview files.
-  Planned workers must submit empty arguments; their card comes from the plan.
-  The worker cannot edit the project manifest or publish. Previews are disposable
-  player snapshots. After a manual Try, **Save game** rechecks the bound base
-  under the project lock and atomically publishes one revision with the
-  displayed card changes. The manifest records the approval digest, not the
+  Both schemas accept an optional `commit_note`; planned workers cannot propose
+  card fields. The app screens suggestions for copied instructions, private
+  details, links, markup and control characters, and supplies a local fallback. Screening
+  is conservative, not a guarantee. The child's reviewed note is literal,
+  single-line printable text, saved locally and never sent back to Pi by Kid Agent.
+  There is no model tool for Git, project metadata, or publication. A build or
+  playtest on its own does not publish. After a successful manual Try of the
+  exact candidate, **Save game** or **Commit changes** rechecks the bound base
+  under the project lock. The manifest records the approval digest, not the
   raw instruction, builder brief or chat. A saved revision may carry up to three
   screened action labels from the worker's trailing ideas list or reviewed local
   alternatives. Only the latest set is stored, tagged with its revision; an older
@@ -102,6 +106,23 @@ It is not a sandbox against another program running as the same Linux user.
   Files and Delete are native app actions, not model tools. Delete checks the
   expected revision under the project lock and moves the whole project to
   desktop Trash; there is no permanent-delete fallback.
+- Each game's `history.git` is a private bare repository next to the playable
+  revisions. Bounded background Git plumbing uses argument arrays, explicit
+  repository paths, a fixed identity, and an allowlisted environment: no shell,
+  inherited configuration, hooks, filters, signing, credentials, or remotes.
+  A durable journal and temporary ref bind a candidate to the old and new
+  revision IDs, commit IDs and version number. `project.json` is the atomic
+  publication point for Play; under the project lock a conditional Git ref
+  transaction advances `main`, adds an immutable lightweight tag and removes
+  the pending ref. Recovery on a history read or publication rechecks refs and
+  the selected revision; it leaves unexpected state alone. Play and Files do
+  not need working Git or attempt recovery. Legacy import is staged per game
+  on explicit publication; marked repositories are never silently regenerated.
+  Restore binds a review to the game, revision, card and file digest, rejects
+  uncommitted current Files edits, validates a commit's object IDs, tree paths,
+  modes, byte limits, card and game contents, and materializes a fresh revision
+  without a checkout. It preserves the current tip as parent and never changes
+  the selected version's files in place.
 - A static local Three.js r187 import can request one fixed, hash-verified
   distribution bundle at preview submission. No download, dependency resolution,
   worker tool, or player privilege is added. The app stages the modules and MIT

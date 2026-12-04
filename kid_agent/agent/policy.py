@@ -1,4 +1,4 @@
-from ..games.metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, PLAN_SUMMARY_LIMITS
+from ..games.metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, COMMIT_LIMIT, PLAN_SUMMARY_LIMITS
 from ..paths import RESOURCES
 
 
@@ -9,6 +9,14 @@ def obj(**fields):
 
 def string(limit):
     return {'type': 'string', 'maxLength': limit}
+
+
+GUIDED_PREVIEW = {**obj(commit_note=string(COMMIT_LIMIT)), 'required': []}
+NOTE_TOOL = ' Optionally suggest one short sentence about the result in commit_note, not a copy of the instruction.'
+
+
+def guided_worker(tools):
+    return (tools.get('submit_preview') or (None, {}))[1] == GUIDED_PREVIEW
 
 
 ROLES = {
@@ -37,7 +45,7 @@ ROLES = {
                       obj(path=string(400), offset={'type': 'integer', 'minimum': 0, 'maximum': 2097152})),
         'write_file': ('Write a complete UTF-8 text game file in staging only.', obj(path=string(400), text=string(48000))),
         'delete_file': ('Remove an allowed text file from staging only.', obj(path=string(400))),
-        'submit_preview': ('Validate the staging copy for manual preview. Ends file edits.', obj()),
+        'submit_preview': ('Validate the staging copy for manual preview. Ends file edits.' + NOTE_TOOL, GUIDED_PREVIEW),
     },
 }
 
@@ -48,8 +56,9 @@ def worker_tools(*, direct):
         return tools
     return {**tools, 'submit_preview': (
         'Validate the staging copy for manual preview and end file edits. Optionally propose only the Play card '
-        'lines this change affects. Omit unchanged lines and send {} if none are affected.',
-        {**obj(**{field: string(limit) for field, limit in CARD_LIMITS.items()}), 'required': []})}
+        'lines this change affects. Omit unchanged lines.' + NOTE_TOOL,
+        {**obj(commit_note=string(COMMIT_LIMIT), **{field: string(limit) for field, limit in CARD_LIMITS.items()}),
+         'required': []})}
 
 
 def prompt(role, age):

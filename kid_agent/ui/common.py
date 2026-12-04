@@ -110,12 +110,13 @@ def clear(box):
         box.remove(first)
 
 
-def ask(parent, heading, body, yes_label, agreed, *, cancel_label='Go back', cancelled=None):
+def ask(parent, heading, body, yes_label, agreed, *, cancel_label='Go back', cancelled=None, destructive=True):
     old = parent.get_focus()
     dialog = Adw.AlertDialog(heading=heading, body=body)
     dialog.add_response('cancel', cancel_label)
     dialog.add_response('yes', yes_label)
-    dialog.set_response_appearance('yes', Adw.ResponseAppearance.DESTRUCTIVE)
+    dialog.set_response_appearance('yes', Adw.ResponseAppearance.DESTRUCTIVE if destructive
+                                   else Adw.ResponseAppearance.SUGGESTED)
     dialog.set_default_response('cancel')
     dialog.set_close_response('cancel')
     def chosen(_, result):

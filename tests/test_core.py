@@ -41,15 +41,20 @@ class GameTests(unittest.TestCase):
             worker.call('submit_preview', {})
             with self.assertRaisesRegex(ValueError, 'submitted'):
                 worker.call('delete_file', {'path': 'game.js'})
-            previous = self.catalog.keep(approval, worker.files)
+            previous = self.catalog.keep(approval, worker.files, message='Made a jumping frog')
             self.assertNotEqual(previous.revision, game.revision)
             self.assertTrue(game.files.is_dir())
-            updated = self.catalog.keep(Approval.bind(previous, snapshot(previous.files), 'test/builder', PLAN), GAME)
-            restored = self.catalog.restore(updated.id, updated.revision, previous.revision)
-            self.assertEqual(restored.revision, previous.revision)
+            updated = self.catalog.keep(Approval.bind(previous, snapshot(previous.files), 'test/builder', PLAN),
+                                        {**GAME, 'index.html': GAME['index.html'] + b'<!-- next -->'}, message='Changed the frog')
+            review = self.catalog.versions(updated.id, updated.revision)
+            restored, content = self.catalog.restore(updated.id, updated.revision, review.entries[1].number, receipt=review.receipt)
+            self.assertNotEqual(restored.revision, previous.revision)
+            self.assertEqual(snapshot(restored.files), content)
+            self.assertEqual(content, snapshot(previous.files))
             self.assertEqual(snapshot(snake.files), starting)
             data = self.catalog.read(game.id)[1]
-            self.assertEqual(data['revisions'][restored.revision]['playtest'], 'manual')
+            self.assertEqual(data['revisions'][restored.revision]['restored_from'], previous.revision)
+            self.assertNotIn('playtest', data['revisions'][restored.revision])
             self.assertNotIn('license', data['revisions'][restored.revision])
             self.assertEqual(previous.id, game.id)
             self.assertEqual(data['provenance'].get('license'), 'CC0-1.0' if game.id == SNAKE_ID else None)
@@ -90,7 +95,7 @@ class GameTests(unittest.TestCase):
         direct = worker_tools(direct=True)
         self.assertEqual(set(direct), set(guided))
         self.assertEqual(len(direct), 7)
-        self.assertEqual(ROLES['create-worker']['submit_preview'][1]['properties'], {})
+        self.assertEqual(ROLES['create-worker']['submit_preview'][1]['properties'], {'commit_note': {'type': 'string', 'maxLength': 72}})
         self.assertEqual(direct['submit_preview'][1]['required'], [])
         for proposal in ({'bad': '?'}, {'title': ' '}, {'title': 'a' * 71}, {'goal': '!' * 241},
                          {'controls': 'x' * 241}, {'controls': 4}, {'title': 'a\nb'}, {'goal': 'a\u2028b'}):
@@ -118,10 +123,10 @@ class GameTests(unittest.TestCase):
         self.assertEqual(manifest.read_bytes(), before)
         with patch('kid_agent.games.catalog.atomic', side_effect=OSError('disk full')):
             with self.assertRaisesRegex(OSError, 'disk full'):
-                self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes)
+                self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes, message='Changed the controls')
         self.assertEqual(manifest.read_bytes(), before)
         self.assertEqual(list(game.files.parent.iterdir()), [game.files])
-        saved = self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes)
+        saved = self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes, message='Changed the controls')
         self.assertEqual((saved.id, saved.title, saved.goal, saved.controls), (game.id, game.title, game.goal, 'Press W.'))
         self.assertEqual(snapshot(game.files), files)
         row = self.catalog.read(saved.id)[1]['revisions'][saved.revision]
@@ -132,7 +137,11 @@ class GameTests(unittest.TestCase):
         self.assertEqual((manifest.parent / 'UPSTREAM.txt').read_bytes(), credit)
         with self.assertRaises(StaleBase):
             self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes)
-        self.assertEqual(self.catalog.restore(saved.id, saved.revision, game.revision), game)
+        reviewed = self.catalog.versions(saved.id, saved.revision)
+        restored, content = self.catalog.restore(saved.id, saved.revision, 1, receipt=reviewed.receipt)
+        self.assertEqual((restored.id, restored.title, restored.goal, restored.controls), (game.id, game.title, game.goal, game.controls))
+        self.assertEqual(content, files)
+        self.assertNotEqual(restored.revision, game.revision)
 
     def test_direct_approval_detects_edits_to_files_or_card_even_during_save(self):
         game, = self.catalog.projects(kept_only=True)[0]
@@ -156,7 +165,7 @@ class GameTests(unittest.TestCase):
 
         with patch.object(catalog_module, 'materialize', side_effect=edit_while_saving):
             with self.assertRaises(StaleBase):
-                self.catalog.keep(approval, GAME)
+                self.catalog.keep(approval, GAME, message='Updated the game')
         self.assertEqual(manifest.read_bytes(), encode(data))
         self.assertEqual(list(game.files.parent.iterdir()), [game.files])
         self.assertEqual(snapshot(game.files), files)
