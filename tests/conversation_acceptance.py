@@ -1123,7 +1123,10 @@ class ConversationAcceptance(unittest.TestCase):
         send('A pond game')
         self.assertIsNone(c.plan)
         self.assertIsNone(c.plan_area.get_first_child())
-        send('Try a small frog game')
+        soccer = ('make a soccer game where the user controls the player shooting a penalty shot '
+                  'and must get the ball by the goalie.')
+        send(soccer)
+        self.assertIn(soccer, sent[-1])
         old = c.plan
         self.assertEqual(old.build_brief, PLAN['build_brief'])
         self.assertFalse(conv.answer_area.get_visible())
@@ -1183,7 +1186,7 @@ class ConversationAcceptance(unittest.TestCase):
         manifest = snake.files.parent.parent / 'project.json'
         raw = manifest.read_bytes()
         prefs = Preferences(builder=MODEL)
-        change = 'Make the apples blue'
+        change = 'Add a round for shooting a penalty shot'
         create.select(snake)
         self.wait(c.direct_button.get_mapped)
         c.entry.set_text('  ' + change + '  ')
@@ -1192,10 +1195,6 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertIn('Game builder', c.status.get_label())
             self.assertEqual(c.entry.get_text(), '  ' + change + '  ')
             w.set_preferences(prefs)
-            c.entry.set_text('Use my password')
-            c.direct_button.emit('clicked')
-            self.assertIn('personal details', c.status.get_label())
-            self.assertEqual(c.entry.get_text(), 'Use my password')
             c.entry.set_text(change)
             real_base = GameCatalog.base
             for stop in (True, False):

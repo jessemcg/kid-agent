@@ -33,7 +33,8 @@ retries it automatically.
   to see the full image in a larger viewer; press **Esc** or **Close** to return
   to the same spot in the answer. Enlarging it does not download another image.
 - **Create**: Type a game idea and choose **Send**. Nothing is sent or created
-  just by opening Create, typing, or switching tabs. Once Pi accepts a planning or building request,
+  just by opening Create, typing, or switching tabs. Create sends your submitted words to the selected model
+  without checking for personal details, so leave private information out. Once Pi accepts a planning or building request,
   Kid Agent waits without a time limit. Choose **Stop** to cancel. A lost connection is not retried automatically.
   If the planner asks a
   question, tap a blue button under **Pick one** or type your own answer. A tap

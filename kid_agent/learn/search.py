@@ -6,7 +6,7 @@ from time import monotonic
 
 from . import wikimedia as web
 
-# Also shared by Learn, Play, Create and the suggestion filter. Keep this
+# Used for Learn input and screening suggested content, not Create input. Keep this
 # question screen separate from the stricter rules for outgoing public topics.
 SENSITIVE = re.compile(r'\b(?:suicide|kill myself|self.harm|porn|nudes?|sex|sexual|rape|gore|murder|shooting|bomb|terror|explosive|drug|fentanyl|my (?:full )?name|my (?:school|teacher|address|phone|password|mom|dad)|i am \d{1,2}|i live|i go to|abuse|credit card|address|phone number|password|social security|home alone)\b', re.I)
 PRIVATE = re.compile(r'@|https?://|www\.|\d{3}[- ().]+\d{3}|[\x00-\x1f\x7f]')

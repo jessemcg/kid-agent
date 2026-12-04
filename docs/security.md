@@ -13,7 +13,7 @@ It is not a sandbox against another program running as the same Linux user.
   Markdown parsing never use the GTK thread. Displaying the session is not another
   model request. The session terminal lets the user copy selected output as
   plain text. Learn rejects terminal input. In both Create roles, the terminal accepts native Pi input,
-  including paste, slash commands and `!` shell commands. This input bypasses the GTK sensitive-text screen.
+  including paste, slash commands and `!` shell commands.
   A shell command runs as the current desktop user, outside the game player and file broker; it can access or
   change real files, including saved games. Kid Agent's structured plan/build tools still require an active
   app request. A standalone terminal conversation does not create a plan card or approved preview.
@@ -61,8 +61,8 @@ It is not a sandbox against another program running as the same Linux user.
   count and byte caps, and verifies local entry references. The approval binds
   the exact plan or direct instruction, project, base revision, file fingerprint,
   and selected builder. Direct edits additionally bind the original Play card.
-  They require an explicit **Make this change** on a kept game, with the same
-  local sensitive-input screen as planning. Builder selection and effort are
+  They require an explicit **Make this change** on a kept game. Create sends submitted ideas,
+  plan changes and direct edit instructions without a local sensitive-text or personal-details check. Builder selection and effort are
   rechecked before dispatch. A fresh worker receives only the accepted prompt,
   not the planner conversation. The guided receipt binds both the short summary
   and the exact plain-text builder handoff (16,000 UTF-16 units for the brief).

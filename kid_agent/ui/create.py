@@ -9,7 +9,6 @@ from ..games.catalog import Approval, BLANK, DirectChange, Plan, StaleBase
 from ..games.files import FileBroker, snapshot
 from ..games.ideas import choose, split_reply
 from ..games.metadata import plain
-from ..learn.search import sensitive
 from ..player.launch import BuildPlaytest
 from .assets import thumbnail
 from .common import (ask, background, button, clear, flow_add, info, open_folder, pill, pill_flow,
@@ -271,9 +270,6 @@ class Create:
         if (self.opening or self.building or self.candidate or conv.busy or conv.closed or self.builder_dialog
                 or self.window.closing or (self.game and self.window.game_busy(self.game.id))):
             return
-        if sensitive(question):
-            conv.status.set_label('Please leave out personal details and ask a trusted adult about sensitive topics.')
-            return
         prefs = self.planner_prefs or self.window.preferences
         if not prefs.planner or self.window.preferences.planner != prefs.planner:
             conv.status.set_label('Choose a Game planner model in Parent settings to send your idea. You can still play offline.')
@@ -497,9 +493,6 @@ class Create:
                 or not self.game or not self.game.kept or self.planner_prefs or self.plan or conv.displayed):
             return
         instruction = conv.entry.get_text().strip()
-        if sensitive(instruction):
-            conv.status.set_label('Please leave out personal details and ask a trusted adult about sensitive topics.')
-            return
         self._build(DirectChange(instruction))
 
     def _build(self, request):
