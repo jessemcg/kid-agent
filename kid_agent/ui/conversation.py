@@ -14,6 +14,26 @@ from .markdown import append, parts, tag_buffer
 
 PHOTO_SIZE = 215
 
+# Match Prose's terminal colors without tying VTE to the Answer reader or to Prose at runtime.
+_TERMINAL_DARK = ('#f2f4f8', '#3d3d3d')
+_TERMINAL_LIGHT = ('#20242c', '#f5f5f5')
+_TERMINAL_PALETTE = (
+    '#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf',
+    '#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec',
+)
+
+
+def _terminal_rgba(spec):
+    color = Gdk.RGBA()
+    color.parse(spec)
+    return color
+
+
+def _apply_terminal_colors(terminal, *_):
+    foreground, background = _TERMINAL_DARK if Adw.StyleManager.get_default().get_dark() else _TERMINAL_LIGHT
+    terminal.set_colors(_terminal_rgba(foreground), _terminal_rgba(background),
+                        [_terminal_rgba(spec) for spec in _TERMINAL_PALETTE])
+
 
 class AnswerText(Gtk.TextView):
     """A selectable card sized to its last laid-out line, not an inner reader."""
@@ -646,18 +666,11 @@ class Conversation:
         terminal.set_size(*((29, 5) if self.explore else (24, 3)))
         terminal.set_scroll_on_output(False)
         self.terminal_area.append(scrolled(terminal))  # VTE supplies the scrollback adjustment; GTK shows overflow only.
-        # VTE paints its own canvas; CSS on the rounded card alone isn't enough.
-        def apply_colors(widget, *_):
-            style = widget.get_style_context()
-            fg_ok, fg = style.lookup_color('window_fg_color')
-            bg_ok, bg = style.lookup_color('kid_reader_bg')
-            if fg_ok and bg_ok:
-                widget.set_color_foreground(fg)
-                widget.set_color_background(bg)
         manager = Adw.StyleManager.get_default()
-        apply_colors(terminal)
-        manager.connect_object('notify::dark', apply_colors, terminal)
-        manager.connect_object('notify::high-contrast', apply_colors, terminal)
+        _apply_terminal_colors(terminal)
+        manager.connect_object('notify::dark', _apply_terminal_colors, terminal)
+        manager.connect_object('notify::high-contrast', _apply_terminal_colors, terminal)
+        # Read-only VTE suppresses terminal color replies as well as keyboard input.
         bridge.env['COLORFGBG'] = '15;0' if manager.get_dark() else '0;15'
         self.terminal = terminal
         self.cancellable = Gio.Cancellable()

@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from pathlib import Path
@@ -263,6 +264,22 @@ class PiDiscoveryTests(unittest.TestCase):
             profile, _ = pi.prepare(root / 'run', source=source)
             self.assertEqual(sorted(p.name for p in (profile / 'bin').iterdir()), ['fd', 'rg'])
             self.assertTrue((profile / 'bin/fd').samefile(cache / 'fd'))
+
+    def test_private_profile_selects_builtin_themes_without_inheriting_parent_settings(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'trusted'
+            source.mkdir()
+            parent_settings = {'theme': 'system', 'quietStartup': True, 'defaultModel': 'parent-model'}
+            (source / 'settings.json').write_bytes(encode(parent_settings))
+
+            profile, _ = pi.prepare(root / 'run', source=source)
+
+            settings = json.loads((profile / 'settings.json').read_bytes())
+            self.assertEqual(settings['theme'], 'light/dark')
+            self.assertFalse(settings['quietStartup'])
+            self.assertNotIn('defaultModel', settings)
+            self.assertEqual(json.loads((source / 'settings.json').read_bytes()), parent_settings)
 
     def test_managed_pi_can_run_without_shell_path(self):
         with TemporaryDirectory() as folder:

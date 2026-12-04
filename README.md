@@ -41,7 +41,8 @@ retries it automatically.
   doesn't clear your draft. With desktop support, the planner can open a temporary game window, try a move,
   and use what it sees to shape the plan. Experiments do not create or save a game. Choose **Modify plan** to see three suggested changes below the plan. Tap one to request it immediately,
   or write your own in **My change to the plan** and press Enter or **Send change** for a revised plan, or choose **Make this game**
-  to start building. **Builder details** opens the full, read-only handoff;
+  to start building. For an existing game, the plan names the game, shows **What will change** first,
+  and offers **Modify this game** instead. **Builder details** opens the full, read-only handoff;
   closing it doesn't approve the plan. Create aims for a small, finished game:
   a satisfying move or choice, a visible reaction, and a twist or reason to
   play again. On a saved game, **Pick an idea to plan** offers three change

@@ -1094,6 +1094,29 @@ class ConversationAcceptance(unittest.TestCase):
             old.emit('clicked')
             launch.assert_not_called()
 
+    def test_plan_review_distinguishes_existing_game_from_new_game(self):
+        from kid_agent.games.catalog import Plan
+        from tests.gui_acceptance import PLAN
+        create = self.window.create
+        snake, = self.window.catalog.projects(kept_only=True)[0]
+        for game in (None, snake):
+            create.select(game)
+            self.wait(lambda: create.game == game)
+            create.plan = Plan(**PLAN)
+            create.review()
+            buf = create.plan_area.get_first_child().get_first_child().get_buffer()
+            summary = buf.get_text(*buf.get_bounds(), True)
+            buttons = [w.get_label() for w in descendants(create.plan_area) if isinstance(w, Gtk.Button)]
+            if game:
+                self.assertTrue(summary.startswith(f'🎮 Plan to change {snake.title}\n\n✨ What will change\n{create.plan.changes}'))
+                self.assertIn(create.plan.title, summary)
+                self.assertIn('Modify this game', buttons)
+                self.assertNotIn('Make this game', buttons)
+            else:
+                self.assertTrue(summary.startswith('🎮 ' + create.plan.title))
+                self.assertIn('Make this game', buttons)
+            create.reset_work()
+
     def test_plan_revision_uses_short_followup_then_full_handoff_on_reconnect(self):
         from tests.gui_acceptance import PLAN, text_content
         c = self.window.create
