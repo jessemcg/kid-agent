@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from kid_agent.maintenance import cli
 
@@ -26,6 +26,7 @@ class MaintenanceTests(unittest.TestCase):
         fake_uv = self.bin / 'uv'
         fake_uv.write_text('''#!/bin/sh
 set -eu
+if [ "$1" = --version ]; then echo 'uv 0.11.8'; exit; fi
 [ "$1 $2" = 'sync --locked' ]
 [ "${UV_PROJECT_ENVIRONMENT#*/runtimes/}" != "$UV_PROJECT_ENVIRONMENT" ]
 mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"
@@ -161,6 +162,34 @@ ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
         self.install.update('uninstall')
         for path, data in self.sensitive.items():
             self.assertEqual(path.read_bytes(), data)
+
+    def test_private_uv_install_changed_lock_update_and_uninstall(self):
+        fake = self.bin / 'uv'
+        fake.rename(self.bin / 'fixture-uv')
+        os.environ['PATH'] = f'{self.bin}:/usr/bin:/bin'
+        # An old PATH tool must not block the private fallback or be overwritten.
+        fake.write_text('#!/bin/sh\necho "uv 0.9.0"\n')
+        fake.chmod(0o755)
+        curl = self.bin / 'curl'
+        curl.write_text('''#!/bin/sh
+for dest do :; done
+printf '%s\\n' 'mkdir -p "$UV_UNMANAGED_INSTALL"' 'cp "$(command -v fixture-uv)" "$UV_UNMANAGED_INSTALL/uv"' > "$dest"
+''')
+        curl.chmod(0o755)
+        for answer in ('n\n', ''):
+            with patch('builtins.open', mock_open(read_data=answer)), self.assertRaisesRegex(ValueError, 'cancelled'):
+                self.install.initial()
+            self.assertFalse(self.install.private_uv.exists())
+        with patch('builtins.open', mock_open(read_data='\n')):
+            self.install.initial()
+        curl.unlink()
+        self.version('release two', 'changed lock')
+        self.commit('changed dependencies')
+        self.install.update('update')
+        self.assertEqual(self.launch(), 'release two')
+        self.install.update('uninstall')
+        self.assertFalse(self.install.private_uv.exists())
+        self.assertTrue(fake.exists())
 
     def test_never_adopt_existing_launcher(self):
         p = self.install.external_paths()[0]

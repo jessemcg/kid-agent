@@ -11,14 +11,35 @@ Learn and Create use the [Pi coding agent](https://github.com/earendil-works/pi/
 
 ## Install
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. The installer targets Ubuntu and Fedora.
-Once Kid Agent is published, with `curl` installed, run as your normal user—not with sudo:
+On supported Ubuntu and Fedora releases, run this in a terminal as your normal user—not with sudo:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/install-bootstrap.sh | bash
 ```
 
-The installer asks before installing missing system packages. Pi is installed separately.
+The installer asks before installing missing system packages. If it can’t find a compatible `uv`, it offers to download a private copy for Kid Agent without sudo or PATH changes. Press **Return** to approve an installer prompt or type **n** to cancel. Pi is installed separately.
+
+## Resume or uninstall
+
+### Resume installation
+
+If installation stopped at a prerequisite such as WebKit or `uv`, rerun the installer. It skips system packages that are already installed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/install-bootstrap.sh | bash
+```
+
+There is no separate `--resume` flag. If the installer reports an interrupted installation it doesn’t own, it stops rather than overwriting those files.
+
+### Uninstall Kid Agent
+
+Close Kid Agent, then run:
+
+```bash
+"$HOME/.local/bin/kid-agent-update" --uninstall
+```
+
+This keeps your settings, saved games, artwork, and Pi installation.
 
 ## Get started
 
@@ -30,9 +51,13 @@ Model providers receive submitted questions, game ideas, and relevant game files
 
 [User and maintainer guide](docs/guide.md) · [Privacy and security](docs/security.md)
 
-## Update or uninstall
+## Update
 
-Close Kid Agent, then run `~/.local/bin/kid-agent-update` to update a standalone installation. To uninstall instead, run `~/.local/bin/kid-agent-update --uninstall`. Both keep your settings and saved games.
+Close Kid Agent, then run:
+
+```bash
+"$HOME/.local/bin/kid-agent-update"
+```
 
 ## License
 

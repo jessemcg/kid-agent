@@ -20,6 +20,7 @@ from ..paths import APP_ID, atomic, encode, manifest, private_dir, sync_dir, xdg
 
 ORIGIN = 'https://github.com/jessemcg/kid-agent.git'
 BRANCH = 'refs/heads/main'
+UV_VERSION = '0.11.8'  # Same standalone baseline as Focus.
 HASH = re.compile(r'[a-f0-9]{40}\Z')
 DIGEST = re.compile(r'[a-f0-9]{64}\Z')
 SAFE = re.compile(r'[a-zA-Z0-9_.-]+\Z')
@@ -134,6 +135,7 @@ class Install:
         self.receipt = self.root / 'receipt.json'
         self.releases = self.root / 'releases'
         self.runtimes = self.root / 'runtimes'
+        self.private_uv = self.root / 'uv'
         self.cache = self.root / 'git'
         self.locker = self.root / 'maintenance.lock'
 
@@ -197,6 +199,42 @@ class Install:
             if file_digest(p) != artifact['digest'] or stat.S_IMODE(p.stat().st_mode) != artifact['mode']:
                 raise ValueError(f'The install file {p} was changed; maintenance refused.')
 
+    def locate_uv(self, m):
+        if 'private_uv' in m:
+            if file_digest(self.private_uv) != m['private_uv']:
+                raise ValueError('The installed private uv was changed.')
+            return str(self.private_uv)
+        for candidate in (shutil.which('uv'), str(Path.home() / '.local/bin/uv')):
+            if not candidate or not os.access(candidate, os.X_OK) or not os.path.isfile(candidate):
+                continue
+            try:
+                version = cmd(candidate, '--version', capture=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            match = re.match(rb'uv (\d+)\.(\d+)\.(\d+)\b', version)
+            if match and tuple(map(int, match.groups())) >= tuple(map(int, UV_VERSION.split('.'))):
+                return candidate
+        if m['current'] is not None:
+            raise ValueError(f'This update needs uv {UV_VERSION} or newer. Install uv and retry.')
+        with open('/dev/tty', 'w') as output, open('/dev/tty') as terminal:
+            print(f'Download a private copy of uv {UV_VERSION} from Astral for Kid Agent (no sudo)? [Y/n] ',
+                  end='', file=output, flush=True)
+            if terminal.readline().lower() not in ('\n', 'y\n', 'yes\n'):
+                raise ValueError('Private uv installation cancelled.')
+        with tempfile.TemporaryDirectory(dir=self.root) as folder:
+            script = Path(folder) / 'install.sh'
+            tools = Path(folder) / 'tools'
+            cmd('curl', '-fsSL', '--proto', '=https', '--proto-redir', '=https', '--tlsv1.2',
+                f'https://astral.sh/uv/{UV_VERSION}/install.sh', '-o', str(script))
+            cmd('sh', str(script), env=dict(environment(), UV_UNMANAGED_INSTALL=str(tools)), timeout=180)
+            binary = tools / 'uv'
+            digest = file_digest(binary)
+            if cmd(str(binary), '--version', capture=True).split()[:2] != [b'uv', UV_VERSION.encode()]:
+                raise ValueError('Unexpected private uv version.')
+            os.link(binary, self.private_uv)  # Exclusive publication on the same filesystem.
+            m['private_uv'] = digest
+        return str(self.private_uv)
+
     def check(self, source, runtime):
         cmd(str(runtime / 'bin/python'), '-m', 'kid_agent', '--check', cwd=source, timeout=45)
 
@@ -223,7 +261,7 @@ class Install:
                 new_runtime = runtime
                 env = environment()
                 env.update(UV_PROJECT_ENVIRONMENT=str(runtime), UV_LINK_MODE='copy')
-                uv = shutil.which('uv') or str(Path.home() / '.local/bin/uv')
+                uv = self.locate_uv(m)
                 cmd(uv, 'sync', '--locked', '--python', '3.13', '--managed-python', '--no-install-project',
                     cwd=tmp, env=env, timeout=600)
                 atomic(runtime / 'ready', lock.encode())
@@ -280,7 +318,7 @@ class Install:
                     raise ValueError(f'{p} already exists and is not owned by this install.')
             driver = self.root / 'driver'
             internal = (self.cache, self.releases, self.runtimes, driver)
-            if any(p.exists() or p.is_symlink() for p in internal):
+            if any(p.exists() or p.is_symlink() for p in (*internal, self.private_uv)):
                 raise ValueError('There is unowned or interrupted installation content. Did not adopt it.')
             m = dict(schema=1, origin=self.origin, branch=BRANCH, current=None, previous=None, releases={}, owned={})
             owned = []
@@ -311,6 +349,8 @@ class Install:
                 self._switch(m, rev, record)
             except BaseException:
                 if not self.receipt.exists():
+                    if 'private_uv' in m:
+                        self.private_uv.unlink(missing_ok=True)
                     for p in owned:
                         p.unlink(missing_ok=True)
                     for directory in internal:
@@ -328,6 +368,9 @@ class Install:
                     self.validate_release(m, rev)
                 if set(p.name for p in self.releases.iterdir()) != set(m['releases']) or set(p.name for p in self.runtimes.iterdir()) != {r['lock'] for r in m['releases'].values()}:
                     raise ValueError('Unowned or interrupted staging content exists. Did not remove installation files.')
+                if 'private_uv' in m:
+                    self.locate_uv(m)  # Verify ownership before removing anything.
+                    self.private_uv.unlink()
                 for name in m['owned']:
                     Path(name).unlink()
                 for root in (self.releases, self.runtimes, self.cache, self.root / 'driver'):

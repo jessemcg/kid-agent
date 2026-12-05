@@ -12,7 +12,7 @@ _kid_agent_bootstrap() (
             [[ $VERSION_ID != 24.04 && $VERSION_ID != 25.04 ]] || native+=(libgtk-4-media-gstreamer)
             manager=(apt-get install --no-upgrade --no-remove);;
         fedora:4[2-9]|fedora:5[0-9])
-            native=(python3 git curl ca-certificates bubblewrap desktop-file-utils pkgconf-pkg-config gcc cairo-devel libseccomp glib2-devel google-noto-color-emoji-fonts gtk4 libadwaita vte291-gtk4 webkitgtk6.0 gstreamer1-plugins-base gstreamer1-plugins-good); manager=(dnf install);;
+            native=(python3 git curl ca-certificates bubblewrap desktop-file-utils pkgconf-pkg-config gcc cairo-devel libseccomp glib2-devel google-noto-color-emoji-fonts gtk4 libadwaita vte291-gtk4 webkitgtk6.0 gstreamer1-plugins-base gstreamer1-plugins-good); manager=(dnf --setopt=defaultyes=True install);;
         *) echo "Unsupported distribution: $PRETTY_NAME. This release targets recent Ubuntu and Fedora." >&2; exit 1;;
     esac
     if [[ ! -r /dev/tty ]]; then echo 'Run in a terminal so you can review prerequisites.' >&2; exit 1; fi
@@ -23,14 +23,10 @@ _kid_agent_bootstrap() (
     fi
     if ((${#missing[@]})); then
         printf 'Required native packages not installed:\n  %s\n' "${missing[*]}" >&2
-        printf 'Install these packages with sudo (no distribution upgrade)? [y/N] ' >/dev/tty
-        read -r answer </dev/tty
-        [[ $answer == y || $answer == Y ]] || exit 1
+        printf 'Install these packages with sudo (no distribution upgrade)? [Y/n] ' >/dev/tty
+        IFS= read -r answer </dev/tty || exit 1
+        case ${answer,,} in ''|y|yes) ;; *) exit 1;; esac
         sudo "${manager[@]}" "${missing[@]}" </dev/tty
-    fi
-    if ! command -v uv >/dev/null && [[ ! -x $HOME/.local/bin/uv ]]; then
-        echo 'Install uv as a normal user from https://docs.astral.sh/uv/getting-started/installation/ then rerun this script.' >&2
-        exit 1
     fi
     tmp=$(mktemp -d)
     trap 'rm -rf -- "$tmp"' EXIT

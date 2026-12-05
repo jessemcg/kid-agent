@@ -188,9 +188,7 @@ integration.
 
 Targets x86-64 / ARM64 recent Ubuntu (24.04 and newer listed releases) and Fedora
 Workstation (42 and newer listed releases). See the separate
-[acceptance record](acceptance.md) for what has actually run. Install
-[uv](https://docs.astral.sh/uv/getting-started/installation/) as your normal user
-first. Keep WebKit's distro sandbox intact. Use either:
+[acceptance record](acceptance.md) for what has actually run. Keep WebKit's distro sandbox intact. Use either:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/install-bootstrap.sh -o kid-agent-install.sh
@@ -204,6 +202,7 @@ curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/ins
 
 Run in a terminal. The bootstrap lists missing system packages and asks before
 using `sudo` for those packages; it does not remove packages or upgrade the OS.
+Kid Agent uses `uv` 0.11.8 or newer from PATH or `~/.local/bin`. If neither is suitable, it offers to download a pinned private copy from Astral as your normal user. Updates reuse that copy, and uninstall removes it without touching a shared `uv`. Press Return at a `[Y/n]` installer prompt to approve, or type `n` to cancel.
 Afterward, open **Kid Agent** from the launcher or run `~/.local/bin/kid-agent`.
 Choose either this installation or the Desktop_Files installation: they use the
 same desktop ID and neither is supposed to adopt the other's files.
