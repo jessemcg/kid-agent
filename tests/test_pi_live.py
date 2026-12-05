@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from kid_agent.agent.bridge import Bridge
+from kid_agent.agent.pi import trusted_agent
 from kid_agent.agent.policy import ROLES
 from kid_agent.learn.starters import generate
 from kid_agent.learn.turn import Evidence
@@ -106,21 +107,34 @@ class PiLive(unittest.TestCase):
     def test_create_roles_can_complete_after_hours(self):
         for role in ('create-planner', 'create-worker'):
             with self.subTest(role=role):
-                self.check_long_create_turn(role)
+                self.check_role_turn(role)
 
-    def check_long_create_turn(self, role):
+    def test_installed_context7_tool_visibility(self):
+        package = trusted_agent() / 'npm/node_modules/@upstash/context7-pi'
+        if not package.is_dir():
+            self.skipTest('Context7 is not installed')
+        for role, variant in [('create-planner', None), ('create-worker', None), ('create-worker', 'import'),
+                              ('learn-tutor', None)]:
+            with self.subTest(role=role, variant=variant):
+                self.check_role_turn(role, package=package, variant=variant)
+
+    def check_role_turn(self, role, *, package=None, variant=None):
         # Advance only the bridge clock, and only after Pi acknowledges the turn.
         offset = 0
         events = queue.Queue()
         def event(*args):
             nonlocal offset
-            if args[0] == 'busy':
+            if args[0] == 'busy' and role.startswith('create-'):
                 offset = 86400
             events.put(args)
 
         with provider(lambda *_: ('A game plan.', [])) as (source, requests), patch('kid_agent.agent.bridge.time') as clock:
             clock.monotonic.side_effect = lambda: monotonic() + offset
-            bridge = Bridge(role, MODEL, 10, None, event, source=source)
+            if package:
+                target = source / 'npm/node_modules/@upstash/context7-pi'
+                target.parent.mkdir(parents=True)
+                target.symlink_to(package)
+            bridge = Bridge(role, MODEL, 10, None, event, source=source, variant=variant)
             master, slave = pty.openpty()
             try:
                 with subprocess.Popen(bridge.argv, cwd=bridge.cwd, env={**bridge.env, 'TERM': 'xterm'},
@@ -132,6 +146,9 @@ class PiLive(unittest.TestCase):
                         self.assertEqual(events.get(timeout=12)[0], 'busy')
                         self.assertEqual(events.get(timeout=15)[:3], ('completed', 1, request))
                         self.assertEqual(len(requests), 1)
+                        docs = {'resolve-library-id', 'query-docs'}
+                        names = {t['function']['name'] for t in requests[0]['tools']}
+                        self.assertEqual(names & docs, docs if package and role.startswith('create-') else set())
                     finally:
                         process.kill()
             finally:

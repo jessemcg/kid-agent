@@ -32,9 +32,15 @@ class Bridge:
         self.tools = worker_tools(variant=variant) if variant else ROLES[role] if tools is None else tools
         if not variant and self.tools.keys() & (worker_tools(variant=IMPORT_VARIANT).keys() - ROLES['create-worker'].keys()):
             raise ValueError('Import tools require the fixed import variant.')
-        self.desktop = None
+        self.desktop = context7 = None
+        self.docs_tools = ()
         if role in ('create-planner', 'create-worker'):
-            entry = (source or trusted_agent()) / 'npm/node_modules/@agent-sh/computer-use-linux/pi/extension/index.ts'
+            packages = (source or trusted_agent()) / 'npm/node_modules'
+            docs = packages / '@upstash/context7-pi/extensions/context7.ts'
+            if docs.is_file():
+                context7 = docs.resolve()
+                self.docs_tools = ('resolve-library-id', 'query-docs')
+            entry = packages / '@agent-sh/computer-use-linux/pi/extension/index.ts'
             if entry.is_file():
                 self.desktop = entry.resolve()
             else:
@@ -58,9 +64,11 @@ class Bridge:
             self.env = agent_env(directory, program)
             self.env.update(KID_AGENT_ROLE=role, KID_AGENT_RUN=self.run, KID_AGENT_TOKEN=self.token,
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model, KID_AGENT_DESKTOP='1' if self.desktop else '0',
+                            KID_AGENT_DOCS_TOOLS=json.dumps(self.docs_tools),
                             KID_AGENT_VARIANT=variant or '', KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
             verify_version(program, self.env, self.cwd, budget=startup_budget)
             self.argv = [program, '--agent-dir', str(directory), *FLAGS,
+                         *(['--extension', str(context7)] if context7 else []),
                          *(['--extension', str(self.desktop)] if self.desktop else []),
                          '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,
                          '--thinking', thinking, '--system-prompt', str(prompt_file)]
@@ -68,7 +76,7 @@ class Bridge:
             # namespace so its loader can activate native tools during Create.
             desktop_allow = (['computer_use_linux_' + tool for tool in ('tools', *DESKTOP_TOOLS)]
                              if variant else ['computer_use_linux_*'])
-            allowed = [*self.tools, *(desktop_allow if self.desktop else [])]
+            allowed = [*self.tools, *self.docs_tools, *(desktop_allow if self.desktop else [])]
             self.argv += ['--tools', ','.join(allowed)] if allowed else ['--no-tools']
         except Exception:
             if hasattr(self, 'listener'):
@@ -200,7 +208,7 @@ class Bridge:
                             raise ValueError('Bridge identity mismatch.')
                         kind = msg.get('kind')
                         if not ready and kind == 'ready' and msg.get('turn') == 0 and msg.get('request') == '':
-                            names = sorted([*self.tools, *(['computer_use_linux_tools'] if self.desktop else [])])
+                            names = sorted([*self.tools, *self.docs_tools, *(['computer_use_linux_tools'] if self.desktop else [])])
                             registered = msg.get('all')
                             valid = (isinstance(registered, list) and set(names) <= set(registered)
                                      and all(n in names or self.desktop and n.startswith('computer_use_linux_')

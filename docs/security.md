@@ -18,6 +18,7 @@ It is not a sandbox against another program running as the same Linux user.
   change real files, including saved games. Kid Agent's structured plan/build tools still require an active
   app request. A standalone terminal conversation does not create a plan card or approved preview.
   Shelves and the native player run without Pi entirely.
+- Create roles, including the import builder, can also load the explicitly selected Context7 extension from the trusted Pi installation. Only `resolve-library-id` and `query-docs` are allowed from it. The extension sends model-supplied lookup terms directly to Context7 outside the file broker; the instruction to omit private data is not a filter. Documentation cannot grant permissions or add player network access.
 - With a Tutor model selected, first showing Learn and an accepted Reset can
   make one automatic `learn-starters` request. The separate private process has
   no tools or visible terminal and is killed and reaped after completion,

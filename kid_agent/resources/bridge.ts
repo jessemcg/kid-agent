@@ -139,7 +139,8 @@ export default function bridge(pi: ExtensionAPI) {
     const all = () => pi.getAllTools().map(t => t.name).sort();
     const actual = () => ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
     const desktop = (role === 'create-planner' || role === 'create-worker') && process.env.KID_AGENT_DESKTOP === '1';
-    const required = [...Object.keys(tools), ...(desktop ? ['computer_use_linux_tools'] : [])];
+    const docs: string[] = JSON.parse(process.env.KID_AGENT_DOCS_TOOLS || '[]');
+    const required = [...Object.keys(tools), ...docs, ...(desktop ? ['computer_use_linux_tools'] : [])];
     const verified = () => {
       const names = active();
       return actual() === model && required.every(n => names.includes(n)) &&

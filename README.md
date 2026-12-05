@@ -306,6 +306,8 @@ placeholder. Browsing doesn't migrate games. If Git is missing or history is
 damaged, Kid Agent can still play saved games; `kid-agent --check` checks for
 local Git without installing anything.
 
+The Game planner and Game builder (including GitHub imports) can consult library documentation through Context7 when `@upstash/context7-pi` is installed in the trusted Pi profile. Lookups are optional and not limited to Three.js. Context7 receives the lookup terms; the roles are instructed to ask generic technical questions rather than send a child's words or game files. Learn does not load Context7, and playing a game never needs it.
+
 ## Game compatibility
 
 Use local HTML, CSS, SVG, JavaScript modules, Canvas 2D and local assets.
