@@ -286,7 +286,8 @@ class PiDiscoveryTests(unittest.TestCase):
     def test_model_discovery_without_version_support(self):
         with TemporaryDirectory() as tmp:
             program = Path(tmp) / 'pi'
-            program.write_text('#!/bin/sh\nfor arg do [ "$arg" != --version ] || exit 2; done\n'
+            program.write_text('#!/bin/sh\nfor arg do case "$arg" in --version|--agent-dir) exit 2;; esac; done\n'
+                               '[ -f "$PI_CODING_AGENT_DIR/settings.json" ] || exit 3\n'
                                'for arg do [ "$arg" != --list-models ] || { '
                                'printf "%s\\n" "provider model thinking" "local sample no"; exit 0; }; done\nexit 2\n')
             program.chmod(0o700)

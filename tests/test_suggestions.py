@@ -133,7 +133,8 @@ class StarterProcess(unittest.TestCase):
             executable = root / 'fixture-pi'
             ready = root / 'started'
             executable.write_text(f'#!{sys.executable}\nfrom pathlib import Path\nimport os, sys, time\n'
-                                  'assert "--version" not in sys.argv\n'
+                                  'assert not {"--version", "--agent-dir"}.intersection(sys.argv)\n'
+                                  'assert (Path(os.environ["PI_CODING_AGENT_DIR"])/"settings.json").is_file()\n'
                                   f'Path({str(ready)!r}).write_text(str(os.getpid()))\ntime.sleep(20)\n')
             executable.chmod(0o700)
             cancel, result = Event(), Queue()

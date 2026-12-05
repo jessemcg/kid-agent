@@ -71,7 +71,7 @@ class Bridge:
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model, KID_AGENT_DESKTOP='1' if self.desktop else '0',
                             KID_AGENT_DOCS_TOOLS=json.dumps(self.docs_tools),
                             KID_AGENT_VARIANT=variant or '', KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
-            self.argv = [program, '--agent-dir', str(directory), *FLAGS,
+            self.argv = [program, *FLAGS,
                          *(['--extension', str(context7)] if context7 else []),
                          *(['--extension', str(self.desktop)] if self.desktop else []),
                          '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,

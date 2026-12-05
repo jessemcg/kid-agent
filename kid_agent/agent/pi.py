@@ -117,7 +117,7 @@ def models():
     with run_dir('models') as home:
         directory, neutral = prepare(Path(home))
         env = agent_env(directory, program)
-        p = subprocess.run([program, '--agent-dir', str(directory), *FLAGS, '--list-models'],
+        p = subprocess.run([program, *FLAGS, '--list-models'],
                            cwd=neutral, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
         if p.returncode or len(p.stdout) > 2 * 1024 * 1024:
             raise PiError('Pi could not list available models.')
