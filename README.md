@@ -19,19 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/ins
 
 The installer asks before installing missing system packages. If it can’t find a compatible `uv`, it offers to download a private copy for Kid Agent without sudo or PATH changes. Press **Return** to approve an installer prompt or type **n** to cancel. Pi is installed separately.
 
-## Resume or uninstall
-
-### Resume installation
-
-If installation stopped at a prerequisite such as WebKit or `uv`, rerun the installer. It skips system packages that are already installed:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/jessemcg/kid-agent/main/scripts/install-bootstrap.sh | bash
-```
-
-There is no separate `--resume` flag. If the installer reports an interrupted installation it doesn’t own, it stops rather than overwriting those files.
-
-### Uninstall Kid Agent
+## Uninstall Kid Agent
 
 Close Kid Agent, then run:
 
@@ -39,7 +27,7 @@ Close Kid Agent, then run:
 "$HOME/.local/bin/kid-agent-update" --uninstall
 ```
 
-This keeps your settings, saved games, artwork, and Pi installation.
+This removes the installed releases and runtimes but keeps your settings, saved games, artwork, and Pi. To reinstall the current `main`, run the ordinary **Install** command again.
 
 ## Get started
 

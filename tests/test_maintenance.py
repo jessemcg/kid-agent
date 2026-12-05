@@ -107,6 +107,8 @@ ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
         self.install.update('uninstall')
         self.assertFalse(self.install.receipt.exists())
         self.assertFalse((self.home/'.local/bin/kid-agent').exists())
+        self.install.initial()
+        self.assertEqual(self.launch(), 'release three')
         for p, raw in self.sensitive.items():
             self.assertEqual(p.read_bytes(), raw)
 
