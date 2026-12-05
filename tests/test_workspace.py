@@ -1,0 +1,39 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from kid_agent.games.workspace import GameWorkspace
+
+
+class WorkspaceTests(unittest.TestCase):
+    def test_private_copy_is_the_tool_and_playtest_tree(self):
+        base = {'index.html': b'<main>original</main>', 'icon.png': b'asset'}
+        with tempfile.TemporaryDirectory() as temp:
+            seen = []
+            ws = GameWorkspace(base, playtest=seen.append)
+            root = ws.start(Path(temp) / 'game')
+            (root / 'index.html').write_text('<main>shell edit</main>')
+            self.assertIn('shell edit', ws.call('read_file', {'path': 'index.html'})['text'])
+            ws.call('replace_text', {'path': 'index.html', 'old_text': 'shell edit', 'new_text': 'tool edit'})
+            self.assertEqual((root / 'index.html').read_bytes(), b'<main>tool edit</main>')
+            ws.call('write_file', {'path': 'code/main.js', 'text': '// test'})
+            ws.call('open_playtest', {})
+            ws.call('submit_preview', {})
+            (root / 'code/main.js').unlink()
+            self.assertEqual(ws.candidate.files, seen[0])
+            self.assertEqual(ws.candidate.files['code/main.js'], b'// test')
+            self.assertEqual(base['index.html'], b'<main>original</main>')
+
+    def test_reject_external_protected_edits_and_links(self):
+        for name in ('import-credits.json', 'icon.png'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                ws = GameWorkspace({'index.html': b'<main>ok</main>', name: b'original'})
+                root = ws.start(Path(temp) / 'game')
+                (root / name).write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    ws.call('submit_preview', {})
+                (root / name).write_bytes(b'original')
+                (root / 'other.js').symlink_to(root / 'index.html')
+                with self.assertRaises((ValueError, OSError)):
+                    ws.call('list_files', {})
+                self.assertFalse(ws.submitted)

@@ -683,7 +683,7 @@ class Conversation:
 
     def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, tools=None,
                thinking='off', authorize=None, unauthorized='Choose a Tutor model in Parent settings to ask questions.',
-               plan_message=False, variant=None):
+               plan_message=False, variant=None, workspace=None):
         if presentation is None or presentation is not self.active:
             return
         self.pending = (prompt, done, tool, authorize, unauthorized, plan_message)
@@ -705,6 +705,7 @@ class Conversation:
             self.bridge = bridge
             self._terminal_start(stamp, bridge)
         background(lambda: Bridge(role, model, age, tool, event, source=source, tools=tools, thinking=thinking,
+                                  **({'workspace': workspace} if workspace is not None else {}),
                                   **({'variant': variant} if variant else {})), prepared)
 
     def _terminal_start(self, stamp, bridge):

@@ -5,9 +5,10 @@ from uuid import uuid4
 from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
 from ..agent.limits import check_submit
-from ..agent.policy import IMPORT_VARIANT, worker_tools
+from ..agent.policy import IMPORT_VARIANT, saved_planner_tools, worker_tools
 from ..games.catalog import Approval, BLANK, DirectChange, ImportDestination, NothingChanged, Plan, StaleBase
-from ..games.files import FileBroker, fingerprint, snapshot, suggested_note
+from ..games.files import fingerprint, snapshot, suggested_note
+from ..games.workspace import GameWorkspace
 from ..games.github import LINK_LIKE, parse_link
 from ..games.import_game import ImportBuild, ImportedPreview
 from ..games.ideas import choose, split_reply
@@ -337,8 +338,20 @@ class Create:
         idea_game = self.game if from_choice and self.idea_key and not self.planner_prefs else None
         previous = self.plan_context
         proposal = {}
+        workspace = tools = None
+        if self.game:
+            if self.base_files is None:
+                conv.status.set_label('Reload the game files before planning.')
+                return
+            workspace = getattr(conv.bridge, 'workspace', None) or GameWorkspace(self.base_files)
+            tools = saved_planner_tools()
 
         def tool(name, args):
+            if workspace is not None:
+                if name in ('list_files', 'read_file'):
+                    return workspace.call(name, args)
+                if name == 'open_playtest':
+                    return prototype.open(workspace.inspect())
             if name == 'open_prototype':
                 return prototype.open_prototype(args['html'])
             proposal.clear()  # Only a valid latest offer can become actionable.
@@ -422,7 +435,7 @@ class Create:
 
         def dispatch():
             conv.launch(turn, 'create-planner', prefs.planner, prefs.age, prompt, tool, done,
-                        thinking=prefs.planner_thinking, plan_message=replay, authorize=authorized,
+                        workspace=workspace, tools=tools, thinking=prefs.planner_thinking, plan_message=replay, authorize=authorized,
                         unauthorized='Choose a Game planner model in Parent settings to send your idea.')
 
         if idea_game:
@@ -669,7 +682,7 @@ class Create:
                 self.build_project = game.id
             self.approval = approval
             self.build_playtest = BuildPlaytest(f'Builder playtest · {game.title} · {game.id[:8]}')
-            broker = FileBroker(files, card=dict(approval.card) if direct else None,
+            broker = GameWorkspace(files, card=dict(approval.card) if direct else None,
                                 first_build=not game.kept, playtest=self.build_playtest.open,
                                 note_exclude=(approval.worker_text, self.idea_origin))
 
@@ -698,7 +711,7 @@ class Create:
                 conv.render(turn, answer, on_ready=ready, prepare_answer=split, status='Ready for you to try')
 
             conv.launch(turn, 'create-worker', approval.model, prefs.age, approval.worker_text, broker.call, done,
-                        tools=worker_tools(direct=direct), thinking=prefs.builder_thinking,
+                        workspace=broker, tools=worker_tools(direct=direct), thinking=prefs.builder_thinking,
                         authorize=authorized, unauthorized=changed_builder, plan_message=not direct)
 
         background(prepare, staged)

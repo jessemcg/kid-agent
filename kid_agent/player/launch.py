@@ -14,7 +14,11 @@ def player_environment():
     names = ('PATH', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY',
              'XDG_RUNTIME_DIR', 'XDG_SESSION_TYPE', 'XDG_DATA_DIRS', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_CURRENT_DESKTOP',
              'GDK_BACKEND', 'GDK_SCALE', 'GDK_DPI_SCALE', 'GTK_THEME', 'GSETTINGS_SCHEMA_DIR')
-    return {name: os.environ[name] for name in names if name in os.environ}
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    # WebKit's DMA-BUF presentation path can retain a sync_file per frame
+    # until the WebProcess hits RLIMIT_NOFILE. Avoid that path in players only.
+    env['WEBKIT_DISABLE_DMABUF_RENDERER'] = '1'
+    return env
 
 
 class BuildPlaytest:

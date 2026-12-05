@@ -22,7 +22,7 @@ LIMIT = 256 * 1024
 
 class Bridge:
     def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off', startup_budget=None,
-                 variant=None):
+                 variant=None, workspace=None):
         if thinking not in THINKING_LEVELS:
             raise ValueError('Invalid reasoning effort.')
         self.role, self.model, self.tool, self.event = role, model, tool, event
@@ -52,6 +52,11 @@ class Bridge:
         try:
             root = Path(self.tmp.name)
             directory, self.cwd = prepare(root, model, source)
+            self.workspace = workspace
+            if workspace is not None:
+                if variant or role not in ('create-worker', 'create-planner'):
+                    raise ValueError('Only ordinary Create sessions can use game workspaces.')
+                self.cwd = workspace.start(root / 'game')
             sock_path = root / 'bridge.sock'
             self.listener = socket.socket(socket.AF_UNIX)
             self.listener.bind(str(sock_path))

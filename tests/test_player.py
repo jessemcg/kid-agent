@@ -4,6 +4,16 @@ import unittest
 
 
 class IsolationTests(unittest.TestCase):
+    def test_presentation_workaround_is_child_only(self):
+        import os
+        from unittest.mock import patch
+        from kid_agent.player.launch import player_environment
+        with patch.dict(os.environ, {'WEBKIT_DISABLE_DMABUF_RENDERER': '0', 'WEBKIT_DISABLE_COMPOSITING_MODE': '1'}):
+            child = player_environment()
+            self.assertEqual(child['WEBKIT_DISABLE_DMABUF_RENDERER'], '1')
+            self.assertNotIn('WEBKIT_DISABLE_COMPOSITING_MODE', child)
+            self.assertEqual(os.environ['WEBKIT_DISABLE_DMABUF_RENDERER'], '0')
+
     def test_network_denied_in_helper_and_children_inherited_fd_closed(self):
         program = r'''
 import os, socket, subprocess, sys

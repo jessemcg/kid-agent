@@ -20,6 +20,19 @@ from tests.test_import import CARD, REPORT, Fixture, build
 
 @unittest.skipUnless(os.getenv('KID_TEST_DESKTOP_PI') == '1', 'requires a local graphical Pi installation')
 class BuilderDesktopTests(unittest.TestCase):
+    def test_saved_game_cwd_and_relative_read_in_both_roles(self):
+        from kid_agent.agent.policy import saved_planner_tools, worker_tools
+        from kid_agent.games.workspace import GameWorkspace
+        for role, tools in [('create-planner', saved_planner_tools()), ('create-worker', worker_tools(direct=True))]:
+            with self.subTest(role=role):
+                ws = GameWorkspace({'index.html': b'<main>acorn game</main>'})
+                def reply(body, n):
+                    if n == 1:
+                        return '', [('read_file', {'path': 'index.html', 'offset': 0})]
+                    return 'Done.', []
+                with self.run_worker(role, ws.call, reply, workspace=ws, tools=tools) as requests:
+                    self.assertIn('acorn game', requests[-1]['messages'][-1]['content'])
+
     def test_staged_game_visible_to_worker_extension(self):
         self.check_game_view('create-worker')
 
@@ -160,6 +173,9 @@ class BuilderDesktopTests(unittest.TestCase):
             thread.start()
             try:
                 assert (event := events.get(timeout=25)) == ('ready', 0, '', None), event
+                if 'workspace' in options:
+                    from pathlib import Path
+                    assert Path(f'/proc/{child.pid}/cwd').resolve() == options['workspace'].root
                 bridge.submit(1, uuid4().hex, 'Check the game UI.')
                 assert (event := events.get(timeout=15))[0] == 'busy', event
                 assert (event := events.get(timeout=90))[0] == 'completed', event

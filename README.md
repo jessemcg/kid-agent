@@ -56,7 +56,7 @@ retries it automatically.
   or starting a build. The ideas need no model request to appear; planning
   still needs a selected Game planner. **Plan it** (or Enter) also starts the
   guided conversation for a typed change. If you already know it, choose **Make this
-  change** instead. That needs a Game builder but no Game planner. **Start over** returns to a fresh game idea without changing a saved game.
+  change** instead. That needs a Game builder but no Game planner. On a saved game, both Pi sessions start inside a private working copy of the selected game. The planner can read its source directly; the builder edits a fresh copy of the approved base. The builder’s file tools, terminal, and playtest see the same files. Neither session edits the saved version in place. **Start over** returns to a fresh game idea without changing a saved game.
   **Try it** opens an isolated offline preview. After a successful Try, **Save
   game** publishes a new game and makes **Version 1 · First playable version**,
   your first local Git commit. For changes to a saved game, use **Commit changes**

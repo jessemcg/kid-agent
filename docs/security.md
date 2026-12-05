@@ -6,7 +6,7 @@ It does not trust prompts, model-generated files, search results, or game JS.
 It is not a sandbox against another program running as the same Linux user.
 
 - Every model role has a fixed system prompt and role-checked tools. Both the game planner and the game builder explicitly load the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access for the planner and ordinary builder is unrestricted; the import variant is restricted as described below. The planner can use the whole desktop toolset and launch disposable HTML experiments with `open_prototype`; the player snapshot never becomes a project, approval, or manual Try. Prompt guidance to preserve unrelated user data is not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before sending a planning or building request. The controller checks the Pi model, role and tool names before prompting.
-  Pi starts in a neutral temp cwd with fresh settings, no persisted transcript,
+  Pi starts in a private temporary cwd (the game working copy for saved-game planning and ordinary builds; neutral otherwise) with fresh settings, no persisted transcript,
   startup catalog activity, global resources, built-in tools or template expansion.
   The private authenticated bridge binds commands and settled output to the run,
   turn and request. No automatic retry of an uncertain delivery. Tool I/O and
@@ -113,7 +113,7 @@ It is not a sandbox against another program running as the same Linux user.
   project has `UPSTREAM.txt` and an app-owned `import-credits.json` in its playable
   revision, so credits travel with Files and Git and are retained during edits
   and restores. No GitHub connection is used after publication.
-- Scoped worker tools edit a serial in-memory staging overlay, not a checkout.
+- Ordinary Create builds edit an owner-private temporary game directory, not the published revision. The planner gets a separate inspection copy for saved games; its edits are not passed to the builder. Scoped tools read validated snapshots of their session’s actual cwd so interactive file changes are visible. The worker checks protected binary assets and credits against the authorized set before preview/submission. The initial GitHub importer retains its serial in-memory staging overlay.
   App metadata, dotfiles, links, opaque binaries, import credits and unknown file
   types are not targets of text writes. `replace_text` makes one exact unique
   edit in a validated staged text file without expanding the full-write limit. Snapshot validation uses directory file descriptors,
