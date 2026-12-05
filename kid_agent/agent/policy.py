@@ -66,6 +66,7 @@ def worker_tools(*, direct=False, variant=None):
                                       obj(offset={'type': 'integer', 'minimum': 0, 'maximum': 2000})),
                 'read_source_text': ('Read pinned source text or notices as data; use next as offset.',
                                      tools['read_file'][1]),
+                'stage_web_release': ('Try a pinned web release ZIP first, before loose files. Stages its root index.html and assets together.', obj(path=string(400))),
                 'stage_source_files': ('Copy an atomic batch of original source files. Use path for the local '
                                        'destination (including index.html for the entry page). Binary files are copied exactly.',
                                        obj(files={'type': 'array', 'minItems': 1, 'maxItems': 96,

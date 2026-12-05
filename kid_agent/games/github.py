@@ -13,7 +13,7 @@ from threading import Event, Lock, Thread
 from time import monotonic, time
 from urllib.parse import quote
 
-from . import cover
+from . import cover, web_release
 from .files import COUNT, FILE, TOTAL, IMPORT_CREDITS, TEXT, path_parts, validate, validate_bytes
 from ..paths import encode
 
@@ -197,6 +197,11 @@ def _safe(name):
         for part in name.split('/')))
 
 
+def _release_path(path):
+    # js13k repositories conventionally keep the submitted build in .website/.
+    return isinstance(path, str) and path.endswith('.zip') and _safe(path.removeprefix('.website/'))
+
+
 def _ancestors(path):
     yield ''
     parts = path.split('/')
@@ -252,6 +257,8 @@ class GitHubSource:
         self.commit = self.entries = self.license = self.failure = None
         self.cache = {}
         self.selection = {}
+        self.release_originals = {}
+        self.release_notices = {}
 
     def close(self):
         self.canceled.set()
@@ -335,8 +342,8 @@ class GitHubSource:
             self.entries = None
             raise ValueError(self.failure) from exc
 
-    def _entry(self, path):
-        if (not _safe(path) or (entry := self.entries.get(path)) is None or not entry.regular or entry.size > FILE
+    def _entry(self, path, *, release=False):
+        if (not (_release_path(path) if release else _safe(path)) or (entry := self.entries.get(path)) is None or not entry.regular or entry.size > FILE
                 or any(sum(other.casefold() == name.rstrip('/').casefold() for other in self.entries) != 1
                        for name in (*tuple(_ancestors(path))[1:], path))):
             raise ValueError('That source is missing, linked, ambiguous, too large, or has an unsafe path.')
@@ -404,8 +411,8 @@ class GitHubSource:
         if type(offset) is not int or not 0 <= offset <= TREE_LIMIT:
             raise ValueError('Invalid inventory offset.')
         files = [dict(path=e.path, size=e.size) for e in self.entries.values()
-                 if _safe(e.path) and e.regular and e.size <= FILE]
-        files.sort(key=lambda row: row['path'])
+                 if (_safe(e.path) or _release_path(e.path)) and e.regular and e.size <= FILE]
+        files.sort(key=lambda row: (not _release_path(row['path']), row['path']))
         return dict(source=self.link.url, commit=self.commit, license=self.license, adaptation_date=self.date,
                     files=files[offset:offset+PAGE],
                     next=offset+PAGE if len(files) > offset+PAGE else None)
@@ -457,13 +464,24 @@ class GitHubSource:
         self.selection.update({dest: entry.path for dest, entry in plan.items()})
         return trial
 
+    def stage_release(self, files, path):
+        self.resolve()
+        if files or self.selection:
+            raise ValueError('Choose a release before staging or editing other files.')
+        entry = self._entry(path, release=True)
+        trial, notices = web_release.unpack(self._blob(entry), self.check, NOTICE, NOTICE_LIMIT)
+        self.release_originals = {f'{path}!/{name}': data for name, data in trial.items()}
+        self.release_notices = {f'{path}!/{name}': text for name, text in notices.items()}
+        self.selection.update({name: f'{path}!/{name}' for name in trial})
+        return trial
+
     def credits(self, files):
         self.check()
         if 'index.html' not in self.selection or not self.selection.keys() <= files.keys():
             raise ValueError('Keep the selected editable source and stage the real entry page as index.html.')
-        changed, inline = [], []
+        changed, inline = [], list(self.release_notices.items())
         for dest, name in self.selection.items():
-            original = self.cache[name]
+            original = self.release_originals[name] if name in self.release_originals else self.cache[name]
             if PurePosixPath(name).suffix not in TEXT:
                 if original != files[dest]:
                     raise ValueError('Keep the selected original binary assets.')
@@ -473,6 +491,6 @@ class GitHubSource:
             lines = [line for line in original.decode().splitlines() if INLINE_NOTICE.search(line)]
             if lines:
                 inline.append((f'{name} (inline notices)', '\n'.join(lines)))
-        notices = self._notices(self.selection.values(), inline)
+        notices = self._notices({name.partition('!/')[0] for name in self.selection.values()}, inline)
         return Credits(self.link.url, self.commit, self.license, notices, tuple(sorted(self.selection.items())),
                        self.date, tuple(sorted(changed)))

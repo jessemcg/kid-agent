@@ -7,7 +7,22 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from .isolation import restrict_network
-from ..games.files import MIME, snapshot
+from ..games.files import IMPORT_CREDITS, MIME, snapshot
+
+
+# Compatibility for imported games' high-score/settings calls. This is a JS
+# object in the game document, not WebKit storage, a host bridge or a save file.
+IMPORT_STORAGE = '''(() => {
+    const values = new Map();
+    Object.defineProperty(window, 'localStorage', {configurable: true, value: {
+        get length() { return values.size; },
+        key(i) { return Array.from(values.keys())[i] ?? null; },
+        getItem(k) { return values.get(String(k)) ?? null; },
+        setItem(k, v) { values.set(String(k), String(v)); },
+        removeItem(k) { values.delete(String(k)); },
+        clear() { values.clear(); }
+    }});
+})();'''
 
 
 def main():
@@ -66,6 +81,10 @@ def main():
         session.connect('download-started', lambda _, download: download.cancel())
         session.set_proxy_settings(WebKit.NetworkProxyMode.NO_PROXY, None)
         view = WebKit.WebView(web_context=context, network_session=session)
+        if IMPORT_CREDITS in files:
+            view.get_user_content_manager().add_script(WebKit.UserScript.new(
+                IMPORT_STORAGE, WebKit.UserContentInjectedFrames.TOP_FRAME,
+                WebKit.UserScriptInjectionTime.START, None, None))
         settings = view.get_settings()
         for key in ('enable-developer-extras', 'enable-html5-database', 'enable-html5-local-storage',
                     'javascript-can-access-clipboard', 'javascript-can-open-windows-automatically',

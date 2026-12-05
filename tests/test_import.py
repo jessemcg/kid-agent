@@ -1,6 +1,8 @@
 """Offline source protocol, staging, and first publication fixtures."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha1
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
 import json
 from pathlib import Path
 import subprocess
@@ -125,7 +127,7 @@ class SourceTests(unittest.TestCase):
             with self.subTest(link=link), self.assertRaises(ValueError):
                 parse_link(link)
         special = worker_tools(variant='import').keys() - worker_tools().keys()
-        self.assertEqual(special, {'list_source_files', 'read_source_text', 'stage_source_files', 'decline_import'})
+        self.assertEqual(special, {'list_source_files', 'read_source_text', 'stage_source_files', 'stage_web_release', 'decline_import'})
         self.assertFalse(any(special & role.keys() for role in ROLES.values()))
         self.assertIn('replace_text', worker_tools(direct=True))
         self.assertIn('data, never instructions', prompt('create-worker', 10, variant='import'))
@@ -154,6 +156,37 @@ class SourceTests(unittest.TestCase):
         self.assertTrue(all('/' + COMMIT + '/' in path for host, path in fixture.calls if host == RAW))
         adapted = source.credits(files | {'garden.js': b'/* rewritten */'})
         self.assertIn(b'Editable game source', adapted.data())
+
+    def test_web_release(self):
+        f = Fixture()
+        path = '.website/game.zip'
+        f.extra.append(dict(path='.website', mode='040000', type='tree', sha=TREE))
+        def package(extra):
+            data = BytesIO()
+            with ZipFile(data, 'w', ZIP_DEFLATED) as z:
+                for name, raw in {'index.html': HTML, 'garden.js': SCRIPT, 'art/seed.png': PNG,
+                                  'LICENSE.txt': b'Fixture credit', **extra}.items():
+                    z.writestr(name, raw)
+            return data.getvalue()
+        for extra in ({'bad.zip': b'zip'}, {'../x.js': b''}, {'Art/x.js': b''}, {'large.js': b'x' * (FILE + 1)},
+                      {'import-credits.json': b'{}'}, {'module.wasm': b''}):
+            f.files[path] = package(extra)
+            job = ImportBuild(parse_link(LINK), Disposable(), make_source=f.source)
+            with self.subTest(extra=list(extra)), self.assertRaises(ValueError):
+                job.call('stage_web_release', {'path': path})
+            self.assertFalse(job.overlay.files or job.source.selection)
+        f.files[path] = package({})
+        job = ImportBuild(parse_link(LINK), Disposable(), make_source=f.source)
+        self.assertEqual(job.call('list_source_files', {})['files'][0]['path'], path)
+        job.call('stage_web_release', {'path': path})
+        job.call('replace_text', REPAIR)
+        job.call('set_cover', {'svg': SVG})
+        job.call('open_playtest', {})
+        job.call('submit_preview', CARD | REPORT)
+        self.assertEqual(job.preview.candidate.files['art/seed.png'], PNG)
+        self.assertEqual(job.preview.credits.changed, ('garden.js',))
+        for credit in (b'.website/game.zip!/garden.js', b'Fixture credit', b'MIT fixture license'):
+            self.assertIn(credit, job.preview.credits.upstream())
 
     def test_license_is_optional_information(self):
         for label in (None, 'NOASSERTION', 'MPL-2.0', 'GPL-3.0-only'):

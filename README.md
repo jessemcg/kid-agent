@@ -99,7 +99,9 @@ retries it automatically.
 ### Games you can import
 
 Use a small, self-contained HTML/CSS/JavaScript game at the root or in a checked-in
-web folder. No servers, native engines, dependency installs, archives, submodules,
+web folder, or a small checked-in web release ZIP (including `.website/game.zip`) with
+`index.html` at its root. Edits to an imported release start from its bundled files.
+No servers, native engines, dependency installs, other archives, submodules,
 CDNs or Wasm builds. The final game fits the ordinary 96-file, 2 MiB per file and
 12 MiB total limits, including cover and credits. A license file or recognized license is not required. Missing, custom, or mixed
 terms do not block import. The repository link, exact commit, available notices,

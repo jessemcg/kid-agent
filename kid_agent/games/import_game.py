@@ -82,6 +82,9 @@ class ImportBuild:
             return self.source.inventory(args.get('offset', 0))
         if name == 'read_source_text':
             return self.source.read(args['path'], args.get('offset', 0))
+        if name == 'stage_web_release':
+            self.overlay.files = self.source.stage_release(self.overlay.files, args['path'])
+            return sorted(self.overlay.files)
         if name == 'stage_source_files':
             self.overlay.files = self.source.stage(self.overlay.files, args['files'])
             return sorted(self.overlay.files)

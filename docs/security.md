@@ -69,7 +69,7 @@ It is not a sandbox against another program running as the same Linux user.
   the chosen builder/effort, no planner and no additional model or credential.
   A public HTTPS `github.com/owner/repo` link (optional `.git` and trailing slash)
   is the only accepted source. The owner/repo is bound to the run, not a tool
-  argument. Three import-only tools page the inventory, read bounded UTF-8, and
+  argument. Import-only tools page the inventory, read bounded UTF-8, and
   stage selected original bytes atomically, with safe local renames. Requests
   go only to fixed `api.github.com` and `raw.githubusercontent.com` routes.
   Every returned address must be public. TLS uses the checked address with
@@ -79,9 +79,15 @@ It is not a sandbox against another program running as the same Linux user.
   The first source call resolves the public default branch once. Trees over
   2,000 entries or marked truncated are refused; selected raw bytes must match
   both size and Git blob hash in the pinned tree. Links, submodules, LFS pointers,
-  archives, protected paths, dependency installs, CDN assets and servers are
+  nested archives, protected game paths, dependency installs, CDN assets and servers are
   not supported. The game has the ordinary 96-file / 2 MiB per file / 12 MiB
-  limits. Nothing is cloned or executed outside the offline player.
+  limits. An import may instead stage one pinned web ZIP (at most 2 MiB compressed),
+  including one under `.website/`. Stored and deflated members are read only in
+  memory, with bounded counts and uncompressed sizes, validated game paths and
+  a required root index.html. Credits identify the ZIP and each member. No ZIP
+  is installed in the game or unpacked into a directory. Imported pages get a
+  document-local, in-memory substitute for localStorage method calls (for example,
+  high scores); WebKit persistent storage remains disabled. Nothing is cloned or executed outside the offline player.
 - GitHub's repository license label, when available, is informational, not a
   determination of terms at the pinned commit. The importer records bounded text
   notices from the pinned tree without evaluating them or requiring a license. Source text and scoped gameplay observations may go to the builder's model
