@@ -53,7 +53,9 @@ Model providers receive submitted questions, game ideas, and relevant game files
 
 ## Update
 
-Close Kid Agent, then run:
+Open **☰ → Parent settings**, select **Update Kid Agent…**, then choose **Update and restart**. Kid Agent checks GitHub only when you ask. Your settings and saved games stay in place.
+
+If you don’t see the button yet, close Kid Agent and run:
 
 ```bash
 "$HOME/.local/bin/kid-agent-update"

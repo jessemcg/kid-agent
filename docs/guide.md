@@ -207,7 +207,9 @@ Afterward, open **Kid Agent** from the launcher or run `~/.local/bin/kid-agent`.
 Choose either this installation or the Desktop_Files installation: they use the
 same desktop ID and neither is supposed to adopt the other's files.
 
-Close Kid Agent before running `~/.local/bin/kid-agent-update`. Use `--check`
+Finish your game or save your work, then choose **☰ → Parent settings → Update Kid Agent… → Update and restart**. Kid Agent checks GitHub and reopens when it’s ready. If the update fails, you can reopen the current version. There are no automatic update checks.
+
+Alternatively, close Kid Agent before running `~/.local/bin/kid-agent-update`. Use `--check`
 for availability, `--rollback` to switch to the previous retained release, and
 `--uninstall` to remove the verified app installation. Source-only releases reuse
 the same dependency runtime; changed locks are built and checked in a separate

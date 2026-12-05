@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import mock_open, patch
 
-from kid_agent.maintenance import cli
+from kid_agent.maintenance import cli, gui_update
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -190,6 +190,31 @@ printf '%s\\n' 'mkdir -p "$UV_UNMANAGED_INSTALL"' 'cp "$(command -v fixture-uv)"
         self.install.update('uninstall')
         self.assertFalse(self.install.private_uv.exists())
         self.assertTrue(fake.exists())
+
+    def test_gui_update_only_for_active_release_and_after_launcher_unlocks(self):
+        self.install.initial()
+        source = self.install.releases / self.first
+        self.assertFalse(gui_update.standalone(self.install, SOURCE))
+        self.assertTrue(gui_update.standalone(self.install, source))
+        self.version('release two')
+        self.commit('gui update')
+        with self.install.locker.open('rb') as lease:
+            fcntl.flock(lease, fcntl.LOCK_SH)
+            with self.assertRaisesRegex(ValueError, 'still running'):
+                gui_update.update(self.install, source, timeout=0)
+        self.assertEqual(self.launch(), 'release one')
+        self.assertIn('Updated to', gui_update.update(self.install, source))
+        self.assertFalse(gui_update.standalone(self.install, source))
+        active = self.install.releases / self.install.load()['current']
+        self.assertEqual(gui_update.update(self.install, active), 'Already up to date.')
+        self.src.rename(self.src.with_name('offline'))
+        with self.assertRaises(ValueError):
+            gui_update.update(self.install, active)
+        self.assertEqual(self.launch(), 'release two')
+        self.install.external_paths()[1].write_text('not the installed updater')
+        self.assertFalse(gui_update.standalone(self.install, active))
+        for p, raw in self.sensitive.items():
+            self.assertEqual(p.read_bytes(), raw)
 
     def test_never_adopt_existing_launcher(self):
         p = self.install.external_paths()[0]
