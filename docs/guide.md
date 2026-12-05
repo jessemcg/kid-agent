@@ -207,7 +207,7 @@ Afterward, open **Kid Agent** from the launcher or run `~/.local/bin/kid-agent`.
 Choose either this installation or the Desktop_Files installation: they use the
 same desktop ID and neither is supposed to adopt the other's files.
 
-Finish your game or save your work, then choose **☰ → Parent settings → Update → Update and restart**. Kid Agent checks GitHub and reopens when it’s ready. If the update fails, you can reopen the current version. There are no automatic update checks.
+Choose **☰ → Parent settings → App updates → Update** to check GitHub while Kid Agent stays open. If a new version is available, finish any game, preview or draft and choose **Update and restart**. Kid Agent installs the latest official version and reopens when it’s ready. If the update fails, you can reopen and retry. There are no automatic update checks.
 
 Source-only releases reuse
 the same dependency runtime; changed locks are built and checked in a separate

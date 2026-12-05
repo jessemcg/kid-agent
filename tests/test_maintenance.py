@@ -196,10 +196,14 @@ printf '%s\\n' 'mkdir -p "$UV_UNMANAGED_INSTALL"' 'cp "$(command -v fixture-uv)"
         source = self.install.releases / self.first
         self.assertFalse(gui_update.standalone(self.install, SOURCE))
         self.assertTrue(gui_update.standalone(self.install, source))
+        self.assertFalse(gui_update.check(self.install, source))
+        receipt_before = self.install.receipt.read_bytes()
         self.version('release two')
         self.commit('gui update')
         with self.install.locker.open('rb') as lease:
             fcntl.flock(lease, fcntl.LOCK_SH)
+            self.assertTrue(gui_update.check(self.install, source))
+            self.assertEqual(self.install.receipt.read_bytes(), receipt_before)
             with self.assertRaisesRegex(ValueError, 'still running'):
                 gui_update.update(self.install, source, timeout=0)
         self.assertEqual(self.launch(), 'release one')

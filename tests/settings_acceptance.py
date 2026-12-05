@@ -47,6 +47,9 @@ def run():
                     assert dialog.folder_label.is_ancestor(dialog.general_section)
                     dialog.model_section.set_expanded(True)
                     assert dialog.general_section.get_parent() is dialog.model_section.get_parent() is dialog.sections
+                    assert dialog.update_row.get_prev_sibling() is dialog.model_section
+                    assert not dialog.update_button.get_sensitive()
+                    assert 'GitHub installer' in dialog.update_row.get_subtitle()
                     groups = []
                     for field in dialog.MODEL_FIELDS:
                         model = dialog.checks[field][1]

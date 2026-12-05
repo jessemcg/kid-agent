@@ -53,7 +53,7 @@ Model providers receive submitted questions, game ideas, and relevant game files
 
 ## Update
 
-Open **☰ → Parent settings**, select **Update**, then choose **Update and restart**. Kid Agent checks GitHub only when you ask. Your settings and saved games stay in place.
+Open **☰ → Parent settings → App updates** and select **Update**. Kid Agent checks GitHub without closing. If a new version is available, finish your work and choose **Update and restart**. Your settings and saved games stay in place.
 
 ## License
 

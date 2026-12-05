@@ -1,13 +1,15 @@
 """Manual standalone update handoff. No polling or network access on app startup."""
 import fcntl
 import os
+import select
+import signal
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from time import monotonic, sleep
 
-from .cli import HASH, Install, file_digest
+from .cli import BRANCH, HASH, Install, file_digest
 
 SOURCE = Path(__file__).resolve().parents[2]
 
@@ -20,6 +22,11 @@ def commands(install, receipt):
     return paths
 
 
+def apparent_install(install=None, source=SOURCE):
+    return (source.parent == (install or Install()).releases
+            or source.parent.name == 'releases' and source.parent.parent.name == 'kid-agent-install')
+
+
 def standalone(install=None, source=SOURCE):
     install = install or Install()
     if source.parent != install.releases or not HASH.fullmatch(source.name):
@@ -29,6 +36,60 @@ def standalone(install=None, source=SOURCE):
         return receipt['current'] == source.name and bool(commands(install, receipt))
     except (OSError, ValueError, TypeError, KeyError):
         return False
+
+
+def check(install=None, source=SOURCE, *, timeout=15):
+    """Compare the official tip without asking the running app for its lease."""
+    install = install or Install()
+    try:
+        receipt = install.load()
+        if source != install.releases / receipt['current']:
+            raise ValueError('Release changed.')
+        install.validate_release(receipt, source.name)
+        install.validate_external(receipt)
+        commands(install, receipt)
+    except (OSError, ValueError, TypeError, KeyError):
+        raise ValueError('Kid Agent couldn’t verify this installation. No files were changed.') from None
+    try:
+        # A neutral HOME also excludes .netrc. The installer can inject a
+        # local origin in tests; the public path is fixed HTTPS only.
+        protocol = 'https' if install.origin.startswith('https://') else 'file'
+        with tempfile.TemporaryDirectory() as neutral, subprocess.Popen(
+            ['/usr/bin/git', '-c', 'credential.helper=', '-c', 'http.followRedirects=false',
+             '-c', 'protocol.allow=never', '-c', f'protocol.{protocol}.allow=always',
+             'ls-remote', '--exit-code', '--refs', install.origin, BRANCH],
+            cwd=neutral, env={'HOME': neutral, 'PATH': '/usr/bin:/bin', 'GIT_CONFIG_NOSYSTEM': '1',
+                              'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_TERMINAL_PROMPT': '0',
+                              'GIT_ASKPASS': '/bin/false', 'GIT_CEILING_DIRECTORIES': str(Path(neutral).parent)},
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+        ) as query:
+            end = monotonic() + timeout
+            result = bytearray()
+            try:
+                while True:
+                    remaining = end - monotonic()
+                    if remaining <= 0 or not select.select([query.stdout], [], [], remaining)[0]:
+                        raise ValueError('Query timed out.')
+                    block = os.read(query.stdout.fileno(), 256)
+                    if not block:
+                        break
+                    result.extend(block)
+                    if len(result) > 256:
+                        raise ValueError('Unexpected GitHub response.')
+                if query.wait(timeout=max(0, end - monotonic())):
+                    raise ValueError('Query failed.')
+            finally:
+                if query.poll() is None:
+                    try:
+                        os.killpg(query.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+        tip, ref = result.decode('ascii').rstrip('\n').split('\t')
+        if not HASH.fullmatch(tip) or ref != BRANCH:
+            raise ValueError('Unexpected GitHub response.')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError('Couldn’t check GitHub. Check your connection and try again.') from None
+    return tip != source.name
 
 
 def start():
@@ -55,14 +116,12 @@ def update(install, source, timeout=20):
         if install.releases / receipt['current'] != source:
             raise ValueError('The selected release has changed. Reopen Kid Agent.')
         _, updater = commands(install, receipt)
-    with tempfile.TemporaryFile() as log:
-        result = subprocess.run([updater], cwd=Path.home(), stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT)
-        log.seek(max(0, log.tell() - 2048))
-        lines = log.read().decode(errors='replace').strip().splitlines()
+    result = subprocess.run([updater], cwd=Path.home(), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if result.returncode:
-        raise ValueError(lines[-1][:500] if lines else 'The updater did not complete.')
-    return lines[-1][:500] if lines else 'Update complete.'
+        raise ValueError('The update did not complete. Reopen Kid Agent to try again.')
+    current = install.load()['current']
+    return 'Already up to date.' if current == source.name else f'Updated to {current[:8]}.'
 
 
 def main():

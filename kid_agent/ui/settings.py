@@ -36,12 +36,22 @@ class Settings:
         self.model_section = Adw.ExpanderRow(title='Model settings', subtitle='Tutor, Game planner and Game builder')
         for row in (general, self.model_section):
             self.sections.append(row)
-        row = Adw.ActionRow(title='App updates', subtitle='Check GitHub for a new version')
-        action = button('Update', self.update_app)
-        action.set_valign(Gtk.Align.CENTER)
-        row.add_suffix(action)
-        row.set_activatable_widget(action)
-        self.sections.append(row)
+        self.update_pending = False
+        self.update_row = Adw.ActionRow(title='App updates', subtitle='Check GitHub for a new version', use_markup=False)
+        self.update_button = button('Update', self.update_app)
+        self.update_button.add_css_class('flat')
+        self.update_button.set_valign(Gtk.Align.CENTER)
+        self.update_row.add_suffix(self.update_button)
+        public_install = gui_update.apparent_install()
+        if public_install and gui_update.standalone():
+            self.update_row.set_activatable_widget(self.update_button)
+        else:
+            self.update_button.set_sensitive(False)
+            self.update_row.set_subtitle(
+                'Updates unavailable: Kid Agent couldn’t verify this installation.' if public_install else
+                'In-app updates require the GitHub installer.'
+            )
+        self.sections.append(self.update_row)
         toolbar.set_content(section(self.sections))
         self.feedback = text('', 'caption')
         self.feedback.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -280,20 +290,29 @@ class Settings:
         ask(self.window, 'Discard unsaved settings?', 'Your saved settings will stay as they were.', 'Discard changes', self.dialog.force_close)
 
     def update_app(self, *_):
+        if self.update_pending or self.closed or self.window.closing or not self.update_button.get_sensitive():
+            return
+        self.update_pending = True
+        self.update_button.set_sensitive(False)
+        self.update_row.set_subtitle('Checking…')
+
+        def finish(message):
+            if not self.closed and not self.window.closing:
+                self.update_row.set_subtitle(message)
+                self.update_button.set_sensitive(True)
+                self.update_pending = False
+
         def ready():
             w = self.window
             if self.closed or w.closing:
                 return False
-            if not gui_update.standalone():
-                self.show_feedback('Kid Agent couldn’t verify this installation. To enable updates, use the installer in the GitHub README.')
-                return False
             if self.dirty or self.saving or self.chooser:
-                self.show_feedback('Save or discard your settings before updating.')
+                finish('Save or discard your settings before updating.')
                 return False
             conv = w.learn.conversation
             if (w.game_operations or w.launching or w.player or w.create.unsaved() or w.create.staging
                     or w.create.publishing or w.create.restore_confirmation or conv.busy or conv.entry.get_text()):
-                self.show_feedback('Finish your current work and close any game or preview before updating.')
+                finish('Finish your current work and close any game or preview before updating.')
                 return False
             return True
 
@@ -302,14 +321,25 @@ class Settings:
                 try:
                     gui_update.start()
                 except (OSError, ValueError) as exc:
-                    self.show_feedback(f'Could not start the updater: {exc}')
+                    finish(f'Could not start the updater: {exc}')
                 else:
                     self.dialog.force_close()
                     self.window.quit()
 
-        if ready():
-            ask(self.window, 'Update Kid Agent?', 'Kid Agent will close, check GitHub for updates, and reopen. '
-                'Your settings and saved games stay as they are.', 'Update and restart', confirmed, destructive=False)
+        def checked(available, error):
+            if self.closed or self.window.closing:
+                return
+            if error:
+                finish(str(error))
+            elif not available:
+                finish('You’re up to date.')
+            elif ready():
+                self.update_row.set_subtitle('An update is available.')
+                ask(self.window, 'Update Kid Agent?', 'Kid Agent will close, install the latest official version, '
+                    'and reopen. Your settings and saved games stay as they are.', 'Update and restart', confirmed,
+                    cancel_label='Not now', cancelled=lambda: finish('Update cancelled.'), destructive=False)
+
+        background(gui_update.check, checked)
 
     def save(self, *_):
         if self.window.settings_error or not self.dirty or self.saving or self.chooser:
