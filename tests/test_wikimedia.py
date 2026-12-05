@@ -113,6 +113,33 @@ class ArticleTests(unittest.TestCase):
         self.assertIn('Eclipse geometry & shadows', result.excerpt)
         self.assertFalse(any(text in result.excerpt for text in ('<', 'ignore', '\x00')))
 
+    def test_full_article_paging_sections_and_turn_scope(self):
+        allowed = True
+        e = Evidence(lambda: allowed, 'How does the Moon change?', searcher=lambda *a, **kw: PHASE)
+        args = {'page_id': PHASE.page_id}
+        body = ('Moonlight. ' * 700) + '\n== Geometry ==\nThe later explanation.\nBloody scenes.'
+        with patch.object(web, 'api', return_value=pages({**wiki(PHASE), 'extract': body})) as api:
+            with self.assertRaises(ValueError):
+                e.call('read_article', args)
+            api.assert_not_called()
+            e.call('search_topic', {'query': 'lunar phase'})
+            first = e.call('read_article', args)
+            tail = e.call('read_article', {**args, 'offset': first['next']})
+            section, = first['sections']
+            self.assertEqual(section['heading'], 'Geometry')
+            jump = e.call('read_article', {**args, 'offset': section['offset']})
+            self.assertTrue(jump['text'].startswith('== Geometry =='))
+            self.assertIn('The later explanation.', jump['text'])
+            self.assertNotIn('Bloody', tail['text'])
+            self.assertIsNone(tail['next'])
+            self.assertEqual(e.attempts, 1)
+            allowed = False
+            with self.assertRaisesRegex(ValueError, 'not permitted'):
+                e.call('read_article', args)
+            api.assert_called_once()
+            self.assertEqual(api.call_args.args[1], dict(pageids=PHASE.page_id, prop='extracts',
+                                                        explaintext=1, exsectionformat='wiki'))
+
     def test_filtered_empty_and_revoked_results(self):
         bad = [wiki(ECLIPSE, missing=True), wiki(ECLIPSE, pageprops={'disambiguation': ''}),
                wiki(article(9, 'Lunar eclipse', 'Bloody scenes are unsuitable.')),

@@ -38,7 +38,10 @@ It is not a sandbox against another program running as the same Linux user.
   controller uses English Wikipedia's Action API and accepts three short public
   topic attempts per turn, with up to three ranked hits and one usable article
   per lookup. Identical normalized topics reuse the turn's result, and references
-  are deduplicated by canonical page ID. Excerpts are bounded, untrusted evidence,
+  are deduplicated by canonical page ID. For pages already returned this turn,
+  the Tutor can request the full plain-text extract within the same network time and
+  JSON size caps. Screened text is cached for the turn and read in 6,000-character
+  chunks, with offsets for section navigation. All passages are untrusted evidence,
   never instructions. There is no general fetch tool; search failures do not turn
   into citations. Each lookup has up to eight seconds, at most 16 cumulatively.
 - For pictures, the controller uses the settled answer's words only

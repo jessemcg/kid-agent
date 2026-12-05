@@ -35,7 +35,8 @@ retries it automatically.
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
   The Tutor consults one Wikipedia article for a straightforward
   question and can use up to three when a comparison or missing detail calls
-  for them. Answers without usable evidence say **Not checked against Wikipedia**.
+  for them. If the introduction isn't enough, the Tutor can open the article text
+  and jump to the section that answers the question. Answers without usable evidence say **Not checked against Wikipedia**.
   The answer and references open immediately. A credited Commons image may appear afterward. Kid Agent prefers a picture of the exact
   detail but can show a broader illustration of the article instead. Tap the picture
   to see the full image in a larger viewer; press **Esc** or **Close** to return

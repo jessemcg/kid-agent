@@ -22,6 +22,8 @@ def guided_worker(tools):
 ROLES = {
     'learn-starters': {},
     'learn-tutor': {
+        'read_article': ('Read full Wikipedia prose for a page_id returned by search_topic this turn. Start without offset; use a section offset or next to continue.',
+                         obj(page_id={'type': 'integer', 'minimum': 1}, offset={'type': 'integer', 'minimum': 0})),
         'search_topic': ('Consult one English Wikipedia article by short public topic. Optionally name the specific visual teaching point.',
                          {**obj(query=string(120), visual_focus=string(120)), 'required': ['query']}),
     },

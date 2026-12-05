@@ -137,6 +137,35 @@ def _article(row, wanted):
     return Article(page_id, title, url.geturl(), excerpt, match)
 
 
+def article_body(page_id, *, deadline, allowed):
+    """Fetch readable prose for one previously selected page, not its links or HTML."""
+    try:
+        data = web.api(web.WIKIPEDIA, dict(pageids=page_id, prop='extracts', explaintext=1,
+                                          exsectionformat='wiki'), deadline, allowed)
+    except web.Throttled as exc:
+        raise SearchThrottled('Wikipedia is temporarily throttled.') from exc
+    except web.NETWORK_ERRORS as exc:
+        raise SearchError('Wikipedia article text could not be read.') from exc
+    for row in web.pages(data):
+        if row.get('pageid') != page_id or row.get('ns') != 0 or not isinstance(row.get('extract'), str):
+            continue
+        lines, headings, size = [], [], 0
+        for raw in row['extract'].splitlines():
+            line = plain(raw, len(raw))
+            if not line:
+                continue
+            if unsuitable(line):
+                line = '[Passage omitted]'
+            heading = re.fullmatch(r'(={2,6})\s*(.+?)\s*\1', line)
+            if heading and len(headings) < 100:
+                headings.append({'heading': heading[2][:100], 'offset': size})
+            lines.append(line)
+            size += len(line) + 1
+        if lines:
+            return '\n'.join(lines), headings
+    raise SearchError('Wikipedia article text is unavailable.')
+
+
 def search(query, *, deadline=None, allowed=lambda: True):
     query = topic(query)
     deadline = min(deadline if deadline is not None else float('inf'), monotonic() + 8)

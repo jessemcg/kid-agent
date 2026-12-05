@@ -26,13 +26,47 @@ class Evidence:
         self.articles = {}  # page ID → (stable source number, first delivered article)
         self.lookups = []
         self.cache = {}
+        self.bodies = {}
 
     @property
     def sources(self):
         return tuple({'title': article.title, 'url': article.url}
                      for _, article in self.articles.values())
 
+    def _fetch(self, cache, key, fetch):
+        if key not in cache:
+            if self.throttled:
+                raise search.SearchThrottled('Wikipedia is temporarily throttled.')
+            start = monotonic()
+            try:
+                if self.remaining <= 0:
+                    raise search.SearchError('Wikipedia lookup time budget reached.')
+                cache[key] = fetch(deadline=start + min(8, self.remaining), allowed=self.allowed)
+            except search.SearchError as exc:
+                self.throttled = isinstance(exc, search.SearchThrottled)
+                cache[key] = exc
+            finally:
+                self.remaining -= monotonic() - start
+        if not self.allowed():
+            raise ValueError('Wikipedia permission was withdrawn.')
+        result = cache[key]
+        if isinstance(result, search.SearchError):
+            raise result
+        return result
+
     def call(self, name, args):
+        if name == 'read_article':
+            if self.personal or not self.allowed():
+                raise ValueError('Wikipedia lookup is not permitted for this turn.')
+            pid, offset = args.get('page_id'), args.get('offset', 0)
+            if type(pid) is not int or pid not in self.articles or type(offset) is not int or offset < 0:
+                raise ValueError('Use a page ID returned this turn and a valid offset.')
+            text, headings = self._fetch(self.bodies, pid, lambda **kw: search.article_body(pid, **kw))
+            if offset >= len(text):
+                raise ValueError('Offset outside the article.')
+            end = min(offset + 6000, len(text))
+            return {'page_id': pid, 'text': text[offset:end], 'next': end if end < len(text) else None,
+                    **({'sections': headings} if offset == 0 else {})}
         if name != 'search_topic':
             raise ValueError('Unknown Tutor action.')
         if self.attempts >= 3:
@@ -49,25 +83,7 @@ class Evidence:
                 pass  # Never let a rejected visual focus leave the app.
         self.lookups.append(Lookup(query, focus))  # can illustrate a safe miss
         key = unicodedata.normalize('NFKC', query).casefold().replace('’', "'").replace('–', '-')
-        if key not in self.cache:
-            if self.throttled:
-                raise search.SearchThrottled('Wikipedia is temporarily throttled.')
-            start = monotonic()
-            deadline = start + min(8, self.remaining)
-            try:
-                if self.remaining <= 0:
-                    raise search.SearchError('Wikipedia lookup time budget reached.')
-                self.cache[key] = self.searcher(query, deadline=deadline, allowed=self.allowed)
-            except search.SearchError as exc:
-                self.throttled = isinstance(exc, search.SearchThrottled)
-                self.cache[key] = exc
-            finally:
-                self.remaining -= monotonic() - start
-        article = self.cache[key]
-        if not self.allowed():
-            raise ValueError('Wikipedia permission was withdrawn.')
-        if isinstance(article, search.SearchError):
-            raise article
+        article = self._fetch(self.cache, key, lambda **kw: self.searcher(query, **kw))
         if article is None:
             return []
         self.lookups[-1] = Lookup(query, focus, article.page_id)
