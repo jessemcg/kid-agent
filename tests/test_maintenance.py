@@ -77,6 +77,12 @@ ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
     def launch(self):
         return cli.cmd(str(self.home/'.local/bin/kid-agent'), capture=True).decode().strip()
 
+    def uninstall_with_enter(self):
+        tty = mock_open(read_data='\n')
+        with patch.object(cli, 'open', tty, create=True):
+            self.install.update('uninstall')
+        tty().readline.assert_called_once_with()
+
     def test_install_noop_source_locked_rollback_active_use_and_uninstall(self):
         # No Pi, no credentials, no side effects on XDG game/config data.
         self.install.initial()
@@ -104,7 +110,7 @@ ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
         self.assertEqual(self.launch(), 'release two')
         for p, raw in self.sensitive.items():
             self.assertEqual(p.read_bytes(), raw)
-        self.install.update('uninstall')
+        self.uninstall_with_enter()
         self.assertFalse(self.install.receipt.exists())
         self.assertFalse((self.home/'.local/bin/kid-agent').exists())
         self.install.initial()
@@ -161,7 +167,7 @@ ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
         self.assertEqual(self.launch(), 'new release')
         self.install.update('rollback')
         self.assertEqual(self.launch(), 'release one')
-        self.install.update('uninstall')
+        self.uninstall_with_enter()
         for path, data in self.sensitive.items():
             self.assertEqual(path.read_bytes(), data)
 
@@ -189,7 +195,12 @@ printf '%s\\n' 'mkdir -p "$UV_UNMANAGED_INSTALL"' 'cp "$(command -v fixture-uv)"
         self.commit('changed dependencies')
         self.install.update('update')
         self.assertEqual(self.launch(), 'release two')
-        self.install.update('uninstall')
+        for answer in ('n\n', ''):
+            with patch.object(cli, 'open', mock_open(read_data=answer), create=True), self.assertRaisesRegex(ValueError, 'cancelled'):
+                self.install.update('uninstall')
+            self.assertTrue(self.install.private_uv.exists())
+            self.assertEqual(self.launch(), 'release two')
+        self.uninstall_with_enter()
         self.assertFalse(self.install.private_uv.exists())
         self.assertTrue(fake.exists())
 
@@ -234,7 +245,7 @@ printf '%s\\n' 'mkdir -p "$UV_UNMANAGED_INSTALL"' 'cp "$(command -v fixture-uv)"
         self.assertNotIn(b'com.mcglaw.KidAgent', cache.read_bytes())
         self.install.initial()
         self.assertIn(b'com.mcglaw.KidAgent', cache.read_bytes())
-        self.install.update('uninstall')
+        self.uninstall_with_enter()
         self.assertNotIn(b'com.mcglaw.KidAgent', cache.read_bytes())
         self.assertIn(b'other', cache.read_bytes())
 

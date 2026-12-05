@@ -382,6 +382,13 @@ class Install:
                     raise ValueError('Unowned or interrupted staging content exists. Did not remove installation files.')
                 if 'private_uv' in m:
                     self.locate_uv(m)  # Verify ownership before removing anything.
+                with open('/dev/tty', 'w') as output, open('/dev/tty') as terminal:
+                    print('Remove Kid Agent, its installed releases, runtimes and launchers? '
+                          'Settings, games, artwork and Pi will stay.\nPress Enter to uninstall, or Ctrl+C to cancel: ',
+                          end='', file=output, flush=True)
+                    if terminal.readline() != '\n':
+                        raise ValueError('Uninstall cancelled; no files removed.')
+                if 'private_uv' in m:
                     self.private_uv.unlink()
                 for name in m['owned']:
                     Path(name).unlink()

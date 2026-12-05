@@ -27,7 +27,7 @@ Close Kid Agent, then run:
 "$HOME/.local/bin/kid-agent-update" --uninstall
 ```
 
-This removes the installed releases and runtimes but keeps your settings, saved games, artwork, and Pi. To reinstall the current `main`, run the ordinary **Install** command again.
+Press **Enter** once to uninstall, or **Ctrl+C** to cancel. This removes the installed releases and runtimes but keeps your settings, saved games, artwork, and Pi. To reinstall the current `main`, run the ordinary **Install** command again.
 
 ## Get started
 
