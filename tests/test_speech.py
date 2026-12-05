@@ -21,8 +21,26 @@ class SpeechTests(unittest.TestCase):
                     '## Explore next\n- Why is the Moon bright?')
         body, _ = split_followups(markdown, 'Do not read the question')
         self.assertEqual(speech.spoken_text(parts(body)),
-                         'Motion\nIt moves 29.5 km at 24 °C.\nRead a label or\nMore\nThis is real prose.')
+                         'Motion.\nIt moves 29.5 km at 24 °C.\nRead a label or\nMore.\nThis is real prose.')
         self.assertEqual(speech.spoken_text(parts('---\n\n✨')), '')
+
+    def test_heading_pause_is_only_added_to_spoken_headings(self):
+        for title, spoken in [('How rain forms', 'How rain forms.'), ('Your turn:', 'Your turn.'),
+                              ('Why clouds?', 'Why clouds?'), ('Look up!', 'Look up!'),
+                              ('Step one.', 'Step one.'), ('“What next?”', '“What next?”')]:
+            with self.subTest(title=title):
+                spans = list(parts(f'### {title}\n\nA body line'))
+                self.assertEqual(speech.spoken_text(spans), f'{spoken}\nA body line')
+                self.assertIn((title, ('heading',)), spans)
+
+    def test_pumice_section_labels_without_markdown_heading_tags(self):
+        answer = ('🌋 A rock made of bubbles\n\nPumice is a rock born in a volcano.\n\n'
+                  '🫧 **Why it floats**\n\nThink of a **foam** pool noodle.\n\n'
+                  '**How it reaches the ocean**\n\nRivers carry it.\n\n'
+                  'Explore next\n\n- Why does a fizzy drink bubble up?')
+        self.assertEqual(speech.spoken_text(parts(answer)).split('\n'), [
+            'A rock made of bubbles.', 'Pumice is a rock born in a volcano.', 'Why it floats.',
+            'Think of a foam pool noodle.', 'How it reaches the ocean.', 'Rivers carry it.'])
 
     def test_utf16_limit_and_canonical_wave(self):
         self.assertTrue(speech.valid_request('zoey', '🙂' * 16_000))

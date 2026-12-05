@@ -64,11 +64,21 @@ def spoken_text(spans):
 
     def finish():
         nonlocal skip
-        value = _DECORATION.sub('', _CITE.sub('', _URL.sub('', ''.join(chunks))))
+        raw = ''.join(piece for piece, _ in chunks)
+        value = _DECORATION.sub('', _CITE.sub('', _URL.sub('', raw)))
         line = ' '.join(value.lstrip(' \t•').split())
-        if heading and line:
-            skip = line.strip(':').casefold() in _NON_BODY
+        # Learn also emits standalone labels like “🫧 Why it floats” or
+        # “**Why it floats**” as paragraphs, without a Markdown heading tag.
+        label = (not raw.lstrip().startswith('•') and 0 < len(line.split()) <= 12
+                 and (_DECORATION.match(raw.lstrip()) or all('strong' in tags for piece, tags in chunks
+                                                            if _DECORATION.sub('', piece).strip())))
+        non_body = line.rstrip(':').casefold() in _NON_BODY
+        is_heading = heading or label or non_body
+        if is_heading and line:
+            skip = non_body
         if line and not skip and not _RULE.fullmatch(line):
+            if is_heading and not line.rstrip("\"'”’)]}").endswith(('.', '?', '!', '…')):
+                line = line.rstrip(':;,').rstrip() + '.'
             lines.append(line)
 
     for value, tags in spans:
@@ -77,7 +87,7 @@ def spoken_text(spans):
                 finish()
                 chunks, heading = [], False
             if piece:
-                chunks.append(piece)
+                chunks.append((piece, tags))
                 heading |= 'heading' in tags
     finish()
     result = '\n'.join(lines)
