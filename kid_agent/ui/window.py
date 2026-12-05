@@ -94,8 +94,7 @@ class Window(Adw.ApplicationWindow):
         self.stop_player.set_visible(False)
         header.pack_start(self.stop_player)
         menu = Gio.Menu()
-        for label, action in [('Parent settings', 'settings'), ('About Kid Agent', 'about')]:
-            menu.append(label, f'win.{action}')
+        menu.append('Parent settings', 'win.settings')
         menu_button = Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=menu, tooltip_text='Menu')
         header.pack_end(menu_button)
         main.add_top_bar(header)
@@ -115,10 +114,9 @@ class Window(Adw.ApplicationWindow):
         self.add_breakpoint(narrow)  # takes precedence when both conditions match
         self.add_breakpoint(tight)
         self._layout(narrow, tight)
-        for name, callback in [('settings', self.settings), ('about', self.about)]:
-            action = Gio.SimpleAction.new(name, None)
-            action.connect('activate', callback)
-            self.add_action(action)
+        action = Gio.SimpleAction.new('settings', None)
+        action.connect('activate', self.settings)
+        self.add_action(action)
         self.connect('close-request', self.close_requested)
         self.connect('notify::is-active', self._active_changed)
         self.set_icon_name(APP_ID)
@@ -188,11 +186,6 @@ class Window(Adw.ApplicationWindow):
         if not self.dialog_settings or self.dialog_settings.closed:
             self.dialog_settings = Settings(self)
         self.dialog_settings.dialog.present(self)
-
-    def about(self, *_):
-        Adw.AboutDialog(application_name='Kid Agent', application_icon=APP_ID, version='0.1.0',
-                        comments='Learn something. Make a game. Play what you made.',
-                        website='https://github.com/jessemcg/kid-agent', license_type=Gtk.License.GPL_3_0_ONLY).present(self)
 
     def game_busy(self, key):
         return key in self.game_operations
