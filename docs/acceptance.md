@@ -195,7 +195,7 @@ and after. Do not run a second portal session against the live runtime directory
   filesystem as HOME. It verifies the retained Snake revisions, covers, credit
   and Git history, including the new restore version.
 - Run the unit, loopback Pi, conversation, settings and player suites in the
-  README. Check actual pill activation, write-ins and draft preservation as well
+  [development guide](guide.md#development-and-licenses). Check actual pill activation, write-ins and draft preservation as well
   as rejected choices and Stop during a build. Measure Create and Learn at wide
   and compact sizes, including 320 × 405 with larger text. Check the wrapping
   actions, visible keyboard focus, and that Stop is reachable.
