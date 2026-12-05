@@ -283,6 +283,16 @@ class LearnTests(unittest.TestCase):
 
 
 class PiDiscoveryTests(unittest.TestCase):
+    def test_model_discovery_without_version_support(self):
+        with TemporaryDirectory() as tmp:
+            program = Path(tmp) / 'pi'
+            program.write_text('#!/bin/sh\nfor arg do [ "$arg" != --version ] || exit 2; done\n'
+                               'for arg do [ "$arg" != --list-models ] || { '
+                               'printf "%s\\n" "provider model thinking" "local sample no"; exit 0; }; done\nexit 2\n')
+            program.chmod(0o700)
+            with patch.dict(os.environ, {'PATH': tmp, 'PI_CODING_AGENT_DIR': tmp}):
+                self.assertEqual(pi.models(), {'local/sample': False})
+
     def test_catalog_reports_reasoning_and_ignores_non_table_text(self):
         output = ('Before table, not a model\nprovider model context max-out thinking images\n'
                   'zed family/talk 2K 1K no no\nalpha reason 32K 8K yes yes\n'

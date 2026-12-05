@@ -33,7 +33,7 @@ def generate(model, age, themes, recent, cancel, authorized, *, source=None, tim
     try:
         budget()
         bridge = Bridge('learn-starters', model, age, None, lambda *event: events.put_nowait(event),
-                        source=source, thinking='off', startup_budget=budget)
+                        source=source, thinking='off')
         budget()
         # Pi's interactive extension needs a terminal. Nothing is read by the
         # app except authenticated bridge events. Drain and discard PTY bytes.

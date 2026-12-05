@@ -14,14 +14,14 @@ from uuid import uuid4
 from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
 from .limits import check_submit
-from .pi import FLAGS, agent_env, executable, prepare, trusted_agent, verify_version
+from .pi import FLAGS, agent_env, executable, prepare, trusted_agent
 from .policy import DESKTOP_TOOLS, IMPORT_INTERNAL, IMPORT_VARIANT, ROLES, guided_worker, prompt, worker_tools
 
 LIMIT = 256 * 1024
 
 
 class Bridge:
-    def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off', startup_budget=None,
+    def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off',
                  variant=None, workspace=None):
         if thinking not in THINKING_LEVELS:
             raise ValueError('Invalid reasoning effort.')
@@ -71,7 +71,6 @@ class Bridge:
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model, KID_AGENT_DESKTOP='1' if self.desktop else '0',
                             KID_AGENT_DOCS_TOOLS=json.dumps(self.docs_tools),
                             KID_AGENT_VARIANT=variant or '', KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
-            verify_version(program, self.env, self.cwd, budget=startup_budget)
             self.argv = [program, '--agent-dir', str(directory), *FLAGS,
                          *(['--extension', str(context7)] if context7 else []),
                          *(['--extension', str(self.desktop)] if self.desktop else []),

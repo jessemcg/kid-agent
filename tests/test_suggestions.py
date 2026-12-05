@@ -127,12 +127,13 @@ class StarterProcess(unittest.TestCase):
                     with self.assertRaises(ChildProcessError):
                         os.waitpid(process.pid, os.WNOHANG)
 
-    def test_cancellation_during_pi_version_verification(self):
+    def test_cancellation_during_pi_session_startup(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             executable = root / 'fixture-pi'
             ready = root / 'started'
-            executable.write_text(f'#!{sys.executable}\nfrom pathlib import Path\nimport os, time\n'
+            executable.write_text(f'#!{sys.executable}\nfrom pathlib import Path\nimport os, sys, time\n'
+                                  'assert "--version" not in sys.argv\n'
                                   f'Path({str(ready)!r}).write_text(str(os.getpid()))\ntime.sleep(20)\n')
             executable.chmod(0o700)
             cancel, result = Event(), Queue()

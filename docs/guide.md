@@ -236,7 +236,7 @@ with the app. **Parent settings → General → Child age** adjusts the language
 examples for ages 8–12.
 
 - Install an independently managed [Pi](https://github.com/earendil-works/pi),
-  tested with Pi 1.7.0, on Node.js 22+. Configure its model provider authentication
+  using the Node.js version it recommends. Kid Agent does not require a specific Pi version; it uses Pi’s model list and session features directly. Configure its model provider authentication
   normally. Kid Agent uses the existing trusted Pi credentials and a private run
   profile instead of loading global extensions/settings. Pi checks for `fd` and `rg`
   even in read-only sessions. Kid Agent reuses these helpers from Pi’s installed
