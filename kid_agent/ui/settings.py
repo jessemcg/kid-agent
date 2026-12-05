@@ -37,7 +37,7 @@ class Settings:
         for row in (general, self.model_section):
             self.sections.append(row)
         row = Adw.ActionRow(title='App updates', subtitle='Check GitHub for a new version')
-        action = button('Update Kid Agent…', self.update_app)
+        action = button('Update', self.update_app)
         action.set_valign(Gtk.Align.CENTER)
         row.add_suffix(action)
         row.set_activatable_widget(action)
