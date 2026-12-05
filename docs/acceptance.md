@@ -4,7 +4,7 @@
 
 - Run `kid-agent --check` and `python -m unittest -v tests.test_import`. The
   offline GitHub fixture covers link parsing, paging, nested assets, exact
-  pinned bytes, source/notice conflicts, cancellation, limits, and separate
+  pinned bytes, optional and mixed source notices, cancellation, limits, and separate
   throttling. Publication uses disposable default and shared libraries. Simulate
   failures before and just after the no-replace rename; retry the same project,
   then modify, commit, restore and run `git fsck --strict` with credits intact.

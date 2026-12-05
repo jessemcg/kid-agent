@@ -101,12 +101,10 @@ retries it automatically.
 Use a small, self-contained HTML/CSS/JavaScript game at the root or in a checked-in
 web folder. No servers, native engines, dependency installs, archives, submodules,
 CDNs or Wasm builds. The final game fits the ordinary 96-file, 2 MiB per file and
-12 MiB total limits, including cover and credits. A public repository isn't enough:
-Kid Agent checks the license file at the pinned commit. Recognized licenses are
-MIT, ISC, 0BSD, BSD-2/3-Clause, Apache-2.0, Zlib, Unlicense, CC0-1.0, and GPL-2.0/3.0
-variants. Conflicting notices or missing permissions or editable source can stop an
-import. Source links, commit, notices, and adaptation credit travel with Files and Git
-copies. Check the original terms before sharing a copy.
+12 MiB total limits, including cover and credits. A license file or recognized license is not required. Missing, custom, or mixed
+terms do not block import. The repository link, exact commit, available notices,
+and adaptation credit travel with Files and Git copies. Importing does not grant
+reuse or redistribution rights; check the original terms before sharing a copy.
 
 GitHub receives credential-free requests for the public repository and its files.
 The Game builder's provider receives the submitted link, relevant source text and

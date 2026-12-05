@@ -54,8 +54,7 @@ class Fixture:
         self.calls = []
         self.public, self.truncated, self.spdx = True, False, 'MIT'
         self.extra = []
-        self.bad_license = False
-        self.corrupt = None
+        self.corrupt = self.unavailable = None
 
     def source(self, link=None):
         return GitHubSource(link or parse_link(LINK), transport=self)
@@ -67,22 +66,21 @@ class Fixture:
             prefix = '/fixtures/space-garden/' + COMMIT + '/'
             assert path.startswith(prefix), path
             name = path.removeprefix(prefix)
+            if name == self.unavailable:
+                github._status(404, {})
             raw = self.files[name]
             return b'!' + raw[1:] if name == self.corrupt else raw
         prefix = '/repos/fixtures/space-garden'
         assert host == API and path.startswith(prefix)
         route = path.removeprefix(prefix)
         if route == '':
-            result = dict(default_branch='deploy/web', private=not self.public, visibility='public' if self.public else 'private')
+            result = dict(license={'spdx_id': self.spdx} if self.spdx else None,
+                          default_branch='deploy/web', private=not self.public, visibility='public' if self.public else 'private')
         elif route == '/commits/deploy%2Fweb':
             result = dict(sha=COMMIT, commit={'tree': {'sha': TREE}})
         elif route == '/git/trees/' + TREE + '?recursive=1':
             result = dict(sha=TREE, truncated=self.truncated, tree=[dict(path='web', type='tree', mode='040000', sha=TREE)] +
                           [blob(name, raw) for name, raw in self.files.items()] + self.extra)
-        elif route == '/license?ref=' + COMMIT:
-            result = blob('LICENSE', self.files['LICENSE']) | dict(type='file', license={'spdx_id': self.spdx})
-            if self.bad_license:
-                result['sha'] = TREE
         else:
             raise AssertionError(route)
         return json.dumps(result).encode()
@@ -154,12 +152,28 @@ class SourceTests(unittest.TestCase):
         self.assertIn(b'Art by Fixture Artist.', credits.upstream())
         self.assertEqual(sum('/commits/' in path for _, path in fixture.calls), 1)
         self.assertTrue(all('/' + COMMIT + '/' in path for host, path in fixture.calls if host == RAW))
-        with self.assertRaisesRegex(ValueError, 'attribution'):
-            source.credits(files | {'garden.js': b'/* erased */'})
+        adapted = source.credits(files | {'garden.js': b'/* rewritten */'})
+        self.assertIn(b'Editable game source', adapted.data())
+
+    def test_license_is_optional_information(self):
+        for label in (None, 'NOASSERTION', 'MPL-2.0', 'GPL-3.0-only'):
+            with self.subTest(label=label):
+                fixture = Fixture()
+                fixture.spdx = label
+                fixture.unavailable = 'NOTICE'
+                del fixture.files['LICENSE']
+                fixture.files.update({'web/seed.LICENSE': b'All rights reserved',
+                                      'web/NOTICE': b'SPDX-License-Identifier: Apache-2.0',
+                                      'COPYING': b'\xff', 'README.md': b'x' * (github.NOTICE_LIMIT + 1)})
+                job = build(fixture)
+                job.call('submit_preview', CARD | REPORT)
+                credits = job.preview.credits
+                self.assertEqual(credits.license, 'Not identified' if label in (None, 'NOASSERTION') else label)
+                self.assertIn(b'All rights reserved', credits.upstream())
+                self.assertIn(b'SPDX-License-Identifier: Apache-2.0', credits.upstream())
 
     def test_refusals_leave_stage_unchanged(self):
-        for change, error in (({'public': False}, 'public'), ({'truncated': True}, 'incomplete'),
-                              ({'bad_license': True}, 'license'), ({'spdx': 'NOASSERTION'}, 'license')):
+        for change, error in (({'public': False}, 'public'), ({'truncated': True}, 'incomplete')):
             f = Fixture()
             f.__dict__.update(change)
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
@@ -177,13 +191,8 @@ class SourceTests(unittest.TestCase):
             f.corrupt = corrupt
             s = f.source()
             with self.assertRaisesRegex(ValueError, 'pinned'):
-                s.stage({}, BATCH)
-            self.assertEqual(s.selection, {})
-        for name, raw, error in [('web/LICENSE.md', b'All rights reserved', 'another license'),
-                                 ('web/seed.LICENSE', b'Noncommercial only', 'another license'),
-                                 ('web/SEED.png.license', b'License specific to the art', 'another license'),
-                                 ('web/NOTICE', b'SPDX-License-Identifier: GPL-3.0-only', 'conflicting'),
-                                 ('web/seed.png', b'version https://git-lfs.github.com/spec/v1\n', 'pointers'),
+                s.credits(s.stage({}, BATCH))
+        for name, raw, error in [('web/seed.png', b'version https://git-lfs.github.com/spec/v1\n', 'pointers'),
                                  ('web/seed.png', b'a' * (FILE + 1), 'too large')]:
             f = Fixture()
             f.files[name] = raw

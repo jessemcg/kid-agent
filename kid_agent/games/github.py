@@ -25,9 +25,6 @@ OID = re.compile(r'[0-9a-f]{40}')
 TREE_LIMIT = 2000
 PAGE = 50
 NOTICE_LIMIT = 192 * 1024
-LICENSES = frozenset(('MIT', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Zlib', 'Unlicense',
-                      'CC0-1.0', 'GPL-2.0', 'GPL-3.0', 'GPL-2.0-only', 'GPL-3.0-only',
-                      'GPL-2.0-or-later', 'GPL-3.0-or-later'))
 NOTICE = re.compile(r'(licen[cs]es?|copying|notices?|copyright|credits|authors|attribution|readme)(?:[._-].*)?', re.I)
 INLINE_NOTICE = re.compile(r'copyright|\(c\)\s*\d{4}\b|©|SPDX-License-Identifier|@author|@license', re.I)
 UNSUPPORTED = {'.wasm'}  # Cannot assume the preferred editable source is present.
@@ -116,6 +113,10 @@ class _Connection(HTTPSConnection):
             _left(self.deadline, self.canceled)
 
 
+class SourceUnavailable(ValueError):
+    """GitHub declined access to this particular resource."""
+
+
 def _status(code, headers):
     global _throttled_until
     retry = headers.get('Retry-After', '')
@@ -128,7 +129,7 @@ def _status(code, headers):
             _throttled_until = max(_throttled_until, monotonic() + min(86400, max(60, delay)))
         raise ValueError('GitHub asked Kid Agent to wait. Try again later.')
     if code in (403, 404, 451):
-        raise ValueError('This public GitHub source or its license is not available.')
+        raise SourceUnavailable('This public GitHub source is not available.')
     if code != 200:
         raise ValueError('GitHub did not return the requested source. Redirects are not followed.')
 
@@ -203,14 +204,6 @@ def _ancestors(path):
         yield '/'.join(parts[:i]) + '/'
 
 
-def _license_line(text):
-    return re.findall(r'SPDX-License-Identifier:\s*([^\r\n<*;]+)', text, re.I)
-
-
-def _family(value):
-    return re.sub(r'(?:-only|-or-later|\+)$', '', value)
-
-
 @dataclass(frozen=True)
 class Entry:
     path: str
@@ -256,7 +249,7 @@ class GitHubSource:
         self.date = datetime.now(UTC).date().isoformat()
         self.canceled = Event()
         self.seconds = 90.
-        self.commit = self.entries = self.license = self.license_file = self.failure = None
+        self.commit = self.entries = self.license = self.failure = None
         self.cache = {}
         self.selection = {}
 
@@ -269,7 +262,7 @@ class GitHubSource:
         if self.failure is not None:
             raise ValueError(self.failure)
 
-    def _request(self, host, path, cap):
+    def _request(self, host, path, cap, *, optional=False):
         self.check()
         start = monotonic()
         try:
@@ -281,7 +274,8 @@ class GitHubSource:
                 raise ValueError('GitHub source response was too large.')
             return raw
         except (OSError, ValueError) as exc:
-            self.failure = str(exc)
+            if not (optional and isinstance(exc, SourceUnavailable)):
+                self.failure = str(exc)
             raise
         finally:
             self.seconds -= monotonic() - start
@@ -330,16 +324,14 @@ class GitHubSource:
                 if any((p := entries.get(parent[:-1])) is None or p.mode != '040000'
                        for parent in _ancestors(name) if parent):
                     raise ValueError('This GitHub source tree is incomplete.')
-            record = self._api(f'/license?ref={commit}')
-            name, license_id = record['path'], record['license']['spdx_id']
-            if (not _safe(name) or '/' in name or not NOTICE.fullmatch(name) or license_id not in LICENSES
-                    or (entry := entries.get(name)) is None or not entry.regular or record.get('type') != 'file'
-                    or entry.oid != record.get('sha') or entry.size != record.get('size')):
-                raise ValueError('No supported license could be verified at this exact commit.')
-            self.commit, self.entries, self.license, self.license_file = commit, entries, license_id, name
-            self._notices(())
+            # Informational repository label, not a permission or pinned-file check.
+            metadata = repo.get('license')
+            label = metadata.get('spdx_id') if isinstance(metadata, dict) else None
+            self.license = (label if isinstance(label, str) and re.fullmatch(r'[\w.+-]{1,80}', label, re.ASCII)
+                            and label != 'NOASSERTION' else 'Not identified')
+            self.commit, self.entries = commit, entries
         except (KeyError, TypeError, UnicodeError, ValueError) as exc:
-            self.failure = str(exc) if isinstance(exc, ValueError) else 'GitHub source or license information is incomplete.'
+            self.failure = str(exc) if isinstance(exc, ValueError) else 'GitHub source information is incomplete.'
             self.entries = None
             raise ValueError(self.failure) from exc
 
@@ -350,12 +342,13 @@ class GitHubSource:
             raise ValueError('That source is missing, linked, ambiguous, too large, or has an unsafe path.')
         return entry
 
-    def _blob(self, entry):
+    def _blob(self, entry, *, optional=False):
         self.check()
         if entry.path not in self.cache:
             if len(self.cache) >= COUNT or sum(map(len, self.cache.values())) + entry.size > TOTAL:
                 raise ValueError('Too much GitHub source was requested.')
-            raw = self._request(RAW, f'/{self.link.owner}/{self.link.name}/{self.commit}/{quote(entry.path)}', entry.size)
+            raw = self._request(RAW, f'/{self.link.owner}/{self.link.name}/{self.commit}/{quote(entry.path)}', entry.size,
+                                optional=optional)
             if (len(raw) != entry.size or sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest() != entry.oid):
                 self.failure = 'Downloaded bytes did not match the pinned GitHub tree.'
                 raise ValueError(self.failure)
@@ -364,57 +357,46 @@ class GitHubSource:
             self.cache[entry.path] = raw
         return self.cache[entry.path]
 
-    def _text(self, entry):
+    def _text(self, entry, *, optional=False):
         try:
-            text = self._blob(entry).decode('utf-8')
+            text = self._blob(entry, optional=optional).decode('utf-8')
         except UnicodeError as exc:
             raise ValueError('Source text must be editable UTF-8.') from exc
         if '\0' in text:
             raise ValueError('Source text contains invalid characters.')
         return text
 
-    def _check_license(self, text):
-        if any(_family(x.strip()) != _family(self.license) for x in _license_line(text)) or re.search(
-                r'\ball rights reserved\b|\b(?:non[- ]?commercial use only|no redistribution)\b', text, re.I):
-            # BSD notices often reserve all rights *before* explicitly granting redistribution.
-            if not (_family(self.license).startswith('BSD-') and 'Redistribution and use' in text and not _license_line(text)):
-                raise ValueError('Source or notices contain a conflicting license or restriction.')
-
-    def _notices(self, paths):
+    def _notices(self, paths, inline):
         paths = tuple(paths)
         scopes = {''} | {folder for path in paths for folder in _ancestors(path)}
         sidecars = {prefix for path in paths for prefix in (path + '.', path.rsplit('.', 1)[0] + '.')}
-        names = {self.license_file}
+        names = set()
         for name in self.entries:
             parent, _, base = name.rpartition('/')
             folder = parent + '/' if parent else ''
-            if folder in scopes:
-                if base.casefold() in ('reuse.toml', 'dep5', 'licenses', 'notices') and (
-                        base.casefold() in ('reuse.toml', 'dep5') or not self.entries[name].regular):
-                    raise ValueError('This source has additional license rules or notices that need review.')
-                if NOTICE.fullmatch(base):
-                    names.add(name)
-            if name.casefold() == '.reuse/dep5':
-                raise ValueError('This source has additional license rules that need review.')
+            if folder in scopes and (NOTICE.fullmatch(base) or base.casefold() == 'reuse.toml'):
+                names.add(name)
             for prefix in sidecars:
                 if name.casefold().startswith(prefix.casefold()) and NOTICE.fullmatch(name[len(prefix):]):
                     names.add(name)
-        if len(names) > 24:
-            raise ValueError('This source has too many notices to review.')
-        entries = [self._entry(name) for name in sorted(names)]
-        if sum(entry.size for entry in entries) > NOTICE_LIMIT:
-            raise ValueError('Source notices are too large.')
         result = []
-        for entry in entries:
-            name = entry.path
-            if name != self.license_file and re.search(r'(?:licen[cs]es?|copying)(?:[._-]|$)', name.rsplit('/', 1)[-1], re.I):
-                if entry.oid != self.entries[self.license_file].oid:
-                    raise ValueError('This source has another license that cannot be verified.')
-            text = self._text(entry)
-            self._check_license(text)
-            if not text.strip():
-                raise ValueError('A required source license or notice is empty.')
+        remaining = NOTICE_LIMIT
+        for name in sorted(names)[:24]:
+            try:
+                entry = self._entry(name)
+                if entry.size > remaining:
+                    continue
+                text = self._text(entry, optional=True)
+            except ValueError:
+                self.check()  # Never ignore cancellation, transport or integrity failures.
+                continue  # Unsafe, non-text or over budget: the pinned source link remains.
             result.append((name, text))
+            remaining -= entry.size
+        for name, text in sorted(inline):
+            size = len(text.encode())
+            if size <= remaining:
+                result.append((name, text))
+                remaining -= size
         return tuple(result)
 
     def inventory(self, offset):
@@ -465,16 +447,10 @@ class GitHubSource:
                     raise ValueError('File or folder names collide.')
         if (len(files) + len(plan) + 1 > COUNT or sum(map(len, files.values())) + sum(e.size for e in plan.values()) > TOTAL):
             raise ValueError('The imported game is too large.')
-        self._notices(sources)
         trial = dict(files)
         for dest, entry in plan.items():
             raw = self._blob(entry)
             validate_bytes(dest, raw)
-            if PurePosixPath(dest).suffix in TEXT:
-                text = raw.decode()
-                self._check_license(text)
-                if self.license.startswith('GPL-') and re.search(r'\.min\.[^.]+$|\.bundle\.[^.]+$', entry.path, re.I):
-                    raise ValueError('Use the preferred editable GPL source, not a minified or generated build.')
             trial[dest] = raw
         validate(trial, entry=False)
         self.check()
@@ -486,25 +462,17 @@ class GitHubSource:
         if 'index.html' not in self.selection or not self.selection.keys() <= files.keys():
             raise ValueError('Keep the selected editable source and stage the real entry page as index.html.')
         changed, inline = [], []
-        required = f'Adapted for Kid Agent on {self.date}'
         for dest, name in self.selection.items():
             original = self.cache[name]
             if PurePosixPath(name).suffix not in TEXT:
                 if original != files[dest]:
                     raise ValueError('Keep the selected original binary assets.')
                 continue
-            updated = files[dest].decode()
             if original != files[dest]:
                 changed.append(dest)
-                if self.license.startswith('GPL-') and not dest.endswith('.json') and required not in updated:
-                    raise ValueError(f'Mark modified GPL source {dest} with a comment: {required}.')
             lines = [line for line in original.decode().splitlines() if INLINE_NOTICE.search(line)]
-            if any(line.strip() not in updated for line in lines):
-                raise ValueError('Keep original attribution and license lines in the editable files.')
             if lines:
                 inline.append((f'{name} (inline notices)', '\n'.join(lines)))
-        notices = self._notices(self.selection.values()) + tuple(sorted(inline))
-        if sum(len(raw.encode()) for _, raw in notices) > NOTICE_LIMIT:
-            raise ValueError('Source notices are too large.')
+        notices = self._notices(self.selection.values(), inline)
         return Credits(self.link.url, self.commit, self.license, notices, tuple(sorted(self.selection.items())),
                        self.date, tuple(sorted(changed)))

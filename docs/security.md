@@ -82,15 +82,11 @@ It is not a sandbox against another program running as the same Linux user.
   archives, protected paths, dependency installs, CDN assets and servers are
   not supported. The game has the ordinary 96-file / 2 MiB per file / 12 MiB
   limits. Nothing is cloned or executed outside the offline player.
-- License recognition requires GitHub's designation to refer to a regular license
-  blob in the pinned tree; the text itself is downloaded and verified against the
-  pinned size and hash. Supported designations: MIT, ISC, 0BSD, BSD-2/3-Clause,
-  Apache-2.0, Zlib, Unlicense, CC0-1.0, and GPL-2.0/3.0 variants. Additional
-  conflicting or unverified licenses, missing permissions, or unavailable editable
-  source are grounds to decline. The checks are conservative, not a legal or content
-  review. Source text and scoped gameplay observations may go to the builder's model
-  service. Binary game assets do not pass through the model; original notices,
-  author credit and the dated adaptation record are kept with the local copy.
+- GitHub's repository license label, when available, is informational, not a
+  determination of terms at the pinned commit. The importer records bounded text
+  notices from the pinned tree without evaluating them or requiring a license. Source text and scoped gameplay observations may go to the builder's model
+  service. Binary game assets do not pass through the model; available notices,
+  source attribution and the dated adaptation record are kept with the local copy.
 - The import bridge admits only scoped accessibility observation and limited
   gameplay input (game button actions and unmodified keys) for the current
   disposable player with matching PID and verified window. Window lists, setup,
