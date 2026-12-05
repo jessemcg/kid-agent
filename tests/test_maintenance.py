@@ -216,6 +216,22 @@ printf '%s\\n' 'mkdir -p "$UV_UNMANAGED_INSTALL"' 'cp "$(command -v fixture-uv)"
         for p, raw in self.sensitive.items():
             self.assertEqual(p.read_bytes(), raw)
 
+    @unittest.skipUnless(shutil.which('gtk-update-icon-cache'), 'GTK icon cache utility required')
+    def test_install_and_uninstall_refresh_existing_user_icon_cache(self):
+        theme = self.root / 'data/icons/hicolor'
+        for sub in ('scalable/apps', '512x512/apps'):
+            (theme / sub).mkdir(parents=True)
+        other = theme / 'scalable/apps/other.svg'
+        shutil.copyfile(SOURCE / 'kid_agent/resources/icons/com.mcglaw.KidAgent.svg', other)
+        subprocess.run(['gtk-update-icon-cache', '--force', '--ignore-theme-index', theme], check=True)
+        cache = theme / 'icon-theme.cache'
+        self.assertNotIn(b'com.mcglaw.KidAgent', cache.read_bytes())
+        self.install.initial()
+        self.assertIn(b'com.mcglaw.KidAgent', cache.read_bytes())
+        self.install.update('uninstall')
+        self.assertNotIn(b'com.mcglaw.KidAgent', cache.read_bytes())
+        self.assertIn(b'other', cache.read_bytes())
+
     def test_never_adopt_existing_launcher(self):
         p = self.install.external_paths()[0]
         p.parent.mkdir(parents=True)

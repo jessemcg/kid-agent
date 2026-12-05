@@ -293,6 +293,17 @@ class Install:
                 icon_dir / 'scalable/apps' / (APP_ID + '.svg'), icon_dir / 'scalable/apps' / (APP_ID + '-symbolic.svg'),
                 icon_dir / '512x512/apps' / (APP_ID + '.png')]
 
+    def refresh_icon_cache(self):
+        theme = xdg('DATA', '.local/share') / 'icons/hicolor'
+        try:
+            # Notify running desktops and rebuild stale indexes from other installers.
+            os.utime(theme, None)
+            tool = shutil.which('gtk-update-icon-cache') or shutil.which('gtk4-update-icon-cache')
+            if tool:
+                cmd(tool, '--force', '--ignore-theme-index', str(theme))
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f'Could not refresh the desktop icon cache: {exc}', file=sys.stderr)
+
     def external(self, source):
         paths = self.external_paths()
         launcher = (source / 'scripts/dispatch.py').read_bytes()
@@ -347,6 +358,7 @@ class Install:
                     sync_dir(p.parent)
                     m['owned'][str(p)] = {'digest': hashlib.sha256(raw).hexdigest(), 'mode': mode}
                 self._switch(m, rev, record)
+                self.refresh_icon_cache()
             except BaseException:
                 if not self.receipt.exists():
                     if 'private_uv' in m:
@@ -376,6 +388,7 @@ class Install:
                 for root in (self.releases, self.runtimes, self.cache, self.root / 'driver'):
                     shutil.rmtree(root)
                 self.receipt.unlink()
+                self.refresh_icon_cache()
                 return 'Removed Kid Agent’s installation. Settings, games and artwork were preserved.'
             if action == 'rollback':
                 rev = m['previous']
