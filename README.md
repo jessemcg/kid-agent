@@ -118,8 +118,8 @@ replaces your Try or marks a saved game “agent tested.”
 
 ### Share one games folder with your household
 
-1. Jesse creates an **empty, dedicated** Dropbox folder, marks it available offline,
-   and makes sure it has owner-only access. In **Parent settings → General → Games folder**,
+1. Jesse chooses a writable Dropbox folder and marks it available offline.
+   It can already contain other files; no ownership or mode change is needed. In **Parent settings → General → Games folder**,
    choose that folder, **Save**, then confirm **Start library**. The chosen folder
    itself is the library; Kid Agent does not put a `projects/` folder inside it.
 2. **After Dropbox finishes syncing**, Kelly marks his local copy available offline,
@@ -140,9 +140,8 @@ separate dedicated folder can be used in place; Kid Agent adds its identity
 without rewriting the games. A new shared library starts empty.
 
 Use compatible Kid Agent versions and share only with trusted household
-members. Both local replicas must be owned by their respective local users and
-keep owner-only directories (`0700`); linked paths and online-only files are not
-supported. Keep the complete tree, including dotfiles, retained revisions, Git
+members. The chosen folder needs read, write and search access; shortcuts
+through filesystem symlinks are resolved when selected. Game files must be available offline. Keep the complete tree, including dotfiles, retained revisions, Git
 objects/refs and required directories (even empty Git ref directories). A sync
 client that strips these files, directories or modes may not work. If the folder
 is unavailable, use **Retry** in Play or choose another folder in Parent settings.

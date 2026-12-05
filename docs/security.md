@@ -192,7 +192,7 @@ It is not a sandbox against another program running as the same Linux user.
   used by WebKit's Bubblewrap sandbox. It fails closed if that network backstop
   cannot be installed. Normal WebKit Linux sandboxing is not disabled. Trusted
   native Back/Escape and the parent's stop action do not rely on game code.
-- For household sharing, Jesse creates an empty dedicated Dropbox folder and
+- For household sharing, Jesse picks a writable Dropbox folder and
   chooses it in Parent settings, saves, and confirms initialization. After sync,
   Kelly selects his local offline copy of the same folder. Share only with trusted
   household members on compatible Kid Agent versions. No Dropbox credentials
@@ -200,8 +200,9 @@ It is not a sandbox against another program running as the same Linux user.
   Other XDG data, including credentials, Pi sessions, speech, staging and install
   state, are not redirected. Switching (including back to the default) leaves
   both collections in place; Dropbox syncs deletions from the shared collection.
-  Each replica must satisfy local ownership, owner-only directory modes (0700)
-  and no-link checks, and keep the complete tree including dotfiles and required
+  The selected directory need not be private or owned by the user. Unrelated
+  files can coexist with games. App-managed project internals still undergo
+  ownership and no-link checks. Keep the complete tree including dotfiles and required
   Git objects, refs and directories. Kid Agent does not change the sync client's
   files or modes to repair an unsafe replica. Play's polling is read-only and
   validates the current revision for display; it does not prove sync has finished

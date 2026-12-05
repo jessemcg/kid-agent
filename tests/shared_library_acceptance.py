@@ -80,7 +80,8 @@ def run():
             default.projects()
             old_default = file_bytes(default.root)
             a_root, b_root = temp / 'Jesse games', temp / 'Kelly games'
-            a_root.mkdir(mode=0o700)
+            a_root.mkdir()
+            a_root.chmod(0o775)
             w.settings()
             d = w.dialog_settings
             assert not d.general_section.get_expanded()
@@ -103,7 +104,10 @@ def run():
 
             step = 'blocked changes, selection overlap, cancel and initialize'
             d = stage(w, default.root.parent)
-            wait(lambda: 'separate folder' in d.feedback.get_label())
+            wait(lambda: isinstance(w.get_visible_dialog(), Adw.AlertDialog))
+            act(w, 'Go back')
+            wait(lambda: not d.saving)
+            assert not (default.root.parent / LIBRARY_MARKER).exists()
             w.create.conversation.entry.set_text('Unsaved idea')
             d = stage(w, a_root)
             assert 'Finish or save' in d.feedback.get_label() and w.create.conversation.entry.get_text() == 'Unsaved idea'

@@ -45,8 +45,16 @@ def private_folder(path):
     return path
 
 
+def games_folder(path):
+    if path != path.resolve(strict=True) or not path.is_dir():
+        raise ValueError(f'The games folder was moved or replaced: {path}')
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK) or os.statvfs(path).f_flag & os.ST_RDONLY:
+        raise PermissionError(f'Read, write and search access is required: {path}')
+    return path
+
+
 def library_marker(root):
-    row = manifest(root / LIBRARY_MARKER, 512, owned=True)
+    row = manifest(root / LIBRARY_MARKER, 512)
     identity = row.get('id')
     if row.keys() != {'schema', 'id'} or not isinstance(identity, str) or not ID.fullmatch(identity):
         raise ValueError('Invalid Kid Agent library identity marker.')
@@ -291,48 +299,36 @@ class GameCatalog:
     @classmethod
     def inspect(cls, root):
         """Read-only inspection for an explicit Parent settings selection."""
-        root = Path(root)
-        if not root.is_absolute() or root != root.resolve():
-            raise ValueError(f'Choose a local folder without symlinks: {root}')
-        private_folder(root)
-        if any(os.path.lexists(parent / marker) for parent in root.parents
-               for marker in (LIBRARY_MARKER, SNAKE_MARKER, 'project.json')):
-            raise ValueError(f'Choose the complete games folder, not a project or a folder inside it: {root}')
+        root = games_folder(Path(root).resolve(strict=True))
         st = root.stat()
         inode = (st.st_dev, st.st_ino)
         entries = set(p.name for p in root.iterdir())
-        if not entries:
+        if not entries.intersection({LIBRARY_MARKER, SNAKE_MARKER}):
             return LibraryChoice(root, inode, setup='empty')
-        identity = library_marker(root) if LIBRARY_MARKER in entries else ''
-        keys, extras = library_entries(root)
-        if extras or (not identity and (SNAKE_MARKER not in entries or
-                                        entries - set(keys) - {SNAKE_MARKER, '.library-lock'})):
-            raise ValueError(f'Choose an empty dedicated folder or a complete Kid Agent library: {root}')
+        # A marked library may be syncing. Play reports errors per game;
+        # an incomplete project must not prevent selecting the whole folder.
+        if LIBRARY_MARKER in entries:
+            return LibraryChoice(root, inode, library_marker(root))
+        keys, _ = library_entries(root)
         if SNAKE_MARKER in entries and manifest(root / SNAKE_MARKER, 512, owned=True) != {'schema': 1, 'id': SNAKE_ID}:
             raise ValueError(f'Invalid Snake initialization marker: {root}')
         if '.library-lock' in entries:
             st = (root / '.library-lock').lstat()
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_mode & 0o077 or st.st_uid != os.getuid():
                 raise ValueError(f'Invalid library lock: {root}')
-        catalog = cls(root, identity=identity)
+        catalog = cls(root)
         for key in keys:
             project = private_folder(root / key)
             catalog._project_entries(project)
             revisions = project / 'revisions'
-            if not identity or os.path.lexists(revisions):
-                private_folder(revisions)
-                for child in revisions.iterdir():
-                    private_folder(child)
-                    revision_stamp(child)
-            # A marked library may be in the middle of a transfer. Check the
-            # permissions of directories that are already present, but let Play
-            # report any incomplete games without hiding the healthy ones.
+            private_folder(revisions)
+            for child in revisions.iterdir():
+                private_folder(child)
+                revision_stamp(child)
             repo = project / history.REPO
             if os.path.lexists(repo):
                 history.check_folders(repo, private_folder)
-            if identity:
-                continue
-            path, m = catalog._read(key)
+            path, m = catalog._read(key, extras=())
             for child in path.iterdir():
                 if child.name.startswith(('.history-', '.new-revision-', '.write-')):
                     raise ValueError(f'Finish the pending game operation before sharing: {path}')
@@ -344,21 +340,18 @@ class GameCatalog:
             if os.path.lexists(path / history.JOURNAL):
                 raise ValueError(f'Finish the pending history operation before sharing: {path}')
             catalog._history(path, m, recover=False, complete=True)
-        return LibraryChoice(root, inode, identity, '' if identity else 'legacy')
+        return LibraryChoice(root, inode, setup='legacy')
 
-    def check_root(self, *, entries=True):
+    def check_root(self):
         if not self.shared:
             return existing_private_dir(self.root)
         try:
-            root = private_folder(self.root)
+            root = games_folder(self.root)
             if library_marker(root) != self.identity:
                 raise ValueError('The library identity changed.')
-            if entries and any(not re.match(r'[0-9a-f]{32}', name) for name in library_entries(root)[1]):
-                raise ValueError('Unexpected files in this folder. Ask a parent to check the synced library.')
             return root
         except (OSError, ValueError) as exc:
-            raise LibraryError(f'Games folder unavailable: {self.root}\n{exc}\n'
-                               'It must be available offline and owned by you, with owner-only access (0700 for folders).') from exc
+            raise LibraryError(f'Games folder unavailable: {self.root}\n{exc}') from exc
 
     def _make_root(self):
         if self.shared:
@@ -465,10 +458,9 @@ class GameCatalog:
 
     def scan(self):
         """Read-only view of a custom library. Cache only current revision validation."""
-        root = self.check_root(entries=False)
+        root = self.check_root()
         keys, extras = library_entries(root)
-        if any(not re.match(r'[0-9a-f]{32}', name) for name in extras):
-            raise LibraryError(f'Unexpected files in Games folder: {root}')
+        extras = [name for name in extras if re.match(r'[0-9a-f]{32}', name)]
         games, problems, art, cache = [], {}, {}, {}
         for key in sorted(set(keys) | {name[:32] for name in extras}):
             try:

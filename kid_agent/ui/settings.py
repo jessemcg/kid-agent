@@ -223,7 +223,7 @@ class Settings:
         chooser = self.chooser = Gtk.FileChooserNative.new('Choose Games folder', self.window,
                                                           Gtk.FileChooserAction.SELECT_FOLDER, 'Choose folder', 'Cancel')
         chooser.set_modal(True)
-        chooser.set_create_folders(False)
+        chooser.set_create_folders(True)
         path = Path(self.folder) if self.folder else GameCatalog().root
         if path.is_dir():
             chooser.set_current_folder(Gio.File.new_for_path(str(path)))
@@ -235,11 +235,11 @@ class Settings:
             file = chooser.get_file() if result == Gtk.ResponseType.ACCEPT else None
             chooser.destroy()
             if file:
-                path = file.get_path() if file.is_native() else None
+                path = file.get_path()
                 if path:
                     self.stage_folder(path)
                 else:
-                    self.show_feedback('Choose a local folder, not a link or online location.')
+                    self.show_feedback('Choose a folder accessible through the filesystem.')
 
         chooser.connect('response', response)
         chooser.show()
@@ -284,7 +284,6 @@ class Settings:
         except ValueError as exc:
             self.show_feedback(f'Not saved: {exc}')
             return
-        current = self.window.catalog
         self.saving = True
         self.changed()
         self.show_feedback('Checking Games folder…')
@@ -297,17 +296,17 @@ class Settings:
                 self.show_feedback(f'Not saved: {error}')
                 return
             if not choice.setup:
-                self.commit(folder, choice)
+                self.commit(str(choice.root), choice)
                 return
             empty = choice.setup == 'empty'
             body = ('Expecting someone else’s games? Wait for Dropbox to sync instead.' if empty else
                     'Use the existing games and their history in place? This adds a library identity without rewriting the games.')
             ask(self.window, 'Start a shared library?' if empty else 'Use this Kid Agent library?',
                 body + '\n\nGames already on this computer stay in their current folder.',
-                'Start library' if empty else 'Use library', lambda: self.commit(folder, choice),
+                'Start library' if empty else 'Use library', lambda: self.commit(str(choice.root), choice),
                 destructive=False, cancelled=self.cancel_save)
 
-        background(lambda: self.window.inspect_games_folder(folder, current), checked)
+        background(lambda: GameCatalog.inspect(folder), checked)
 
     def cancel_save(self):
         self.saving = False
@@ -319,6 +318,7 @@ class Settings:
         self.saving = False
         try:
             self.old = self.window.save_preferences(self.value(), folder, choice)
+            self.folder = self.old.games_folder
         except (OSError, ValueError, TypeError) as exc:
             self.changed()
             self.show_feedback(f'Not saved: {exc}')

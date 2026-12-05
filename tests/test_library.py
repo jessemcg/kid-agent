@@ -187,7 +187,7 @@ class SharedLibraryTests(LibraryFixture, unittest.TestCase):
         draft = a.create('Shared draft')
         a.root.chmod(0o500)
         for action in (a.scan, a.create, lambda: a.read(draft.id)):
-            with self.assertRaisesRegex(LibraryError, 'Owner read, write and search'):
+            with self.assertRaisesRegex(LibraryError, 'Read, write and search'):
                 action()
         a.root.chmod(0o700)
         a.root.rename(self.home / 'disconnected')
@@ -205,26 +205,23 @@ class SharedLibraryTests(LibraryFixture, unittest.TestCase):
         self.assertEqual(replacement.scan(), ([], {}, {}))
         self.assertEqual(b.scan(), ([], {}, {}))
 
-    def test_selection_rejects_unsafe_permissions_links_nonlibraries_and_subfolders(self):
-        a, _ = self.make_replicas()
-        game = a.create()
-        for path in (game.files, game.files.parent, game.files.parents[1]):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                GameCatalog.inspect(path)
-        game.files.chmod(0o755)
-        with self.assertRaisesRegex(ValueError, 'owner-only access.*' + str(game.files)):
-            GameCatalog.inspect(a.root)
-        game.files.chmod(0o700)
+    def test_select_populated_shared_folder_through_link(self):
+        root = self.home / 'Dropbox games'
+        root.mkdir()
+        root.chmod(0o775)
+        unrelated = root / 'unrelated.txt'
+        unrelated.write_text('keep me')
         link = self.home / 'linked'
-        link.symlink_to(a.root)
-        with self.assertRaisesRegex(ValueError, 'without symlinks'):
-            GameCatalog.inspect(link)
-        (a.root / 'unrelated.txt').touch()
-        with self.assertRaisesRegex(ValueError, 'dedicated'):
-            GameCatalog.inspect(a.root)
-        with self.assertRaisesRegex(LibraryError, 'Unexpected files'):
-            a.create()
-        self.assertTrue((a.root / 'unrelated.txt').is_file())
+        link.symlink_to(root)
+        catalog = GameCatalog.inspect(link).open()
+        self.assertEqual(catalog.root, root)
+        game = catalog.create()
+        reopened = GameCatalog.inspect(link).open()
+        games, problems, _ = reopened.scan()
+        self.assertEqual([g.id for g in games], [game.id])
+        self.assertFalse(problems)
+        self.assertEqual(unrelated.read_text(), 'keep me')
+        self.assertEqual(root.stat().st_mode & 0o777, 0o775)
 
     def test_adopt_complete_legacy_without_rewriting_and_never_reseed_snake(self):
         snake, = self.games.projects()[0]

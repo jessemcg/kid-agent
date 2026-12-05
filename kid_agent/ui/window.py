@@ -1,6 +1,5 @@
 from dataclasses import replace
 import os
-from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
@@ -149,15 +148,6 @@ class Window(Adw.ApplicationWindow):
             raise ValueError('Finish or close the current game operation before changing Games folder.')
         if self.create.unsaved():
             raise ValueError('Finish or save your work in Create, or choose Start over there, before changing Games folder.')
-
-    @staticmethod
-    def inspect_games_folder(folder, current):
-        root = Path(folder)
-        default = GameCatalog().root
-        for other in {default, current.root}:
-            if root.is_relative_to(other) or other.is_relative_to(root):
-                raise ValueError('Choose a separate folder, not a folder inside or containing a game library.')
-        return GameCatalog.inspect(root)
 
     def save_preferences(self, value, folder, choice=None):
         """The only catalog handoff: persist first, then invalidate the old UI."""
