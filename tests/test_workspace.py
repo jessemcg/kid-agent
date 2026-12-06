@@ -24,6 +24,33 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(ws.candidate.files['code/main.js'], b'// test')
             self.assertEqual(base['index.html'], b'<main>original</main>')
 
+    def test_planner_allowance_is_per_turn_and_reconnect_gets_a_fresh_copy(self):
+        base = {'index.html': b'<main>original</main>'}
+        args = {'path': 'index.html'}
+        with tempfile.TemporaryDirectory() as temp:
+            ws = GameWorkspace(base)
+            root = ws.start(Path(temp) / 'planner')
+            first = ws.reader()
+            for _ in range(72):
+                self.assertIn('original', first('read_file', args)['text'])
+            with self.assertRaisesRegex(ValueError, 'tool limit'):
+                first('read_file', args)
+            (root / 'index.html').write_text('<main>planner experiment</main>')
+            second = ws.reader()
+            self.assertEqual(second('list_files', {}), ['index.html'])
+            for _ in range(71):
+                self.assertIn('planner experiment', second('read_file', args)['text'])
+            with self.assertRaisesRegex(ValueError, 'tool limit'):
+                second('list_files', {})
+            for name in ('reconnected planner', 'builder'):
+                fresh = GameWorkspace(base)
+                fresh.start(Path(temp) / name)
+                self.assertIn('original', fresh.reader()('read_file', args)['text'])
+            for _ in range(72):
+                fresh.call('list_files', {})
+            with self.assertRaisesRegex(ValueError, 'tool limit'):
+                fresh.call('list_files', {})
+
     def test_reject_external_protected_edits_and_links(self):
         for name in ('import-credits.json', 'icon.png'):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:

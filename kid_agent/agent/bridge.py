@@ -132,8 +132,16 @@ class Bridge:
                     result = dict(ok=True, value=fn(name, args))
                 except (ValueError, OSError, KeyError, TypeError) as exc:
                     result = dict(ok=False, error=str(exc)[:300])
-                if not cancel.is_set() and not self.dead.is_set():
-                    results.put_nowait((ids, call, result))
+                except Exception:
+                    result = dict(ok=False, error='The game tool could not complete this request.')
+                except BaseException:
+                    result = None  # An interrupted adapter takes the terminal failure path.
+                while not cancel.is_set() and not self.dead.is_set():
+                    try:
+                        results.put((ids, call, result), timeout=.15)
+                        break
+                    except Full:
+                        continue
 
         if self.tools:
             Thread(target=tool_worker, daemon=True, name='kid-role-tools').start()
@@ -191,6 +199,8 @@ class Bridge:
                         while True:
                             ids, call, result = results.get_nowait()
                             if ids == requested and not canceled.is_set():
+                                if result is None:
+                                    raise ConnectionError('Tool worker interrupted.')
                                 send('tool_result', *ids, call=call, **result)
                     except Empty:
                         pass

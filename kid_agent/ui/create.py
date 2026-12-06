@@ -338,18 +338,19 @@ class Create:
         idea_game = self.game if from_choice and self.idea_key and not self.planner_prefs else None
         previous = self.plan_context
         proposal = {}
-        workspace = tools = None
+        workspace = tools = read = None
         if self.game:
             if self.base_files is None:
                 conv.status.set_label('Reload the game files before planning.')
                 return
             workspace = getattr(conv.bridge, 'workspace', None) or GameWorkspace(self.base_files)
             tools = saved_planner_tools()
+            read = workspace.reader()
 
         def tool(name, args):
             if workspace is not None:
                 if name in ('list_files', 'read_file'):
-                    return workspace.call(name, args)
+                    return read(name, args)
                 if name == 'open_playtest':
                     return prototype.open(workspace.inspect())
             if name == 'open_prototype':

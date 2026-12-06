@@ -21,7 +21,9 @@ from .cover import PATH as COVER
 from . import history
 from .files import DIR, IMPORT_CREDITS, fingerprint, materialize, revision_stamp, snapshot, validate
 from .ideas import SLOTS, choose as choose_ideas, from_manifest
-from .metadata import BUILD_BRIEF_LIMIT, CARD_LIMITS, FIRST_COMMIT, PLAN_SUMMARY_LIMITS, card_changes, commit_message, plain
+from .metadata import (
+    BUILD_BRIEF_LIMIT, CARD_LIMITS, FIRST_COMMIT, PLAN_SUMMARY_LIMITS, card_changes, commit_message, plain, single_line,
+)
 
 ID = re.compile(r'[0-9a-f]{32}\Z')
 SNAKE_ID = '4149b89d9bf75defa39b9b8de405998f'
@@ -149,10 +151,7 @@ class Plan:
 
     def __post_init__(self):
         for field, limit in PLAN_SUMMARY_LIMITS.items():
-            value = getattr(self, field)
-            plain(value, limit, field)
-            if value.splitlines() != [value] or any(unicodedata.category(c) in ('Cc', 'Cs') for c in value):
-                raise ValueError(f'Invalid {field}. Use a single line.')
+            single_line(getattr(self, field), limit, field)
         brief = self.build_brief
         if (not isinstance(brief, str) or not brief.strip()
                 or any(unicodedata.category(c) in ('Cc', 'Cs') and c not in '\r\n\t' for c in brief)
@@ -519,7 +518,7 @@ class GameCatalog:
         return sorted(games, key=lambda g: (g.title.casefold(), g.id)), errors
 
     def create(self, title='My new game'):
-        row = {'title': plain(title, 70, 'title'), 'controls': 'Not decided yet.',
+        row = {'title': single_line(title, 70, 'title'), 'controls': 'Not decided yet.',
                'goal': 'Make up a goal.', 'kept': False}
         self._make_root()
         key = uuid4().hex

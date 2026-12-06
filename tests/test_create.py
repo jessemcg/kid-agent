@@ -2,6 +2,8 @@ from dataclasses import replace
 import json
 from pathlib import Path
 from queue import Queue
+import socket
+from threading import Event, Thread
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,7 @@ from kid_agent.agent.bridge import Bridge
 from kid_agent.agent.limits import check_submit, utf16_units
 from kid_agent.agent.policy import ROLES, worker_tools
 from kid_agent.games.catalog import Approval, DirectChange, GameCatalog
+from kid_agent.games.history import card_fields
 from kid_agent.games.files import COUNT, TOTAL, FileBroker, snapshot
 from kid_agent.games.ideas import from_manifest, screen, split_reply
 from kid_agent.games.three import CORE, CREDITS, MODULE, bundled_files
@@ -58,6 +61,84 @@ class Plans(unittest.TestCase):
                     bridge.submit(3, 'c', text + 'x', plan_message=True)
 
 
+class ToolBridge(unittest.TestCase):
+    def test_adapter_failure_does_not_break_next_call_or_stop(self):
+        bridge = Bridge.__new__(Bridge)
+        bridge.role, bridge.model = 'create-planner', 'fixture/model'
+        bridge.run, bridge.token = 'run', 'token'
+        bridge.tools, bridge.docs_tools = ROLES[bridge.role], ()
+        bridge.variant = bridge.desktop = None
+        bridge.dead, bridge.out = Event(), Queue()
+        events, started, release = Queue(), Event(), Event()
+        bridge.event = lambda *args: events.put(args)
+
+        def handler(_, args):
+            if args['first'] == 'bad':
+                raise RuntimeError('private exception detail')
+            if args['first'] == 'slow':
+                started.set()
+                release.wait(5)
+                return 'late result'
+            return 'valid result'
+
+        bridge.tool = handler
+        bridge.tmp = TemporaryDirectory()
+        address = str(Path(bridge.tmp.name) / 'bridge.sock')
+        bridge.listener = socket.socket(socket.AF_UNIX)
+        bridge.listener.bind(address)
+        bridge.listener.listen(1)
+        bridge.listener.settimeout(.2)
+        worker = Thread(target=bridge._run, daemon=True)
+        worker.start()
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.settimeout(5)
+            peer.connect(address)
+            with peer.makefile('rb') as input_stream:
+                receive = lambda: json.loads(input_stream.readline())
+
+                def send(kind, turn=1, request='req', **fields):
+                    peer.sendall(json.dumps(dict(v=1, role=bridge.role, run=bridge.run, token=bridge.token,
+                                                 kind=kind, turn=turn, request=request, **fields)).encode() + b'\n')
+
+                def call(name, first, **ids):
+                    send('tool', name='offer_choices', args={'first': first, 'second': 'another'}, call=name, **ids)
+
+                try:
+                    names = sorted(bridge.tools)
+                    send('ready', 0, '', model=bridge.model, tools=names, all=names, startup='startup')
+                    self.assertEqual(events.get(timeout=5)[0], 'ready')
+                    bridge.submit(1, 'req', 'A game')
+                    self.assertEqual(receive()['kind'], 'submit')
+                    send('busy')
+                    self.assertEqual(events.get(timeout=5)[0], 'busy')
+                    call('a', 'bad')
+                    failure = receive()
+                    self.assertEqual(failure['call'], 'a')
+                    self.assertFalse(failure['ok'])
+                    self.assertNotIn('private exception', failure['error'])
+                    call('b', 'good')
+                    self.assertEqual(receive()['value'], 'valid result')
+                    call('c', 'slow')
+                    self.assertTrue(started.wait(5))
+                    bridge.stop(1, 'req')
+                    self.assertEqual(receive()['kind'], 'stop')
+                    send('aborted')
+                    self.assertEqual(events.get(timeout=5)[:3], ('aborted', 1, 'req'))
+                    bridge.submit(2, 'next', 'Try another idea')
+                    self.assertEqual(receive()['kind'], 'submit')
+                    send('busy', 2, 'next')
+                    self.assertEqual(events.get(timeout=5)[0], 'busy')
+                    call('d', 'good', turn=2, request='next')
+                    release.set()
+                    self.assertEqual(receive()['call'], 'd')  # Cannot deliver the old call after Stop.
+                    send('completed', 2, 'next', text='Done.')
+                    self.assertEqual(events.get(timeout=5)[:3], ('completed', 2, 'next'))
+                finally:
+                    release.set()
+                    bridge.close()
+                    worker.join(3)
+
+
 class IdeasAndApprovals(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -67,6 +148,27 @@ class IdeasAndApprovals(unittest.TestCase):
         self.manifest = self.snake.files.parents[1] / 'project.json'
         self.before = self.manifest.read_bytes()
         self.files = snapshot(self.snake.files)
+
+    def test_preview_card_and_plan_reject_invalid_lines_before_freezing(self):
+        card = {key: getattr(self.snake, key) for key in ('title', 'goal', 'controls')}
+        approval = Approval.bind(self.snake, self.files, 'test/builder', DirectChange('Rename the game'))
+        broker = FileBroker(self.files, card=card)
+        for field in card:
+            for ending in ('\x00', '\t', '\x7f', '\x85', '\u2028', '\u2029', '\udfff'):
+                with self.subTest(field=field, ending=repr(ending)):
+                    with self.assertRaisesRegex(ValueError, f'Invalid {field}'):
+                        broker.call('submit_preview', {field: 'Renamed' + ending})
+                    self.assertIsNone(broker.candidate)
+                    with self.assertRaisesRegex(ValueError, f'Invalid {field}'):
+                        replace(PLAN, **{field: 'Renamed' + ending})
+                    with self.assertRaisesRegex(ValueError, 'history is missing or damaged'):
+                        card_fields(card | {field: 'Renamed' + ending})
+        title = 'L’été des grenouilles 🐸'
+        broker.call('submit_preview', {'title': title})
+        saved = self.catalog.keep(approval, broker.candidate.files, proposed=broker.candidate.card_changes,
+                                  message='Renamed the game')
+        self.assertEqual(saved.title, title)
+        self.assertEqual(dict(self.catalog.versions(saved.id, saved.revision).card)['title'], title)
 
     def test_screening_only_trailing_plain_list(self):
         manual = 'Press Jump and watch one ripple.'

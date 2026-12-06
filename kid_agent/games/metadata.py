@@ -24,6 +24,13 @@ def plain(text, limit, label):
     return text.strip()
 
 
+def single_line(text, limit, field):
+    value = plain(text, limit, field)
+    if text.splitlines() != [text] or any(unicodedata.category(c) in ('Cc', 'Cs') for c in text):
+        raise ValueError(f'Invalid {field}. Use a single line of plain text.')
+    return value
+
+
 def commit_message(value):
     if not isinstance(value, str) or not 1 <= len(value) <= COMMIT_LIMIT or not value.strip() or not value.isprintable():
         raise ValueError('Write a commit message of 1–72 printable characters on one line.')
@@ -64,9 +71,7 @@ def card_changes(fields, original=None):
     changes = {}
     for field, limit in CARD_LIMITS.items():
         if field in fields:
-            value = plain(fields[field], limit, field)
-            if len(value.splitlines()) != 1:
-                raise ValueError(f'Invalid {field}.')
+            value = single_line(fields[field], limit, field)
             if value != original[field]:
                 changes[field] = value
     return changes

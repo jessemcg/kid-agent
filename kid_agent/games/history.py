@@ -13,11 +13,10 @@ import stat
 import subprocess
 import tempfile
 from time import monotonic, time
-from unicodedata import category
 
 from ..paths import atomic, encode, existing_private_dir, games_folder, manifest, rename_path_new, same_entry, sync_dir
 from .files import COUNT, FILE, TOTAL, path_parts, snapshot, validate
-from .metadata import CARD_LIMITS, FIRST_COMMIT, commit_message, plain
+from .metadata import CARD_LIMITS, FIRST_COMMIT, commit_message, single_line
 
 OID = re.compile(r'[0-9a-f]{40}\Z')
 REVISION = re.compile(r'[0-9a-f]{32}\Z')
@@ -122,14 +121,10 @@ def _small(path, limit, *, shared=False):
 def card_fields(row):
     card = {}
     for key, limit in CARD_LIMITS.items():
-        raw = row.get(key)
         try:
-            value = plain(raw, limit, key)
+            card[key] = single_line(row.get(key), limit, key)
         except ValueError as exc:
             raise damaged() from exc
-        if raw.splitlines() != [raw] or any(category(c) in ('Cc', 'Cs') for c in raw):
-            raise damaged()
-        card[key] = value
     return card
 
 

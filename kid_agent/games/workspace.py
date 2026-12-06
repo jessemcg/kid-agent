@@ -23,6 +23,18 @@ class GameWorkspace(FileBroker):
             raise ValueError('Protected game assets were changed outside the game tools.')
         return files
 
+    def reader(self):
+        """A turn-local read budget over this session's current private files."""
+        broker = FileBroker({})
+
+        def read(name, args):
+            if name not in ('list_files', 'read_file'):
+                raise ValueError('Planning cannot edit files.')
+            broker.files = self.inspect()
+            return broker.call(name, args)
+
+        return read
+
     def call(self, name, args):
         before = self.inspect()
         self.files = dict(before)
