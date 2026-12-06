@@ -107,8 +107,16 @@ class Window(Adw.ApplicationWindow):
             bp.add_setter(switch, 'visible', False)
             bp.add_setter(title, 'visible', True)
             bp.add_setter(bar, 'reveal', True)
-        tight.add_setter(self.learn.conversation.tab_row, 'orientation', Gtk.Orientation.VERTICAL)
-        tight.add_setter(self.learn.conversation.reset_button, 'halign', Gtk.Align.END)
+        learn = self.learn.conversation
+        tight.add_setter(learn.tab_row, 'orientation', Gtk.Orientation.VERTICAL)
+        tight.add_setter(learn.reset_button, 'halign', Gtk.Align.END)
+        # Take space from insets, not the reader font or controls. Keep the
+        # three view titles aligned, and let Adwaita restore the ordinary gaps.
+        for page in (learn.box, self.create.conversation.box, self.play.page):
+            tight.add_setter(page, 'margin-top', 8)
+        tight.add_setter(learn.box, 'margin-bottom', 0)
+        tight.add_setter(learn.box, 'spacing', 2)
+        tight.add_setter(learn.tab_row, 'spacing', 0)
         self.connect('notify::current-breakpoint', lambda *_: self._layout(narrow, tight))
         self.add_breakpoint(short)
         self.add_breakpoint(narrow)  # takes precedence when both conditions match

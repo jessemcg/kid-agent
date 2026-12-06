@@ -31,6 +31,8 @@ def success(_body, seq):
 class ImportAcceptance(TestCase):
     setUp = con.ConversationAcceptance.setUp
     open_window = con.ConversationAcceptance.open_window
+    client_size = con.ConversationAcceptance.client_size
+    actionable = con.ConversationAcceptance.actionable
     wait = con.ConversationAcceptance.wait
     fixture = con.ConversationAcceptance.fixture
 
@@ -198,6 +200,7 @@ class ImportAcceptance(TestCase):
             self.assertEqual(len(requests), 2)
         self.unchanged()
 
+    @skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires a desktop without forced window tiling')
     def test_compact_geometry_and_keyboard_focus(self):
         original = con.Window.__init__
         settings = Gtk.Settings.get_default()
@@ -210,10 +213,11 @@ class ImportAcceptance(TestCase):
                 window.set_default_size(*size)
             with patch.object(con.Window, '__init__', configure):
                 self.open_window()
+            self.client_size(*size)
             self.window.stack.set_visible_child_name('create')
             conv = self.window.create.conversation
             conv.entry.set_text(LINK)
-            self.wait(lambda: conv.import_button.get_mapped() and conv.import_button.get_width() > 0)
+            self.actionable(conv.import_button)
             self.assertEqual((self.window.get_width(), self.window.get_height()), size)
             def bounds(widget):
                 ok, rect = widget.compute_bounds(conv.composer)

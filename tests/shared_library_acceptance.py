@@ -77,7 +77,7 @@ def run():
             w.set_title('Kid Agent shared library fixture')
             w.set_default_size(320, 405)
             default = w.catalog
-            default.projects()
+            snake, = default.projects()[0]
             old_default = file_bytes(default.root)
             a_root, b_root = temp / 'Jesse games', temp / 'Kelly games'
             a_root.mkdir()
@@ -101,6 +101,19 @@ def run():
             assert d.dirty and not (a_root / LIBRARY_MARKER).exists()
             close_settings(w)
             assert not (a_root / LIBRARY_MARKER).exists() and w.catalog is default
+
+            step = 'saved project and revision folder selections are refused'
+            link = temp / 'linked revision'
+            link.symlink_to(snake.files)
+            prior = Preferences.load()
+            for folder in (snake.files.parents[1], snake.files.parent, snake.files, link):
+                d = stage(w, folder)
+                wait(lambda: not d.saving)
+                assert 'not a saved game' in d.feedback.get_label(), d.feedback.get_label()
+                assert w.get_visible_dialog() == d.dialog and w.catalog is default
+                assert Preferences.load() == prior and not (config() / 'settings.json').exists()
+                assert file_bytes(default.root) == old_default
+            close_settings(w)
 
             step = 'blocked changes, selection overlap, cancel and initialize'
             d = stage(w, default.root.parent)

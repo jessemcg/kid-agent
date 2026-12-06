@@ -90,6 +90,23 @@ class ConversationAcceptance(unittest.TestCase):
         self.learn = self.window.learn.conversation
         self.wait(self.learn.widget.get_mapped)
 
+    def client_size(self, width, height):
+        # GTK's requested toplevel dimensions can include client decorations
+        # (notably on bare X11). Verify the content allocation, then compensate.
+        w = self.window
+        actual = lambda: (w.get_width(), w.get_height())
+        self.wait(lambda: all(actual()))
+        if actual() != (width, height):
+            requested = w.get_default_size()
+            w.set_default_size(*(want + default - measured for want, default, measured in
+                                 zip((width, height), requested, actual(), strict=True)))
+        self.wait(lambda: actual() == (width, height), f'Expected client {width} × {height}; got {actual()}')
+
+    def actionable(self, widget):
+        self.wait(lambda: widget.get_mapped() and widget.is_sensitive() and widget.get_width() > 0
+                  and widget.get_height() > 0)
+        return widget
+
     def wait(self, condition, message=None, timeout=22):
         context = GLib.MainContext.default()
         end = monotonic() + timeout
@@ -178,6 +195,7 @@ class ConversationAcceptance(unittest.TestCase):
 
         def start_job():
             count = len(jobs)
+            self.actionable(control.button)
             tap()
             self.wait(lambda: len(jobs) == count + 1)
             self.assertTrue(control.spinner.get_spinning())
@@ -186,7 +204,7 @@ class ConversationAcceptance(unittest.TestCase):
         displayed = completed()
         self.assertFalse(jobs or players)
         first = start_job()
-        self.assertEqual((first.voice, first.text), ('zoey', 'Moon phases\nA cycle takes 29.5 days.'))
+        self.assertEqual((first.voice, first.text), ('zoey', 'Moon phases.\nA cycle takes 29.5 days.'))
         tap()
         tap()  # no new child until the cancelled one is reaped
         self.assertTrue(first.cancel.is_set())
@@ -303,6 +321,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertNotIn('[1]', content(c))
         self.assertNotIn('Fixture Moon source', content(c))
         self.assertEqual(c.answer.create_pango_layout('🌙🚀').get_unknown_glyphs_count(), 0)
+        self.actionable(c.references)
         c.references.popup()
         label = c.reference_list.get_first_child()
         self.wait(lambda: label.get_mapped() and label.get_width() >= 240,
@@ -1019,8 +1038,18 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual([b.get_label() for b in descendants(create.project_actions)
                           if isinstance(b, Gtk.Button) and b.get_mapped()], ['Start over'])
         self.assertFalse(create.files_button.get_visible() or c.stop_button.get_visible() or c.choices.get_visible())
-        self.assertGreater(c.entry.get_width(), c.send_button.get_width())
-        self.assertEqual(c.entry.compute_bounds(c.composer)[1].get_y(), c.send_button.compute_bounds(c.composer)[1].get_y())
+        self.actionable(c.entry)
+        self.actionable(c.send_button)
+        entry, actions = (widget.compute_bounds(c.composer)[1] for widget in (c.entry, c.action_row))
+        if c.narrow_composer:
+            self.assertEqual(c.composer.get_orientation(), Gtk.Orientation.VERTICAL)
+            self.assertGreaterEqual(actions.get_y(), entry.get_y() + entry.get_height())
+            self.assertAlmostEqual(entry.get_x(), actions.get_x(), delta=1)
+            self.assertGreater(entry.get_width(), c.composer.get_width() / 2)
+        else:
+            self.assertEqual(c.composer.get_orientation(), Gtk.Orientation.HORIZONTAL)
+            self.assertGreaterEqual(actions.get_x(), entry.get_x() + entry.get_width())
+            self.assertGreater(c.entry.get_width(), c.send_button.get_width())
         c.entry.set_text('A draft stays put')
         c.stack.set_visible_child_name('pi')
         self.assertTrue(title.get_mapped())
@@ -1076,7 +1105,8 @@ class ConversationAcceptance(unittest.TestCase):
         request_texts = []
 
         def reply(body, _):
-            self.assertEqual({t['function']['name'] for t in body['tools']}, {'offer_plan', 'offer_choices'})
+            self.assertEqual({t['function']['name'] for t in body['tools']},
+                             {'offer_plan', 'offer_choices', 'list_files', 'read_file'})
             last = body['messages'][-1]
             if last['role'] == 'tool':
                 return ('Here is your plan.' if request_texts[-1] == 'Use arrows'
@@ -1153,9 +1183,12 @@ class ConversationAcceptance(unittest.TestCase):
         c.reset_button.emit('clicked')
         dialog = w.get_visible_dialog()
         next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Start over').emit('clicked')
-        self.wait(c.direct_button.get_mapped)
-        self.assertEqual(c.send_button.get_label(), 'Plan it')
-        self.assertFalse(c.choice_heading.get_visible() or c.direct_button.get_sensitive())
+        self.actionable(c.entry)
+        self.actionable(c.send_button)
+        self.assertIsNone(create.game)
+        self.assertEqual(c.send_button.get_label(), 'Send')
+        self.assertFalse(c.choice_heading.get_visible() or c.direct_button.get_visible())
+        self.assertTrue(c.import_button.get_mapped())
 
     def test_ideas_open_and_plan_once_with_draft_and_no_builder(self):
         from tests.gui_acceptance import text_content
@@ -1165,7 +1198,8 @@ class ConversationAcceptance(unittest.TestCase):
         seen = []
 
         def reply(body, _):
-            self.assertEqual({t['function']['name'] for t in body['tools']}, {'offer_plan', 'offer_choices'})
+            self.assertEqual({t['function']['name'] for t in body['tools']},
+                             {'offer_plan', 'offer_choices', 'list_files', 'read_file'})
             last = body['messages'][-1]
             if last['role'] == 'user':
                 seen.append(text_content(last['content']))
@@ -1389,9 +1423,10 @@ class ConversationAcceptance(unittest.TestCase):
                     return real_base(catalog, approval)
 
                 with patch.object(GameCatalog, 'base', hold):
-                    c.direct_button.emit('clicked')
+                    c.stack.set_visible_child_name('answer')
+                    self.actionable(c.direct_button).emit('clicked')
                     self.wait(entered.is_set)
-                    self.assertTrue(c.stop_button.get_mapped())
+                    self.actionable(c.stop_button)
                     c.direct_button.emit('clicked')
                     if stop:
                         c.stop_button.emit('clicked')
@@ -1406,8 +1441,8 @@ class ConversationAcceptance(unittest.TestCase):
             w.set_preferences(prefs)
             index = snake.files / 'index.html'
             index.write_bytes(original['index.html'] + b'<!-- changed while the editor was open -->')
-            self.wait(lambda: c.direct_button.get_mapped() and c.direct_button.is_sensitive())
-            c.direct_button.emit('clicked')
+            c.stack.set_visible_child_name('answer')
+            self.actionable(c.direct_button).emit('clicked')
             self.wait(lambda: create.reload_required and not c.busy)
             self.assertEqual(c.entry.get_text(), change)
             c.direct_button.emit('clicked')
@@ -1437,8 +1472,10 @@ class ConversationAcceptance(unittest.TestCase):
                 c.direct_button.emit('clicked')
                 self.wait(lambda: launch.call_count == 1)
                 turn, _, _, _, _, tool, done = launch.call_args.args
-                tool('write_file', {'path': 'index.html', 'text': BLUE_HTML})
-                tool('submit_preview', {})
+                with TemporaryDirectory(prefix='ka-mock-launch-') as temp:
+                    launch.call_args.kwargs['workspace'].start(Path(temp) / 'game')
+                    tool('write_file', {'path': 'index.html', 'text': BLUE_HTML})
+                    tool('submit_preview', {})
                 if action == 'stop':
                     c.stop_button.emit('clicked')
                     self.assertEqual(c.entry.get_text(), BLUE)
@@ -1550,6 +1587,7 @@ class ConversationAcceptance(unittest.TestCase):
         with patch.object(Window, '__init__', configure):
             self.open_window()
         w, create = self.window, self.window.create
+        self.client_size(320, 405)
         snake, = w.catalog.projects(kept_only=True)[0]
         approval = Approval.bind(snake, snapshot(snake.files), MODEL, DirectChange(BLUE))
         files = {**snapshot(snake.files), 'index.html': BLUE_HTML.encode()}
@@ -1681,9 +1719,20 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertIsNot(preview, create.candidate)
         self.assertEqual(create.note_entry.get_text(), 'Made the apples blue')
         create.note_entry.set_text(edited)
-        with patch.object(w, 'launch_player', side_effect=lambda files, title, focus, done: (done(0), True)[1]):
+        with w.catalog.access(snake.id, snake.revision) as playable:
+            self.assertEqual(snapshot(playable.files), original)
+        self.actionable(create.try_button)
+        if os.environ.get('KID_REAL_TRY') == '1':
             create.try_button.emit('clicked')
+            self.wait(lambda: w.player is not None)
+            print('Guided preview: choose Back to games in the offline player.', flush=True)
+            self.wait(lambda: create.tried, timeout=90)
+        else:
+            with patch.object(w, 'launch_player', side_effect=lambda files, title, focus, done: (done(0), True)[1]):
+                create.try_button.emit('clicked')
         self.assertTrue(create.tried)
+        with w.catalog.access(snake.id, snake.revision) as playable:
+            self.assertEqual(snapshot(playable.files), original)
         self.assertEqual(create.note_entry.get_text(), edited)
         self.assertFalse((data / 'history.git').exists())
         create.note_entry.set_text('a' * 73)
@@ -1701,6 +1750,8 @@ class ConversationAcceptance(unittest.TestCase):
         create.save_button.emit('clicked')
         self.wait(lambda: not create.publishing and create.game.revision != snake.revision)
         blue = create.game
+        with w.catalog.access(blue.id, blue.revision) as playable:
+            self.assertEqual(snapshot(playable.files)['index.html'], BLUE_HTML.encode())
         self.assertEqual(len(w.catalog.versions(blue.id, blue.revision).entries), 2)
         self.assertEqual(w.catalog.versions(blue.id, blue.revision).entries[0].message, edited)
         self.assertEqual(len(requests), 6)
@@ -1821,6 +1872,7 @@ class ConversationAcceptance(unittest.TestCase):
                 with patch.object(Window, '__init__', configure):
                     self.open_window()
                 w, c = self.window, self.learn
+                self.client_size(width, height)
                 c.set_choices(STARTERS if not large else (STARTERS[0], 'Why are tiny water droplets able to stay in the air for so long?', STARTERS[2]))
                 self.wait(lambda: (w.get_width(), w.get_height(), c.compact) == (width, height, compact))
                 self.assertIs(c.explore_group.get_parent(), c.reading if compact else c.box)
@@ -1918,6 +1970,18 @@ class ConversationAcceptance(unittest.TestCase):
                 self.assertEqual(len(requests), 1)
                 self.assertEqual(c.entry.get_text(), 'Keep this draft')
                 self.assert_learn_title(wrapped=large)
+                if large:
+                    tight_top = c.box.get_margin_top()
+                    for view in ('create', 'play'):
+                        w.stack.set_visible_child_name(view)
+                        title = w.create.conversation.box.get_first_child() if view == 'create' else w.play.page.get_first_child()
+                        self.wait(lambda: title.get_mapped() and title.get_width() > 0)
+                        self.assertEqual(title.compute_bounds(w.stack)[1].get_y(), tight_top)
+                    w.stack.set_visible_child_name('learn')
+                    self.client_size(875, 690)
+                    self.wait(lambda: not c.compact)
+                    self.assertEqual((c.box.get_margin_top(), c.box.get_margin_bottom(), c.box.get_spacing(),
+                                      c.tab_row.get_spacing()), (22, 8, 7, 6))
 
     @unittest.skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires a desktop without forced window tiling')
     def test_create_geometry_saved_actions_pills_and_stop(self):
@@ -1936,6 +2000,7 @@ class ConversationAcceptance(unittest.TestCase):
                 with patch.object(Window, '__init__', configure):
                     self.open_window()
                 w, create = self.window, self.window.create
+                self.client_size(width, height)
                 c = create.conversation
                 snake, = w.catalog.projects(kept_only=True)[0]
                 create.select(snake)

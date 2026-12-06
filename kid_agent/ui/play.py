@@ -7,7 +7,7 @@ from .common import background, button, clear, flow_add, section, text, vbox, vi
 class Play:
     def __init__(self, window):
         self.window = window
-        page = vbox(18)
+        page = self.page = vbox(18)
         page.append(view_title('play'))
         self.status = vbox(6)
         self.cards = vbox(13)

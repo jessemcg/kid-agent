@@ -370,10 +370,10 @@ class Conversation:
         self.terminal_area.set_margin_top(outside if self.compact else 0)
 
     def set_compact(self, compact):
-        if compact == self.compact:
-            return
-        self.compact = compact
+        was_compact, self.compact = self.compact, compact
         self._space_composer()
+        if compact == was_compact:
+            return
         group = self.composer_group
         focus = self.window.get_focus()
         restore = focus and focus.is_ancestor(group)
