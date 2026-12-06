@@ -272,6 +272,22 @@ def _file_lock(folder, name, *, wait=False, shared=False):
         os.close(parent)
 
 
+@contextmanager
+def _scratch(root, prefix):
+    path = Path(tempfile.mkdtemp(dir=root, prefix=prefix))
+    fd = os.open(path, DIR)
+    owned = None
+    try:
+        owned = os.fstat(fd)
+        yield path
+    finally:
+        try:
+            if same_entry(path, owned):
+                shutil.rmtree(path, ignore_errors=True)
+        finally:
+            os.close(fd)
+
+
 @dataclass(frozen=True)
 class ImportDestination:
     root: Path
@@ -310,6 +326,14 @@ class GameCatalog:
         # an incomplete project must not prevent selecting the whole folder.
         if LIBRARY_MARKER in entries:
             return LibraryChoice(root, inode, library_marker(root))
+        try:
+            cls._check_legacy(root, entries)
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            raise LibraryError(WAITING) from exc
+        return LibraryChoice(root, inode, setup='legacy')
+
+    @classmethod
+    def _check_legacy(cls, root, entries):
         keys, _ = library_entries(root)
         if SNAKE_MARKER in entries and manifest(root / SNAKE_MARKER, 512) != {'schema': 1, 'id': SNAKE_ID}:
             raise ValueError(f'Invalid Snake initialization marker: {root}')
@@ -335,14 +359,13 @@ class GameCatalog:
                 if child.name.startswith(('.history-', '.new-revision-', '.write-')):
                     raise ValueError(f'Finish the pending game operation before sharing: {path}')
             if {child.name for child in revisions.iterdir()} != m['revisions'].keys():
-                raise ValueError(f'Incomplete retained revisions: {path}')
+                raise LibraryError(f'{WAITING}\nIncomplete retained revisions: {path}')
             for rev, row in m['revisions'].items():
                 history.card_fields(row)
                 snapshot(revisions / rev)
             if os.path.lexists(path / history.JOURNAL):
                 raise ValueError(f'Finish the pending history operation before sharing: {path}')
             catalog._history(path, m, recover=False, complete=True)
-        return LibraryChoice(root, inode, setup='legacy')
 
     def check_root(self):
         if not self.shared:
@@ -618,9 +641,7 @@ class GameCatalog:
 
     def _publish(self, key, row, files, provenance, notice=None):
         rev = uuid4().hex
-        tmp = Path(tempfile.mkdtemp(dir=self.root, prefix='.new-'))
-        owned = tmp.lstat()
-        try:
+        with _scratch(self.root, '.new-') as tmp:
             revisions = private_dir(tmp / 'revisions')
             materialize(revisions / rev, files)
             sync_dir(revisions)
@@ -633,9 +654,6 @@ class GameCatalog:
                 self.check_root()
             rename_path_new(tmp, self.root / key)
             sync_dir(self.root)
-        finally:
-            if same_entry(tmp, owned):
-                shutil.rmtree(tmp, ignore_errors=True)
         return self.read(key)[0]
 
     @contextmanager
@@ -771,8 +789,8 @@ class GameCatalog:
         written, owned = None, {}
         try:
             if staged:
-                with tempfile.TemporaryDirectory(dir=root, prefix='.new-revision-') as scratch:
-                    detached = Path(scratch) / history.REPO
+                with _scratch(root, '.new-revision-') as scratch:
+                    detached = scratch / history.REPO
                     repo, commits, refs = history.stage_import(root, detached, m, snake=m['id'] == SNAKE_ID,
                                                                overrides=legacy_files)
                     stage_stat = detached.lstat()
@@ -787,8 +805,8 @@ class GameCatalog:
             # Journal before the pin, so even interruption during pinning is recoverable.
             written = history.journal(root, old, rev, before, after, number, refs, staged)
             history.pin(repo, refs, before, after, number)
-            with tempfile.TemporaryDirectory(dir=root, prefix='.new-revision-') as scratch:
-                detached = Path(scratch) / rev
+            with _scratch(root, '.new-revision-') as scratch:
+                detached = scratch / rev
                 materialize(detached, files)
                 copy_stat = detached.lstat()
                 rename_path_new(detached, revisions / rev)
@@ -798,6 +816,8 @@ class GameCatalog:
                 raise history.damaged()
             check()
             if staged:
+                # Settle both directory collisions before Play selects the new revision.
+                # The journal can roll back a verified repository in either location.
                 final = root / history.REPO
                 rename_path_new(stage, final)
                 owned[final] = owned.pop(stage)

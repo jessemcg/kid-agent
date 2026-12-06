@@ -240,6 +240,18 @@ class SharedLibraryTests(LibraryFixture, unittest.TestCase):
             choice.open()
         self.assertFalse((self.root / LIBRARY_MARKER).exists())
 
+    def test_partial_legacy_without_library_identity_waits_for_sync(self):
+        draft = self.games.create()
+        self.games._complete_seed()
+        raw = (self.root / SNAKE_MARKER).read_bytes()
+        draft.files.parent.rename(self.home / 'delayed-revisions')
+        with self.assertRaisesRegex(LibraryError, 'Waiting for sync'):
+            GameCatalog.inspect(self.root)
+        self.assertFalse((self.root / LIBRARY_MARKER).exists())
+        self.assertEqual((self.root / SNAKE_MARKER).read_bytes(), raw)
+        (self.home / 'delayed-revisions').rename(draft.files.parent)
+        self.assertEqual(GameCatalog.inspect(self.root).setup, 'legacy')
+
     def test_initializer_never_replaces_a_late_identity(self):
         self.root.mkdir()
         choice = GameCatalog.inspect(self.root)

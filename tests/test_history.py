@@ -213,11 +213,20 @@ class GitHistory(unittest.TestCase):
                 else:
                     materialize(dest, contents)  # Even identical bytes do not prove ownership.
                 occupant.update(path=dest, inode=dest.stat().st_ino)
-                real(source, dest)
+                try:
+                    real(source, dest)
+                finally:
+                    if contents is not None:
+                        source.parent.rename(self.root / 'moved staging')
+                        source.parent.mkdir(mode=0o700)
+                        (source.parent / 'unrelated').write_text('keep this')
+                        occupant['scratch'] = source.parent
 
             with patch.object(catalog, 'rename_path_new', side_effect=collide), self.assertRaises(FileExistsError):
                 self.keep(first, SECOND, 'Still blue')
             self.assertEqual(occupant['path'].stat().st_ino, occupant['inode'])
+            if 'scratch' in occupant:
+                self.assertEqual((occupant['scratch'] / 'unrelated').read_text(), 'keep this')
             self.assertEqual(self.manifest.read_bytes(), original)
             self.assertEqual(snapshot(self.catalog.read(first.id)[0].files), FIRST)
             self.assertEqual(self.git('rev-parse', 'main'), old_tip)
