@@ -290,6 +290,50 @@ class SourceTests(unittest.TestCase):
 
 
 class OverlayAndPublication(unittest.TestCase):
+    def test_player_target_evidence_and_submission_reuse_the_exact_assembly(self):
+        fixture = Fixture()
+        fixture.unavailable = 'NOTICE'
+        job = build(fixture)
+        token = job.call('open_playtest', {})
+        credits = job.playtest.files[IMPORT_CREDITS]
+        count = len(fixture.calls)
+        self.assertEqual(sum(path.endswith('/NOTICE') for _, path in fixture.calls), 1)
+        with patch.object(job.source, 'credits', side_effect=AssertionError('credits were rebuilt')):
+            for _ in range(3):
+                self.assertEqual(job.call('_import_target', {}), token)
+            self.assertTrue(job.call('_import_evidence', {k: token[k] for k in ('pid', 'fingerprint')}))
+            job.call('submit_preview', CARD | REPORT)
+        self.assertEqual(len(fixture.calls), count)
+        self.assertTrue(job.preview.observed)
+        self.assertEqual(job.preview.credits.data(), credits)
+        self.assertEqual(job.preview.candidate.files[IMPORT_CREDITS], credits)
+        self.assertEqual(dict(job.preview.candidate.files), job.playtest.files)
+
+    def test_edits_invalidate_player_and_optional_misses_are_not_retried(self):
+        fixture = Fixture()
+        fixture.unavailable = 'NOTICE'
+        job = build(fixture)
+        token = job.call('open_playtest', {})
+        proof = {k: token[k] for k in ('pid', 'fingerprint')}
+        job.call('_import_evidence', proof)
+        edit = dict(path='garden.js', old_text='score++', new_text='score += 2')
+        job.call('replace_text', edit)
+        with self.assertRaisesRegex(ValueError, 'files changed'):
+            job.call('_import_evidence', proof)
+        # Even returning to identical bytes does not revive an invalidated observation.
+        job.call('replace_text', edit | dict(old_text=edit['new_text'], new_text=edit['old_text']))
+        job.call('submit_preview', CARD | REPORT)
+        self.assertFalse(job.preview.observed)
+        self.assertEqual(job.preview.test_result, MANUAL)
+        self.assertEqual(sum(path.endswith('/NOTICE') for _, path in fixture.calls), 1)
+        # A separate import can fetch the notice again.
+        second = build(fixture)
+        second.call('open_playtest', {})
+        self.assertEqual(sum(path.endswith('/NOTICE') for _, path in fixture.calls), 2)
+        second.source.close()
+        with self.assertRaisesRegex(ValueError, 'import has ended'):
+            second.call('_import_target', {})
+
     def test_cover_required_result_bound_and_replace_limits(self):
         job = ImportBuild(parse_link(LINK), Disposable(), make_source=Fixture().source)
         job.call('stage_source_files', {'files': BATCH})

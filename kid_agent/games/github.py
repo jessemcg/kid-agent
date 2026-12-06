@@ -256,6 +256,7 @@ class GitHubSource:
         self.seconds = 90.
         self.commit = self.entries = self.license = self.failure = None
         self.cache = {}
+        self.unavailable_notices = set()
         self.selection = {}
         self.release_originals = {}
         self.release_notices = {}
@@ -391,9 +392,13 @@ class GitHubSource:
         for name in sorted(names)[:24]:
             try:
                 entry = self._entry(name)
-                if entry.size > remaining:
+                if entry.size > remaining or name in self.unavailable_notices:
                     continue
                 text = self._text(entry, optional=True)
+            except SourceUnavailable:
+                self.check()
+                self.unavailable_notices.add(name)  # This pinned import will not retry optional misses.
+                continue
             except ValueError:
                 self.check()  # Never ignore cancellation, transport or integrity failures.
                 continue  # Unsafe, non-text or over budget: the pinned source link remains.

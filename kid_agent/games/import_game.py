@@ -1,4 +1,5 @@
 """One import-only builder overlay, independently canceled by the controller."""
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -26,6 +27,16 @@ class ImportedPreview:
     observed: bool
 
 
+@dataclass(frozen=True)
+class Assembly:
+    files: Mapping[str, bytes]
+    credits: Credits
+    digest: str
+
+    def matches(self, staged):
+        return len(self.files) == len(staged) + 1 and all(self.files.get(name) == raw for name, raw in staged.items())
+
+
 class ImportBuild:
     def __init__(self, link, playtest, *, make_source=GitHubSource):
         self.source = make_source(link)
@@ -34,7 +45,7 @@ class ImportBuild:
         self.cover_ready = False
         self.preview = self.declined = self.last_error = None
         self.calls = 0
-        self.tested = self.target = None
+        self.tested = self.target = self.assembly = self.playing = None
         self.failed_tests = set()
 
     def close(self):
@@ -43,12 +54,18 @@ class ImportBuild:
 
     def _assembly(self):
         files = self.overlay.files
-        credits = self.source.credits(files)
-        if not self.cover_ready or COVER not in files:
-            raise ValueError('Draw a new cover with set_cover before testing or submitting.')
-        files = {**files, IMPORT_CREDITS: credits.data()}
-        validate(files)
-        return files, credits
+        if self.assembly is None or not self.assembly.matches(files):
+            if not self.cover_ready or COVER not in files:
+                raise ValueError('Draw a new cover with set_cover before testing or submitting.')
+            credits = self.source.credits(files)
+            assembled = {**files, IMPORT_CREDITS: credits.data()}
+            validate(assembled)
+            self.source.check()
+            self.assembly = Assembly(MappingProxyType(assembled), credits, fingerprint(assembled))
+        return self.assembly
+
+    def _edited(self):
+        self.assembly = self.tested = None
 
     def call(self, name, args):
         try:
@@ -73,7 +90,7 @@ class ImportBuild:
             target = self._target()
             if args['pid'] != target['pid'] or args['fingerprint'] != target['fingerprint']:
                 raise ValueError('That playtest ended. Reopen the staged game.')
-            self.tested = target['fingerprint']
+            self.tested = self.playing
             return True
         self.calls += 1
         if self.calls > 72:
@@ -84,31 +101,34 @@ class ImportBuild:
             return self.source.read(args['path'], args.get('offset', 0))
         if name == 'stage_web_release':
             self.overlay.files = self.source.stage_release(self.overlay.files, args['path'])
+            self._edited()
             return sorted(self.overlay.files)
         if name == 'stage_source_files':
             self.overlay.files = self.source.stage(self.overlay.files, args['files'])
+            self._edited()
             return sorted(self.overlay.files)
         if name == 'open_playtest':
             self._check_player()
-            files, _ = self._assembly()
-            self.tested = self.target = None
-            self.target = {**self.playtest.open(files), 'fingerprint': fingerprint(files)}
-            return self.target
+            assembled = self._assembly()
+            self.tested = self.target = self.playing = None
+            self.target = {**self.playtest.open(assembled.files), 'fingerprint': assembled.digest}
+            self.source.check()
+            self.playing = assembled
+            return dict(self.target)
         if name == 'submit_preview':
             card = {field: child_line(args[field], limit, field) for field, limit in CARD_LIMITS.items()}
             result = child_line(args['test_result'], 240, 'test result')
             status = args['test_status']
             if status not in ('observed', 'manual'):
                 raise ValueError('Repair a known broken game or decline the import.')
-            files, credits = self._assembly()
+            assembled = self._assembly()
             self._check_player()
-            digest = fingerprint(files)
-            if digest in self.failed_tests:
+            if assembled.digest in self.failed_tests:
                 raise ValueError('The player failed on these files. Repair them or decline the import.')
-            observed = status == 'observed' and self.tested == digest
+            observed = status == 'observed' and self.tested is assembled
             self.source.check()
-            self.preview = ImportedPreview(Candidate(MappingProxyType(files), MappingProxyType(card)),
-                                           credits, result if observed else MANUAL, observed)
+            self.preview = ImportedPreview(Candidate(assembled.files, MappingProxyType(card)),
+                                           assembled.credits, result if observed else MANUAL, observed)
             self.playtest.close()
             return 'Import ready for the child’s Try. End the turn now.'
         # Arbitrary new text is allowed, but original attribution survives and
@@ -116,6 +136,8 @@ class ImportBuild:
         result = self.overlay.call(name, args)
         if name == 'set_cover':
             self.cover_ready = True
+        if name in ('set_cover', 'write_file', 'replace_text', 'delete_file'):
+            self._edited()
         return result
 
     def _check_player(self):
@@ -126,6 +148,6 @@ class ImportBuild:
         target = self.target
         if not target or not self.playtest.alive(target['pid']):
             raise ValueError('No active import playtest. Open it first, or use manual Try.')
-        if fingerprint({**self.overlay.files, IMPORT_CREDITS: self.source.credits(self.overlay.files).data()}) != target['fingerprint']:
+        if not self.playing or self.playing is not self.assembly or not self.playing.matches(self.overlay.files):
             raise ValueError('The files changed. Reopen the playtest after edits.')
         return dict(target)
