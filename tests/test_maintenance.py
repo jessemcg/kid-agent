@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import mock_open, patch
 
+from kid_agent import paths
 from kid_agent.maintenance import cli, gui_update
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -145,6 +146,118 @@ ln -s /usr/bin/python3 "$UV_PROJECT_ENVIRONMENT/bin/python"
         self.git('branch', '--force', 'main', revision)
         with self.assertRaisesRegex(ValueError, 'not a fast-forward'):
             self.install.update('update')
+        self.assertEqual(self.launch(), 'release one')
+
+    def exercise_receipt_failure(self, *, changed_lock, replaced):
+        self.install.initial()
+        old = self.install.load()
+        original = self.install.receipt.read_bytes()
+        runtime = self.install.runtimes / old['releases'][self.first]['lock']
+        inode = runtime.stat().st_ino
+        self.version('release two', 'new lock' if changed_lock else None)
+        second = self.commit('source update')
+        if replaced:
+            real = paths.sync_dir
+
+            def sync(path):
+                if path == self.install.root:
+                    self.assertEqual(self.install.load()['current'], second)
+                    raise OSError('directory sync failed after replace')
+                real(path)
+
+            # A persistent failure is reported; no selected artifact is deleted.
+            with patch.object(paths, 'sync_dir', side_effect=sync), patch.object(cli, 'sync_dir', side_effect=sync):
+                with self.assertRaisesRegex(ValueError, 'selected, but syncing it failed'):
+                    self.install.update('update')
+            self.assertEqual(self.launch(), 'release two')
+            self.assertTrue((self.install.releases / second).is_dir())
+            self.assertEqual(self.install.update('update'), 'Already up to date.')
+        else:
+            real = os.replace
+
+            def replace(src, dest):
+                if dest == self.install.receipt:
+                    raise OSError('receipt replace failed')
+                real(src, dest)
+
+            with patch.object(os, 'replace', side_effect=replace), self.assertRaisesRegex(OSError, 'receipt replace failed'):
+                self.install.update('update')
+            self.assertEqual(self.install.receipt.read_bytes(), original)
+            self.assertEqual(self.launch(), 'release one')
+            self.assertEqual(list(self.install.releases.iterdir()), [self.install.releases / self.first])
+            self.assertEqual(list(self.install.runtimes.iterdir()), [runtime])
+            self.assertIn(second[:10], self.install.update('update'))
+            self.assertEqual(self.launch(), 'release two')
+        self.assertEqual(runtime.stat().st_ino, inode)
+        self.assertEqual(len(list(self.install.runtimes.iterdir())), 2 if changed_lock else 1)
+        self.install.update('rollback')
+        self.assertEqual(self.launch(), 'release one')
+        self.uninstall_with_enter()
+        self.assertFalse(self.install.receipt.exists())
+        for path, raw in self.sensitive.items():
+            self.assertEqual(path.read_bytes(), raw)
+
+    def test_receipt_failure_before_replace_with_reused_runtime(self):
+        self.exercise_receipt_failure(changed_lock=False, replaced=False)
+
+    def test_receipt_failure_before_replace_with_new_runtime(self):
+        self.exercise_receipt_failure(changed_lock=True, replaced=False)
+
+    def test_receipt_failure_after_replace_with_reused_runtime(self):
+        self.exercise_receipt_failure(changed_lock=False, replaced=True)
+
+    def test_receipt_failure_after_replace_with_new_runtime(self):
+        self.exercise_receipt_failure(changed_lock=True, replaced=True)
+
+    def test_transient_receipt_sync_failure_finishes_selected_update(self):
+        self.install.initial()
+        self.version('release two', 'new lock')
+        self.commit('source update')
+        real = paths.sync_dir
+        failures = []
+
+        def sync(path):
+            if path == self.install.root and not failures:
+                failures.append(path)
+                raise OSError('transient receipt directory sync error')
+            real(path)
+
+        with patch.object(paths, 'sync_dir', side_effect=sync):
+            self.assertIn('Updated to', self.install.update('update'))
+        self.assertEqual(failures, [self.install.root])
+        self.assertEqual(self.launch(), 'release two')
+        self.uninstall_with_enter()
+
+    def test_ambiguous_receipt_leaves_all_staging_alone(self):
+        self.install.initial()
+        self.version('release two', 'new lock')
+        second = self.commit('source update')
+
+        def ambiguous(_):
+            self.install.receipt.write_bytes(b'unreadable receipt')
+            raise KeyboardInterrupt
+
+        with patch.object(self.install, '_write_receipt', side_effect=ambiguous), self.assertRaisesRegex(ValueError, 'verify the install receipt'):
+            self.install.update('update')
+        self.assertTrue((self.install.releases / second).is_dir())
+        self.assertEqual(len(list(self.install.runtimes.iterdir())), 2)
+
+    def test_replaced_release_leaves_all_staging_alone(self):
+        self.install.initial()
+        self.version('release two', 'new lock')
+        second = self.commit('source update')
+        target = self.install.releases / second
+
+        def ambiguous(_):
+            target.rename(self.root / 'moved release')
+            target.mkdir()
+            (target / 'unowned').write_text('leave me')
+            raise OSError('receipt write failed')
+
+        with patch.object(self.install, '_write_receipt', side_effect=ambiguous), self.assertRaisesRegex(ValueError, 'verify ownership'):
+            self.install.update('update')
+        self.assertEqual((target / 'unowned').read_text(), 'leave me')
+        self.assertEqual(len(list(self.install.runtimes.iterdir())), 2)
         self.assertEqual(self.launch(), 'release one')
 
     def test_archive_limit_does_not_replace_selected_release_or_touch_private_data(self):

@@ -225,9 +225,16 @@ published, close Kid Agent, run `~/.local/bin/kid-agent-update --uninstall` with
 its original XDG paths, then run the new bootstrap above. That route preserves
 settings and games while switching to the new driver's 96 MiB archive limit.
 Do not manually replace the installed driver or delete settings or games.
-An uncatchable interruption can leave inactive staging content;
-the dispatcher still launches the selected release and maintenance refuses to
-adopt unknown directories. Do not delete their parent directories as a repair.
+
+The standalone dispatcher uses the original, receipt-bound maintenance driver.
+For a healthy installation made before the failed-update cleanup fix, use the
+same normal uninstall/reinstall route to get the fixed driver; an ordinary
+update does not replace it. The fixed driver removes verified new staging if a
+reported error or catchable interruption leaves the old receipt selected. If
+the new receipt was already selected, it keeps that release and retries the
+receipt directory sync. This is not power-loss recovery: unknown staging or an
+ambiguous receipt is left alone. Do not delete installation parent directories
+as a repair.
 
 ## Model setup and online features
 

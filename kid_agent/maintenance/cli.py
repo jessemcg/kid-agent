@@ -1,6 +1,6 @@
 """Standalone installation and release switching; no application data access."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import os
@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 from time import monotonic
 
-from ..paths import APP_ID, atomic, encode, manifest, private_dir, sync_dir, xdg
+from ..paths import APP_ID, atomic, encode, existing_private_dir, manifest, private_dir, rename_path_new, same_entry, sync_dir, xdg
 
 ORIGIN = 'https://github.com/jessemcg/kid-agent.git'
 BRANCH = 'refs/heads/main'
@@ -126,6 +126,36 @@ def tree_digest(root, *, links=False):
             d.update(b'F\0' + str(p.relative_to(root)).encode() + b'\0' + str(mode & 0o777).encode()
                      + b'\0' + value.encode() + b'\0')
     return d.hexdigest()
+
+
+class Staging(ExitStack):
+    """Track only directories created by this attempt, across an exclusive rename."""
+
+    def __init__(self):
+        super().__init__()
+        self.entries = []
+
+    def remember(self, path, *destinations):
+        # Hold the inode open until settlement so a replacement cannot recycle it.
+        fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        self.callback(os.close, fd)
+        self.entries.append((os.fstat(fd), (path, *destinations)))
+
+    def discard(self, receipt):
+        selected = set(receipt['releases']) | {r['lock'] for r in receipt['releases'].values()}
+        removable = []
+        for identity, paths in self.entries:
+            owned = [p for p in paths if same_entry(p, identity)]
+            if not owned and not any(os.path.lexists(p) for p in paths):
+                continue
+            if len(owned) != 1 or owned[0].name in selected:
+                raise ValueError('Could not verify ownership of update staging. No staged files were removed.')
+            removable.append((existing_private_dir(owned[0]), identity))
+        for path, identity in removable:
+            if not same_entry(path, identity):
+                raise ValueError('Update staging changed during cleanup.')
+            shutil.rmtree(path)
+            sync_dir(path.parent)
 
 
 class Install:
@@ -238,7 +268,7 @@ class Install:
     def check(self, source, runtime):
         cmd(str(runtime / 'bin/python'), '-m', 'kid_agent', '--check', cwd=source, timeout=45)
 
-    def stage(self, rev, m):
+    def stage(self, rev, m, staging):
         private_dir(self.releases)
         private_dir(self.runtimes)
         if rev in m['releases']:
@@ -248,42 +278,33 @@ class Install:
         if target.exists() or target.is_symlink():
             raise ValueError('An unowned release directory exists; did not overwrite it.')
         tmp = Path(tempfile.mkdtemp(prefix='.stage-', dir=self.releases))
-        new_runtime = created_release = None
-        try:
-            with tempfile.TemporaryFile(dir=self.root) as packed:
-                spool_archive(self.cache, rev, packed)
-                extract_archive(packed, tmp)
-            lock = file_digest(tmp / 'uv.lock')
-            runtime = self.runtimes / lock
-            if not any(r['lock'] == lock for r in m['releases'].values()):
-                if runtime.exists() or runtime.is_symlink():
-                    raise ValueError('An unowned runtime exists; did not overwrite it.')
-                new_runtime = runtime
-                env = environment()
-                env.update(UV_PROJECT_ENVIRONMENT=str(runtime), UV_LINK_MODE='copy')
-                uv = self.locate_uv(m)
-                cmd(uv, 'sync', '--locked', '--python', '3.13', '--managed-python', '--no-install-project',
-                    cwd=tmp, env=env, timeout=600)
-                atomic(runtime / 'ready', lock.encode())
-            else:
-                existing = next(key for key, row in m['releases'].items() if row['lock'] == lock)
-                self.validate_release(m, existing)
-            self.check(tmp, runtime)
-            digest = tree_digest(tmp)
-            for folder, _, _ in os.walk(tmp, topdown=False):
-                sync_dir(folder)
-            os.rename(tmp, target)
-            created_release = target
-            sync_dir(self.releases)
-            return {'tree': digest, 'lock': lock, 'runtime': tree_digest(runtime, links=True)}
-        except BaseException:
-            if created_release:
-                shutil.rmtree(created_release)
-            if new_runtime and new_runtime.is_dir():
-                shutil.rmtree(new_runtime)
-            raise
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+        staging.remember(tmp, target)
+        with tempfile.TemporaryFile(dir=self.root) as packed:
+            spool_archive(self.cache, rev, packed)
+            extract_archive(packed, tmp)
+        lock = file_digest(tmp / 'uv.lock')
+        runtime = self.runtimes / lock
+        if not any(r['lock'] == lock for r in m['releases'].values()):
+            if os.path.lexists(runtime):
+                raise ValueError('An unowned runtime exists; did not overwrite it.')
+            uv = self.locate_uv(m)
+            runtime.mkdir(mode=0o700)  # Reserve it before giving the location to uv.
+            staging.remember(runtime)
+            env = environment()
+            env.update(UV_PROJECT_ENVIRONMENT=str(runtime), UV_LINK_MODE='copy')
+            cmd(uv, 'sync', '--locked', '--python', '3.13', '--managed-python', '--no-install-project',
+                cwd=tmp, env=env, timeout=600)
+            atomic(runtime / 'ready', lock.encode())
+        else:
+            existing = next(key for key, row in m['releases'].items() if row['lock'] == lock)
+            self.validate_release(m, existing)
+        self.check(tmp, runtime)
+        digest = tree_digest(tmp)
+        for folder, _, _ in os.walk(tmp, topdown=False):
+            sync_dir(folder)
+        rename_path_new(tmp, target)
+        sync_dir(self.releases)
+        return {'tree': digest, 'lock': lock, 'runtime': tree_digest(runtime, links=True)}
 
     def external_paths(self):
         b = Path.home() / '.local/bin'
@@ -314,11 +335,30 @@ class Install:
         icons = [(source / 'kid_agent/resources/icons' / p.name).read_bytes() for p in paths[3:]]
         return [(p, raw, 0o755 if i < 2 else 0o644) for i, (p, raw) in enumerate(zip(paths, [launcher, launcher, desktop, *icons]))]
 
-    def _switch(self, m, rev, record):
-        previous = m['current']
-        m['releases'][rev] = record
-        m.update(current=rev, previous=previous)
-        atomic(self.receipt, encode(m))
+    @staticmethod
+    def _proposed(m, rev, record):
+        return dict(m, current=rev, previous=m['current'], releases={**m['releases'], rev: record})
+
+    def _write_receipt(self, proposed):
+        atomic(self.receipt, encode(proposed))
+
+    def _resolve_failed_switch(self, old, proposed, staging=None):
+        try:
+            actual = self.load()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ValueError('Could not verify the install receipt. No staged files were removed.') from exc
+        if proposed is not None and actual == proposed:
+            # atomic() can fail after replacing the receipt but before syncing its parent.
+            try:
+                sync_dir(self.root)
+            except (OSError, KeyboardInterrupt) as exc:
+                raise ValueError('The new receipt is selected, but syncing it failed. The selected release was kept.') from exc
+            return True
+        if actual != old:
+            raise ValueError('The install receipt changed unexpectedly. No staged files were removed.')
+        if staging is not None:
+            staging.discard(old)
+        return False
 
     def initial(self):
         with self.lock():
@@ -335,7 +375,8 @@ class Install:
             owned = []
             try:
                 rev = self.fetch()
-                record = self.stage(rev, m)
+                with Staging() as staging:
+                    record = self.stage(rev, m, staging)
                 driver.mkdir(mode=0o700)
                 m['driver'] = {}
                 for name in DRIVER:
@@ -357,7 +398,7 @@ class Install:
                         os.fsync(f.fileno())
                     sync_dir(p.parent)
                     m['owned'][str(p)] = {'digest': hashlib.sha256(raw).hexdigest(), 'mode': mode}
-                self._switch(m, rev, record)
+                self._write_receipt(self._proposed(m, rev, record))
                 self.refresh_icon_cache()
             except BaseException:
                 if not self.receipt.exists():
@@ -402,7 +443,12 @@ class Install:
                 if not rev:
                     raise ValueError('There is no previous release to roll back to.')
                 self.check(*self.validate_release(m, rev))
-                self._switch(m, rev, m['releases'][rev])
+                proposed = self._proposed(m, rev, m['releases'][rev])
+                try:
+                    self._write_receipt(proposed)
+                except BaseException:
+                    if not self._resolve_failed_switch(m, proposed):
+                        raise
                 return f'Rolled back to {rev[:10]}.'
             rev = self.fetch()
             # Compare against every previously activated revision, including after rollback.
@@ -415,8 +461,15 @@ class Install:
                 return 'Already up to date.'
             if action == 'check':
                 return f'Update available: {rev[:10]}.'
-            record = self.stage(rev, m)
-            self._switch(m, rev, record)
+            with Staging() as staging:
+                proposed = None
+                try:
+                    record = self.stage(rev, m, staging)
+                    proposed = self._proposed(m, rev, record)
+                    self._write_receipt(proposed)
+                except BaseException:
+                    if not self._resolve_failed_switch(m, proposed, staging):
+                        raise
             return f'Updated to {rev[:10]}. Previous release retained.'
 
 
