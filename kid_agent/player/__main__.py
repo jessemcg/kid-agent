@@ -7,6 +7,7 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from .isolation import restrict_network
+from .presentation import pixel_art, pixel_stage
 from ..games.files import IMPORT_CREDITS, MIME, snapshot
 
 
@@ -126,7 +127,7 @@ def main():
         back.connect('clicked', lambda *_: win.close())
         bar.pack_start(back)
         toolbar.add_top_bar(bar)
-        toolbar.set_content(view)
+        toolbar.set_content(pixel_stage(view) if pixel_art(files) else view)
         win.set_content(toolbar)
 
         def error(*_):

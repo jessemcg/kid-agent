@@ -321,6 +321,8 @@ The Game planner and Game builder (including GitHub imports) can consult library
 ## Game compatibility
 
 Use local HTML, CSS, SVG, JavaScript modules, Canvas 2D and local assets.
+
+For fixed-resolution pixel art whose menus, HUD and controls fit an 800×600 viewport, include a root `kidagent-display.json` containing `{"profile":"pixel-art"}`. The player keeps WebKit at 800×600 and lets GTK scale and center it to fit the window. This avoids repainting a large browser surface for every sprite update. Existing imports from `js13kGames/blind-fear` use this presentation without needing a new revision. Other games keep their normal responsive viewport unless they opt in.
 Where depth matters, the planner can choose bundled Three.js **r187**. A new
 3D game gets the verified modules and MIT credit when building its preview.
 This adds about 2.1 MB per saved revision; those files travel with the game in

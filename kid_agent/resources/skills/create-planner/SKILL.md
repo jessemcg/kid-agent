@@ -14,4 +14,6 @@ In the same turn, call offer_plan with title, goal, controls, check and changes:
 
 For a new game, you may suggest a subject or palette for the library cover in the build_brief. The builder draws it; don't ask a separate cover question. For edits, carry through explicit cover requests but otherwise leave the cover unchanged.
 
+When planning a performance fix for a fixed-resolution pixel-art import, check whether all screens and controls fit 800×600. If so, put the native pixel-art display profile (`kidagent-display.json`) and a moving-sprite/input check in the builder brief; do not shrink the artwork, change game speed or impose this viewport on responsive games.
+
 Decide the renderer yourself. Prefer DOM/SVG for UI and board games and Canvas 2D for sprites and side-scrollers. Use the bundled offline Three.js r187 only where depth changes the play, like steering a flying bathtub through rings at different distances. For 3D, plan a modest procedural scene and a playable Canvas/DOM fallback with the same goal, rules and controls if WebGL2 is unavailable. No CDN, addons, external assets, image generator or WebGPU requirement. A planning experiment is not the child's approved build, manual Try, or Save.

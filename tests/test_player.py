@@ -3,6 +3,23 @@ import sys
 import unittest
 
 
+class PresentationTests(unittest.TestCase):
+    def test_existing_import_and_opt_in(self):
+        from kid_agent.player.presentation import pixel_art
+        credits = {'import-credits.json': b'{"source":"https://github.com/js13kGames/blind-fear"}'}
+        self.assertTrue(pixel_art(credits))
+        self.assertTrue(pixel_art({'kidagent-display.json': b'{"profile": "pixel-art"}\n'}))
+        for raw in (b'[]', b'bad json', b'{"profile":"other"}', b'{"profile":"pixel-art", "width":99999}'):
+            self.assertFalse(pixel_art({**credits, 'kidagent-display.json': raw}))
+        for files in ({}, {'index.html': b'<title>Blind Fear</title>'}, {'import-credits.json': b'{}'}):
+            self.assertFalse(pixel_art(files))
+
+    def test_stage_centers_and_fits(self):
+        from kid_agent.player.presentation import fit
+        self.assertEqual(fit(1600, 900), (1.5, 200, 0))
+        self.assertEqual(fit(400, 400), (.5, 0, 50))
+
+
 class IsolationTests(unittest.TestCase):
     def test_presentation_workaround_is_child_only(self):
         import os
