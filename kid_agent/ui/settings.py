@@ -367,12 +367,12 @@ class Settings:
             if not choice.setup:
                 self.commit(str(choice.root), choice)
                 return
-            empty = choice.setup == 'empty'
-            body = ('Expecting someone else’s games? Wait for the shared folder to finish syncing instead.' if empty else
+            new = choice.setup == 'new'
+            body = ('Expecting someone else’s games? Wait for the shared folder to finish syncing instead.' if new else
                     'Use the existing games and their history in place? This adds a library identity without rewriting the games.')
-            ask(self.window, 'Start a shared library?' if empty else 'Use this Kid Agent library?',
+            ask(self.window, 'Start a shared library?' if new else 'Use this Kid Agent library?',
                 body + '\n\nGames already on this computer stay in their current folder.',
-                'Start library' if empty else 'Use library', lambda: self.commit(str(choice.root), choice),
+                'Start library' if new else 'Use library', lambda: self.commit(str(choice.root), choice),
                 destructive=False, cancelled=self.cancel_save)
 
         background(lambda: GameCatalog.inspect(folder), checked)

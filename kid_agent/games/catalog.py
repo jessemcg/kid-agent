@@ -1,6 +1,5 @@
 """Project owners, immutable publication, and explicit revision selection."""
 from contextlib import contextmanager
-from ctypes import CDLL
 from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
@@ -14,7 +13,10 @@ import unicodedata
 from uuid import uuid4
 
 from ..agent.limits import check_submit, utf16_units
-from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, games_folder, manifest, private_dir, sync_dir
+from ..paths import (
+    MANIFEST_LIMIT, RESOURCES, atomic, atomic_new, data, encode, existing_private_dir, games_folder,
+    manifest, private_dir, rename_new as _rename_new, rename_path_new, same_entry, sync_dir,
+)
 from .cover import PATH as COVER
 from . import history
 from .files import DIR, IMPORT_CREDITS, fingerprint, materialize, revision_stamp, snapshot, validate
@@ -63,6 +65,21 @@ def library_entries(root):
     return projects, extras
 
 
+def _check_not_managed(root):
+    for folder in (root, *root.parents):
+        # Check only direct paths, not the contents of unrelated directories.
+        present = lambda name: os.path.lexists(folder / name)
+        if ((ID.fullmatch(folder.name) and (present('project.json') or present('revisions')
+                                             or present(history.REPO)))
+                or (present('project.json') and (present('revisions') or present(history.REPO)))
+                or present(history.JOURNAL)
+                or (ID.fullmatch(folder.name) and folder.parent.name == 'revisions')
+                or folder.name == history.REPO
+                or re.fullmatch(r'\.history-[0-9a-f]{32}|\.new-(?:revision-)?[a-z0-9_]{8}', folder.name)
+                or (folder != root and (present(LIBRARY_MARKER) or present(SNAKE_MARKER)))):
+            raise LibraryError('Choose the Games folder, not a saved game or a folder inside it.')
+
+
 @dataclass(frozen=True)
 class LibraryChoice:
     root: Path
@@ -84,7 +101,7 @@ class LibraryChoice:
                 if GameCatalog.inspect(self.root) != self:
                     raise LibraryError('The folder changed. Choose it again or wait for Dropbox to sync.')
                 identity = uuid4().hex
-                atomic(self.root / LIBRARY_MARKER, encode({'schema': 1, 'id': identity}))
+                atomic_new(fd, LIBRARY_MARKER, encode({'schema': 1, 'id': identity}))
         finally:
             os.close(fd)
         catalog = GameCatalog(self.root, identity=identity)
@@ -256,16 +273,6 @@ def _file_lock(folder, name, *, wait=False, shared=False):
         os.close(parent)
 
 
-def _rename_new(fd, source, dest):
-    # Linux guarantees no replacement, even if a conflicting empty directory
-    # arrives after the identity and collision checks (e.g. a sync client).
-    rename = CDLL(None, use_errno=True).renameat2
-    if rename(fd, os.fsencode(source), fd, os.fsencode(dest), 1) != 0:  # RENAME_NOREPLACE
-        from ctypes import get_errno
-        error = get_errno()
-        raise OSError(error, os.strerror(error))
-
-
 @dataclass(frozen=True)
 class ImportDestination:
     root: Path
@@ -289,11 +296,17 @@ class GameCatalog:
     def inspect(cls, root):
         """Read-only inspection for an explicit Parent settings selection."""
         root = games_folder(Path(root).resolve(strict=True))
+        _check_not_managed(root)
         st = root.stat()
         inode = (st.st_dev, st.st_ino)
-        entries = set(p.name for p in root.iterdir())
-        if not entries.intersection({LIBRARY_MARKER, SNAKE_MARKER}):
-            return LibraryChoice(root, inode, setup='empty')
+        entries = {p.name: p for p in root.iterdir()}
+        if not entries.keys() & {LIBRARY_MARKER, SNAKE_MARKER}:
+            if any(name == '.library-lock' or name.startswith(('.kid-agent-library', '.snake-initialized'))
+                   or re.fullmatch(r'\.(?:new|write)-[a-z0-9_]{8}', name)
+                   or ID.fullmatch(name) and (p.is_dir() or p.is_symlink())
+                   for name, p in entries.items()):
+                raise LibraryError(WAITING)
+            return LibraryChoice(root, inode, setup='new')
         # A marked library may be syncing. Play reports errors per game;
         # an incomplete project must not prevent selecting the whole folder.
         if LIBRARY_MARKER in entries:
@@ -582,7 +595,7 @@ class GameCatalog:
             sync_dir(tmp)
             if self.import_destination().inode != inode or os.stat(tmp.name, dir_fd=root_fd, follow_symlinks=False).st_ino != temp_inode[1]:
                 raise LibraryError('The games folder was replaced. Nothing was saved.')
-            _rename_new(root_fd, tmp.name, key)
+            _rename_new(root_fd, tmp.name, root_fd, key)
             os.fsync(root_fd)
             return self._game(root / key, m)
         finally:
@@ -607,6 +620,7 @@ class GameCatalog:
     def _publish(self, key, row, files, provenance, notice=None):
         rev = uuid4().hex
         tmp = Path(tempfile.mkdtemp(dir=self.root, prefix='.new-'))
+        owned = tmp.lstat()
         try:
             revisions = private_dir(tmp / 'revisions')
             materialize(revisions / rev, files)
@@ -618,10 +632,11 @@ class GameCatalog:
             atomic(tmp / 'project.json', encode(m))
             if self.shared:
                 self.check_root()
-            os.rename(tmp, self.root / key)
+            rename_path_new(tmp, self.root / key)
             sync_dir(self.root)
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            if same_entry(tmp, owned):
+                shutil.rmtree(tmp, ignore_errors=True)
         return self.read(key)[0]
 
     @contextmanager
@@ -754,11 +769,18 @@ class GameCatalog:
         stage = history.staging_path(root, rev)
         if staged and os.path.lexists(stage):
             raise history.damaged()
-        written = None
+        written, owned = None, {}
         try:
             if staged:
-                repo, commits, refs = history.stage_import(root, stage, m, snake=m['id'] == SNAKE_ID,
-                                                           overrides=legacy_files)
+                with tempfile.TemporaryDirectory(dir=root, prefix='.new-revision-') as scratch:
+                    detached = Path(scratch) / history.REPO
+                    repo, commits, refs = history.stage_import(root, detached, m, snake=m['id'] == SNAKE_ID,
+                                                               overrides=legacy_files)
+                    stage_stat = detached.lstat()
+                    rename_path_new(detached, stage)
+                    owned[stage] = stage_stat
+                    repo.path = stage.absolute()
+                    sync_dir(root)
             number = max(commits, default=0) + 1
             before = refs.get(history.MAIN, history.ZERO)
             after = repo.commit(tree or repo.tree(files, card), before, rev, message)
@@ -769,13 +791,18 @@ class GameCatalog:
             with tempfile.TemporaryDirectory(dir=root, prefix='.new-revision-') as scratch:
                 detached = Path(scratch) / rev
                 materialize(detached, files)
-                if os.path.lexists(revisions / rev):
-                    raise ValueError('A new revision could not be allocated. Try again.')
-                os.rename(detached, revisions / rev)
+                copy_stat = detached.lstat()
+                rename_path_new(detached, revisions / rev)
+                owned[revisions / rev] = copy_stat
                 sync_dir(revisions)
             if repo.refs() != {**refs, history.PENDING: after}:
                 raise history.damaged()
             check()
+            if staged:
+                final = root / history.REPO
+                rename_path_new(stage, final)
+                owned[final] = owned.pop(stage)
+                sync_dir(root)
             atomic(root / 'project.json', with_ideas if len(with_ideas) <= MANIFEST_LIMIT else core)
         except Exception:
             # Replacement can succeed even if its directory sync raises. Never ask for a second save
@@ -785,8 +812,8 @@ class GameCatalog:
                 try:
                     if os.path.lexists(root / history.JOURNAL):
                         if not self.shared or written is not None:
-                            history.recover(root, actual, written=written if self.shared else None)
-                    elif staged:
+                            history.recover(root, actual, written=written if self.shared else None, owned=owned)
+                    elif staged and same_entry(stage, owned.get(stage)):
                         shutil.rmtree(stage, ignore_errors=True)
                 except (OSError, ValueError):
                     pass  # Retain the journal for a later retry, not a guessed rollback.

@@ -13,6 +13,7 @@ from kid_agent.__main__ import main
 from kid_agent.games import catalog
 from kid_agent.games.catalog import GameCatalog, LibraryError, LIBRARY_MARKER, SNAKE_ID, SNAKE_MARKER, WAITING
 from kid_agent.games.files import snapshot
+from kid_agent import paths
 from kid_agent.paths import RESOURCES, encode
 
 BUNDLE = RESOURCES / 'starters' / 'snake'
@@ -75,6 +76,27 @@ class LibraryTests(LibraryFixture, unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 action()
             self.assertFalse((self.root / snake.id).exists())
+
+    def test_snake_publication_does_not_replace_a_late_empty_directory(self):
+        real = catalog.rename_path_new
+        occupied = self.root / SNAKE_ID
+        inode = None
+
+        def collide(source, dest):
+            nonlocal inode
+            self.assertEqual(dest, occupied)
+            dest.mkdir(mode=0o700)
+            inode = dest.stat().st_ino
+            real(source, dest)
+
+        with patch.object(catalog, 'rename_path_new', side_effect=collide):
+            games, errors = self.games.projects()
+        self.assertFalse(games)
+        self.assertTrue(errors)
+        self.assertEqual(occupied.stat().st_ino, inode)
+        self.assertFalse(list(occupied.iterdir()))
+        self.assertFalse(list(self.root.glob('.new-*')))
+        self.assertFalse((self.root / SNAKE_MARKER).exists())
 
     def test_bad_sample_does_not_hide_existing_projects_or_overwrite_reserved_path(self):
         draft = self.games.create('My project')
@@ -172,13 +194,71 @@ class SharedLibraryTests(LibraryFixture, unittest.TestCase):
         left, right = self.home / 'Jesse games', self.home / 'Kelly games'
         left.mkdir(mode=0o700)
         choice = GameCatalog.inspect(left)
-        self.assertEqual(choice.setup, 'empty')
+        self.assertEqual(choice.setup, 'new')
         self.assertEqual(list(left.iterdir()), [])
         a = choice.open()
         shutil.copytree(left, right)
         b = GameCatalog.inspect(right).open()
         self.assertEqual(a.identity, b.identity)
         return a, b
+
+    def test_reject_project_and_resolved_descendants_without_writing(self):
+        from kid_agent.games.catalog import Approval, Plan
+
+        snake, = self.games.projects()[0]
+        plan = Plan('Snake remix', 'Get points', 'Arrows', 'Reach an apple', 'New title', 'Keep the controls.')
+        newer = self.games.keep(Approval.bind(snake, snapshot(snake.files), 'fixture/builder', plan),
+                                snapshot(snake.files), message='Rename Snake')
+        project = newer.files.parent.parent
+        prefs = self.home / 'preferences.json'
+        prefs.write_bytes(b'existing settings')
+        link = self.home / 'linked revision'
+        link.symlink_to(newer.files)
+        before = {p: p.read_bytes() for p in project.rglob('*') if p.is_file()}
+        (newer.files / LIBRARY_MARKER).write_bytes(encode({'schema': 1, 'id': 'b' * 32}))
+        before[newer.files / LIBRARY_MARKER] = (newer.files / LIBRARY_MARKER).read_bytes()
+        for folder in (project, newer.files.parent, newer.files, link, project / 'history.git' / 'objects'):
+            with self.subTest(folder=folder), self.assertRaisesRegex(LibraryError, 'not a saved game'):
+                GameCatalog.inspect(folder)
+        self.assertEqual({p: p.read_bytes() for p in project.rglob('*') if p.is_file()}, before)
+        self.assertEqual(prefs.read_bytes(), b'existing settings')
+
+    def test_partial_delivery_and_initializer_recheck(self):
+        self.root.mkdir()
+        choice = GameCatalog.inspect(self.root)
+        project = self.root / ('a' * 32)
+        project.mkdir()
+        for check in (lambda: GameCatalog.inspect(self.root), choice.open):
+            with self.assertRaisesRegex(LibraryError, 'Waiting for sync'):
+                check()
+        self.assertEqual(list(self.root.iterdir()), [project])
+        self.assertFalse(list(project.iterdir()))
+        project.rmdir()
+        (self.root / 'revisions').mkdir()
+        (self.root / 'project.json').write_text('{}')
+        with self.assertRaisesRegex(LibraryError, 'not a saved game'):
+            choice.open()
+        self.assertFalse((self.root / LIBRARY_MARKER).exists())
+
+    def test_initializer_never_replaces_a_late_identity(self):
+        self.root.mkdir()
+        choice = GameCatalog.inspect(self.root)
+        marker = self.root / LIBRARY_MARKER
+        raw = encode({'schema': 1, 'id': 'a' * 32})
+        inode = None
+        real = paths.rename_new
+
+        def collide(*args):
+            nonlocal inode
+            marker.write_bytes(raw)
+            inode = marker.stat().st_ino
+            real(*args)
+
+        with patch.object(paths, 'rename_new', side_effect=collide), self.assertRaises(FileExistsError):
+            choice.open()
+        self.assertEqual(marker.stat().st_ino, inode)
+        self.assertEqual(marker.read_bytes(), raw)
+        self.assertEqual(list(self.root.iterdir()), [marker])
 
     def test_shared_missing_replaced_and_read_only_are_never_initialized(self):
         a, b = self.make_replicas()

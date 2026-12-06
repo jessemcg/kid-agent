@@ -15,7 +15,7 @@ import tempfile
 from time import monotonic, time
 from unicodedata import category
 
-from ..paths import atomic, encode, existing_private_dir, games_folder, manifest, sync_dir
+from ..paths import atomic, encode, existing_private_dir, games_folder, manifest, rename_path_new, same_entry, sync_dir
 from .files import COUNT, FILE, TOTAL, path_parts, snapshot, validate
 from .metadata import CARD_LIMITS, FIRST_COMMIT, commit_message, plain
 
@@ -495,7 +495,7 @@ def pin(repo, refs, old, candidate, number):
     repo.transaction([f'verify {MAIN} {old}', f'verify refs/tags/v{number} {ZERO}', f'create {PENDING} {candidate}'])
 
 
-def recover(root, m, *, written=None):
+def recover(root, m, *, written=None, owned=None):
     """Finish or abandon a journal only as directed by the durable Play manifest."""
     try:
         record = manifest(root / JOURNAL, 2048)
@@ -521,14 +521,15 @@ def recover(root, m, *, written=None):
         raise damaged()
     final, stage = root / REPO, staging_path(root, new_rev)
     has_stage = os.path.lexists(stage)
-    if (has_stage and (not record['staged'] or os.path.lexists(final))
-            or not has_stage and record['staged'] and not selected):
+    location = stage if has_stage else final
+    if (has_stage and (not record['staged'] or (os.path.lexists(final) and (selected or owned is None)))
+            or record['staged'] and owned is not None and not same_entry(location, owned.get(location))):
         raise damaged()
     candidate_bytes = after.encode('ascii') + b'\n'
     locks = {MAIN + '.lock': (b'', candidate_bytes) if selected else (b'',),
              tag + '.lock': (b'', candidate_bytes) if selected else (b'',),
              PENDING + '.lock': (b'', candidate_bytes)}
-    repo = Repository(stage if has_stage else final, interrupted=locks, shared=written is not None)
+    repo = Repository(location, interrupted=locks, shared=written is not None)
     refs = repo.refs()
     tip, tagged, pending = refs.get(MAIN, ZERO), refs.get(tag, ZERO), refs.get(PENDING, ZERO)
     original = {ref: oid for ref, oid in refs.items() if ref not in (MAIN, tag, PENDING)}
@@ -546,8 +547,8 @@ def recover(root, m, *, written=None):
     if selected:
         # A replace may have succeeded before fsync raised. Persist the manifest before touching refs.
         sync_dir(root)
-        if has_stage:
-            os.rename(stage, final)
+        if has_stage:  # Also finish journals from releases that moved history after the manifest.
+            rename_path_new(stage, final)
             sync_dir(root)
             repo.path = final.absolute()
         commands = [f'update {MAIN} {after} {tip}' if tip != after else f'verify {MAIN} {after}',
@@ -559,7 +560,7 @@ def recover(root, m, *, written=None):
             repo.transaction([f'verify {MAIN} {before}', f'verify {tag} {ZERO}', f'delete {PENDING} {after}'])
         # Only remove a completed unpublished copy whose contents still match our candidate.
         copy = root / 'revisions' / new_rev
-        if os.path.lexists(copy):
+        if os.path.lexists(copy) and (owned is None or same_entry(copy, owned.get(copy))):
             files, _ = repo.contents(commit)
             try:
                 unchanged = snapshot(copy) == files
@@ -570,6 +571,6 @@ def recover(root, m, *, written=None):
                 sync_dir(copy.parent)
     (root / JOURNAL).unlink()
     sync_dir(root)
-    if not selected and has_stage:
-        shutil.rmtree(stage)
+    if not selected and record['staged'] and (owned is None or same_entry(location, owned.get(location))):
+        shutil.rmtree(location)
         sync_dir(root)

@@ -1,8 +1,10 @@
 """Private XDG paths and small, durable, atomic metadata files."""
+from ctypes import CDLL, get_errno
 import json
 import os
 from pathlib import Path
 import tempfile
+from uuid import uuid4
 
 RESOURCES = Path(__file__).parent / "resources"
 APP_ID = "com.mcglaw.KidAgent"
@@ -74,6 +76,54 @@ def atomic(path, content, mode=0o600):
         sync_dir(path.parent)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def rename_new(source_fd, source, dest_fd, dest):
+    """Linux atomic publication; never replace even an empty directory."""
+    rename = CDLL(None, use_errno=True).renameat2
+    if rename(source_fd, os.fsencode(source), dest_fd, os.fsencode(dest), 1) != 0:  # RENAME_NOREPLACE
+        error = get_errno()
+        raise OSError(error, os.strerror(error), dest)
+
+
+def rename_path_new(source, dest):
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    source_fd = os.open(source.parent, flags)
+    try:
+        dest_fd = os.open(dest.parent, flags)
+        try:
+            rename_new(source_fd, source.name, dest_fd, dest.name)
+        finally:
+            os.close(dest_fd)
+    finally:
+        os.close(source_fd)
+
+
+def same_entry(path, owned):
+    try:
+        return owned is not None and os.path.samestat(path.lstat(), owned)
+    except FileNotFoundError:
+        return False
+
+
+def atomic_new(directory_fd, name, content):
+    temporary = f'.write-{uuid4().hex[:8]}'
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=directory_fd)
+    owned = None
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            owned = os.fstat(stream.fileno())
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        rename_new(directory_fd, temporary, directory_fd, name)
+        os.fsync(directory_fd)
+    finally:
+        try:
+            if owned is not None and os.path.samestat(owned, os.stat(temporary, dir_fd=directory_fd, follow_symlinks=False)):
+                os.unlink(temporary, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass
 
 
 def encode(value):

@@ -199,6 +199,57 @@ class GitHistory(unittest.TestCase):
         second = self.keep(first, SECOND, 'Blue frog')
         self.assertEqual(self.versions(second).entries[0].number, 2)
 
+    def test_late_revision_collision_leaves_current_and_history_intact(self):
+        first = self.keep(self.draft, FIRST)
+        original = self.manifest.read_bytes()
+        old_tip = self.git('rev-parse', 'main')
+        real = catalog.rename_path_new
+        for contents in (None, SECOND):
+            occupant = {}
+
+            def collide(source, dest):
+                if contents is None:
+                    dest.mkdir(mode=0o700)
+                else:
+                    materialize(dest, contents)  # Even identical bytes do not prove ownership.
+                occupant.update(path=dest, inode=dest.stat().st_ino)
+                real(source, dest)
+
+            with patch.object(catalog, 'rename_path_new', side_effect=collide), self.assertRaises(FileExistsError):
+                self.keep(first, SECOND, 'Still blue')
+            self.assertEqual(occupant['path'].stat().st_ino, occupant['inode'])
+            self.assertEqual(self.manifest.read_bytes(), original)
+            self.assertEqual(snapshot(self.catalog.read(first.id)[0].files), FIRST)
+            self.assertEqual(self.git('rev-parse', 'main'), old_tip)
+            self.assertEqual(self.git('tag', '--list'), b'v1\n')
+            self.assertFalse(self.journal.exists())
+            self.git('fsck', '--strict')
+
+    def test_staged_history_publication_collisions_do_not_select_a_revision(self):
+        original = self.manifest.read_bytes()
+        real = catalog.rename_path_new
+        for kind in ('stage', 'final'):
+            occupant = {}
+
+            def collide(source, dest):
+                if (kind == 'stage' and dest.name.startswith('.history-')) or dest == self.repo:
+                    dest.mkdir(mode=0o700)
+                    occupant.update(path=dest, inode=dest.stat().st_ino)
+                real(source, dest)
+
+            with self.subTest(kind=kind), patch.object(catalog, 'rename_path_new', side_effect=collide):
+                with self.assertRaises(FileExistsError):
+                    self.keep(self.draft, FIRST)
+            self.assertEqual(occupant['path'].stat().st_ino, occupant['inode'])
+            self.assertEqual(list(occupant['path'].iterdir()), [])
+            self.assertEqual(self.manifest.read_bytes(), original)
+            self.assertEqual(list(self.draft.files.parent.iterdir()), [self.draft.files])
+            self.assertFalse(self.journal.exists())
+            occupant['path'].rmdir()
+            self.assertFalse(list(self.root.glob('.history-*')))
+        self.keep(self.draft, FIRST)
+        self.assertEqual(self.git('fsck', '--strict'), b'')
+
     def test_first_save_restart_from_staged_repo_on_both_sides_of_publication(self):
         with patch.object(history, 'pin', side_effect=Crash):
             with self.assertRaises(Crash):
@@ -219,7 +270,9 @@ class GitHistory(unittest.TestCase):
         first = self.catalog.read(self.draft.id)[0]
         self.assertTrue(first.kept)
         self.assertTrue(self.journal.exists())
-        self.assertFalse(self.repo.exists())  # Still staged while Play is already published.
+        self.assertTrue(self.repo.exists())  # Publish the history directory before selecting the revision.
+        stage = history.staging_path(self.root, first.revision)
+        self.repo.rename(stage)  # Simulate a journal left by the older publication order.
         self.catalog = GameCatalog(self.catalog.root)
         with self.catalog.access(first.id, first.revision) as current:
             self.assertEqual(snapshot(current.files), FIRST)
@@ -228,6 +281,18 @@ class GitHistory(unittest.TestCase):
         self.assertEqual([(v.number, v.message) for v in entries], [(1, 'First playable version')])
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.git('rev-parse', 'main'), self.git('rev-parse', 'v1'))
+        self.assertEqual(self.git('fsck', '--strict'), b'')
+
+    def test_restart_after_history_move_before_first_manifest(self):
+        with patch.object(catalog, 'atomic', side_effect=Crash), self.assertRaises(Crash):
+            self.keep(self.draft, FIRST)
+        self.assertTrue(self.repo.is_dir())
+        self.assertTrue(self.journal.is_file())
+        self.assertEqual(self.catalog.read(self.draft.id)[0], self.draft)
+        self.catalog = GameCatalog(self.catalog.root)
+        first = self.keep(self.draft, FIRST)
+        self.assertEqual(self.versions(first).entries[0].number, 1)
+        self.assertFalse(self.journal.exists())
         self.assertEqual(self.git('fsck', '--strict'), b'')
 
     def test_failure_after_manifest_replace_and_later_after_ref_advancement(self):
