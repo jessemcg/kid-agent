@@ -119,7 +119,7 @@ def run():
                 setattr(w.create, flag, False)
             d.save()
             wait(lambda: isinstance(w.get_visible_dialog(), Adw.AlertDialog))
-            assert 'Wait for Dropbox to sync instead' in w.get_visible_dialog().get_body()
+            assert 'Wait for the shared folder to finish syncing instead' in w.get_visible_dialog().get_body()
             act(w, 'Go back')
             wait(lambda: not d.saving)
             assert not list(a_root.iterdir()) and w.catalog is default

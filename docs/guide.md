@@ -146,7 +146,9 @@ Use compatible Kid Agent versions and share only with trusted household
 members. The chosen folder needs read, write and search access; shortcuts
 through filesystem symlinks are resolved when selected. Game files must be available offline. Keep the complete tree, including dotfiles, retained revisions, Git
 objects/refs and required directories (even empty Git ref directories). A sync
-client that strips these files, directories or modes may not work. If the folder
+client that omits files or directories may not work. Dropbox does not need to
+preserve owner-only permissions. Give each participant **Can edit** access in
+Dropbox and make sure their Linux account can read and write the local copy. If the folder
 is unavailable, use **Retry** in Play or choose another folder in Parent settings.
 If a game is waiting for files, let sync finish before editing it. Play cannot
 detect every missing optional asset or tell you when Dropbox is done.

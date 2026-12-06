@@ -227,11 +227,20 @@ class SharedLibraryTests(LibraryFixture, unittest.TestCase):
         snake, = self.games.projects()[0]
         self.games.delete(snake.id, snake.revision, lambda p: p.rename(self.home / 'trash'))
         draft = self.games.create()
+        with self.games.access(draft.id):  # Include the existing project lock in the replica.
+            pass
         before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
-        choice = GameCatalog.inspect(self.root)
-        self.assertEqual(choice.setup, 'legacy')
-        shared = choice.open()
-        self.assertEqual([g.id for g in shared.scan()[0]], [draft.id])
+        for item in self.root.rglob('*'):
+            item.chmod(0o755 if item.is_dir() else 0o644)
+        # Model a replica whose metadata names a different owner without
+        # privileged chown or changing the test process's filesystem access.
+        with patch.object(os, 'getuid', return_value=os.getuid() + 1):
+            choice = GameCatalog.inspect(self.root)
+            self.assertEqual(choice.setup, 'legacy')
+            shared = choice.open()
+            self.assertEqual([g.id for g in shared.scan()[0]], [draft.id])
+            with shared.access(draft.id) as playable:
+                self.assertEqual(snapshot(playable.files), catalog.BLANK)
         self.assertEqual(before, {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*')
                                   if p.is_file() and p.name != LIBRARY_MARKER})
         self.assertFalse((self.root / SNAKE_ID).exists())

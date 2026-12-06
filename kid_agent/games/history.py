@@ -15,7 +15,7 @@ import tempfile
 from time import monotonic, time
 from unicodedata import category
 
-from ..paths import atomic, encode, existing_private_dir, manifest, sync_dir
+from ..paths import atomic, encode, existing_private_dir, games_folder, manifest, sync_dir
 from .files import COUNT, FILE, TOTAL, path_parts, snapshot, validate
 from .metadata import CARD_LIMITS, FIRST_COMMIT, commit_message, plain
 
@@ -104,15 +104,15 @@ def _run(argv, *, cwd, data=b'', limit=4096, deadline):
             return bytes(out)
 
 
-def _regular(st):
-    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid():
+def _regular(st, *, shared=False):
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (not shared and st.st_uid != os.getuid()):
         raise damaged()
 
 
-def _small(path, limit):
+def _small(path, limit, *, shared=False):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, 'rb') as stream:
-        _regular(os.fstat(stream.fileno()))
+        _regular(os.fstat(stream.fileno()), shared=shared)
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise damaged()
@@ -173,7 +173,9 @@ def check_folders(path, check):
 
 
 class Repository:
-    def __init__(self, path, *, create=False, interrupted=None):
+    def __init__(self, path, *, create=False, interrupted=None, shared=False):
+        self.shared = shared
+        self.check_dir = games_folder if shared else existing_private_dir
         self.git = executable()
         self.path = path.absolute()
         self.deadline = monotonic() + 90
@@ -189,25 +191,28 @@ class Repository:
             sync_dir(self.path.parent)
         self._validate_layout()
 
+    def _small(self, path, limit):
+        return _small(path, limit, shared=self.shared)
+
     def _validate_layout(self):
         """The app writes loose objects and refs only. Refuse alternate stores/configuration."""
-        existing_private_dir(self.path)
+        self.check_dir(self.path)
         if (set(p.name for p in self.path.iterdir()) != {'HEAD', 'config', 'objects', 'refs'}
-                or _small(self.path / 'HEAD', 80) != HEAD or _small(self.path / 'config', 256) != CONFIG):
+                or self._small(self.path / 'HEAD', 80) != HEAD or self._small(self.path / 'config', 256) != CONFIG):
             raise damaged()
-        objects = existing_private_dir(self.path / 'objects')
+        objects = self.check_dir(self.path / 'objects')
         count = 0
         for prefix in objects.iterdir():
             if not re.fullmatch('[0-9a-f]{2}', prefix.name):
                 raise damaged()
-            existing_private_dir(prefix)
+            self.check_dir(prefix)
             for item in prefix.iterdir():
                 count += 1
                 if (count > 280_000 or monotonic() > self.deadline
                         or not re.fullmatch(r'(?:[0-9a-f]{38}|tmp_obj_[A-Za-z0-9]{6})', item.name)):
                     raise damaged()  # Git ignores a loose-object scratch file left by an interrupted write.
                 st = item.lstat()
-                _regular(st)
+                _regular(st, shared=self.shared)
                 if st.st_size > TOTAL:
                     raise damaged()
         self.refs()
@@ -220,19 +225,19 @@ class Repository:
     def refs(self):
         refs = {}
         folders = {'heads': re.compile('main'), 'tags': TAG, 'kid-agent': re.compile('pending')}
-        root = existing_private_dir(self.path / 'refs')
+        root = self.check_dir(self.path / 'refs')
         if {p.name for p in root.iterdir()} != folders.keys():
             raise damaged()
         for folder, pattern in folders.items():
-            for entry in existing_private_dir(root / folder).iterdir():
+            for entry in self.check_dir(root / folder).iterdir():
                 relative = f'refs/{folder}/{entry.name}'
                 if relative in self.interrupted:
-                    if _small(entry, 41) not in self.interrupted[relative]:
+                    if self._small(entry, 41) not in self.interrupted[relative]:
                         raise damaged()
                     continue
                 if len(refs) > 2400 or not pattern.fullmatch(entry.name):
                     raise damaged()
-                value = _small(entry, 41)
+                value = self._small(entry, 41)
                 if not re.fullmatch(rb'[0-9a-f]{40}\n', value) or value == ZERO.encode() + b'\n':
                     raise damaged()
                 refs[relative] = value[:-1].decode('ascii')
@@ -244,7 +249,7 @@ class Repository:
         for name, expected in self.interrupted.items():
             path = self.path / name
             if os.path.lexists(path):
-                if _small(path, 41) not in expected:
+                if self._small(path, 41) not in expected:
                     raise damaged()
                 path.unlink()
                 sync_dir(path.parent)
@@ -258,7 +263,7 @@ class Repository:
             for item in (self.path / 'refs' / folder).iterdir():
                 fd = os.open(item, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
                 try:
-                    _regular(os.fstat(fd))
+                    _regular(os.fstat(fd), shared=self.shared)
                     os.fsync(fd)
                 finally:
                     os.close(fd)
@@ -523,7 +528,7 @@ def recover(root, m, *, written=None):
     locks = {MAIN + '.lock': (b'', candidate_bytes) if selected else (b'',),
              tag + '.lock': (b'', candidate_bytes) if selected else (b'',),
              PENDING + '.lock': (b'', candidate_bytes)}
-    repo = Repository(stage if has_stage else final, interrupted=locks)
+    repo = Repository(stage if has_stage else final, interrupted=locks, shared=written is not None)
     refs = repo.refs()
     tip, tagged, pending = refs.get(MAIN, ZERO), refs.get(tag, ZERO), refs.get(PENDING, ZERO)
     original = {ref: oid for ref, oid in refs.items() if ref not in (MAIN, tag, PENDING)}

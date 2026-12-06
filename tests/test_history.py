@@ -96,15 +96,21 @@ class GitHistory(unittest.TestCase):
         stale = self.approval(first)
         second = a.keep(stale, SECOND, message='Changed on A')
         shutil.copytree(a_path, b_path)
+        # A sync client can reproduce the bytes without preserving Unix modes.
+        for item in b_path.rglob('*'):
+            item.chmod(0o775 if item.is_dir() else 0o664)
         b = GameCatalog.inspect(b_path).open()
         game, = b.scan()[0]
+        with b.access(game.id, game.revision) as playable:
+            self.assertEqual(snapshot(playable.files), SECOND)
+        self.assertEqual(game.files.stat().st_mode & 0o777, 0o775)
         self.assertEqual(snapshot(game.files), SECOND)
         with self.assertRaises(StaleBase):
             b.keep(self.approval(second), THIRD, message='Approval from A')
         with self.assertRaises(StaleBase):
             b.restore(game.id, game.revision, 1, receipt=a.versions(second.id, second.revision).receipt)
         source = b_path / game.id / history.REPO
-        repo = history.Repository(source)
+        repo = history.Repository(source, shared=True)
         commit = repo.read_commit(repo.refs()[history.MAIN])
         missing = source / 'objects' / commit.tree[:2] / commit.tree[2:]
         raw = missing.read_bytes()

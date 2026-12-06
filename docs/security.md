@@ -203,9 +203,11 @@ It is not a sandbox against another program running as the same Linux user.
   Other XDG data, including credentials, Pi sessions, speech, staging and install
   state, are not redirected. Switching (including back to the default) leaves
   both collections in place; Dropbox syncs deletions from the shared collection.
-  The selected directory need not be private or owned by the user. Unrelated
-  files can coexist with games. App-managed project internals still undergo
-  ownership and no-link checks. Keep the complete tree including dotfiles and required
+  Neither the selected directory nor its synced game contents need owner-only
+  permissions or matching Unix ownership. The local account needs filesystem
+  access; anyone with write access to the library can change its games.
+  Unrelated files can coexist with games. Checks for links, unexpected project
+  entries and invalid history still apply. Keep the complete tree including dotfiles and required
   Git objects, refs and directories. Kid Agent does not change the sync client's
   files or modes to repair an unsafe replica. Play's polling is read-only and
   validates the current revision for display; it does not prove sync has finished

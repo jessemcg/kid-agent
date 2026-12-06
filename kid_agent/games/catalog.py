@@ -14,7 +14,7 @@ import unicodedata
 from uuid import uuid4
 
 from ..agent.limits import check_submit, utf16_units
-from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, manifest, private_dir, sync_dir
+from ..paths import MANIFEST_LIMIT, RESOURCES, atomic, data, encode, existing_private_dir, games_folder, manifest, private_dir, sync_dir
 from .cover import PATH as COVER
 from . import history
 from .files import DIR, IMPORT_CREDITS, fingerprint, materialize, revision_stamp, snapshot, validate
@@ -34,23 +34,11 @@ class LibraryError(ValueError):
 
 
 def private_folder(path):
-    try:
-        existing_private_dir(path)
-    except ValueError as exc:
-        raise ValueError(f'Folder must be owned by you with owner-only access (0700), without links: {path}') from exc
-    if path.stat().st_mode & 0o700 != 0o700 or not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+    """The default library, unlike a parent-selected one, stays private."""
+    existing_private_dir(path)
+    if path.stat().st_mode & 0o700 != 0o700:
         raise PermissionError(f'Owner read, write and search access is required: {path}')
-    if os.statvfs(path).f_flag & os.ST_RDONLY:
-        raise PermissionError(f'The filesystem is read-only: {path}')
-    return path
-
-
-def games_folder(path):
-    if path != path.resolve(strict=True) or not path.is_dir():
-        raise ValueError(f'The games folder was moved or replaced: {path}')
-    if not os.access(path, os.R_OK | os.W_OK | os.X_OK) or os.statvfs(path).f_flag & os.ST_RDONLY:
-        raise PermissionError(f'Read, write and search access is required: {path}')
-    return path
+    return games_folder(path)
 
 
 def library_marker(root):
@@ -245,14 +233,15 @@ def check_sample():
 
 
 @contextmanager
-def _file_lock(folder, name, *, wait=False):
+def _file_lock(folder, name, *, wait=False, shared=False):
     parent = os.open(folder, DIR)
     try:
         fd = os.open(name, os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | os.O_RDWR,
                      0o600, dir_fd=parent)
         try:
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (
+                    not shared and (st.st_uid != os.getuid() or st.st_mode & 0o077)):
                 raise ValueError('Invalid library lock file.')
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
@@ -310,24 +299,25 @@ class GameCatalog:
         if LIBRARY_MARKER in entries:
             return LibraryChoice(root, inode, library_marker(root))
         keys, _ = library_entries(root)
-        if SNAKE_MARKER in entries and manifest(root / SNAKE_MARKER, 512, owned=True) != {'schema': 1, 'id': SNAKE_ID}:
+        if SNAKE_MARKER in entries and manifest(root / SNAKE_MARKER, 512) != {'schema': 1, 'id': SNAKE_ID}:
             raise ValueError(f'Invalid Snake initialization marker: {root}')
         if '.library-lock' in entries:
             st = (root / '.library-lock').lstat()
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_mode & 0o077 or st.st_uid != os.getuid():
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
                 raise ValueError(f'Invalid library lock: {root}')
-        catalog = cls(root)
+        # No marker exists yet. Validate descendants with the shared policy;
+        # _read(extras=()) operates on this already-inspected root.
+        catalog = cls(root, identity='legacy-inspection')
         for key in keys:
-            project = private_folder(root / key)
-            catalog._project_entries(project)
+            project = games_folder(root / key)
             revisions = project / 'revisions'
-            private_folder(revisions)
+            games_folder(revisions)
             for child in revisions.iterdir():
-                private_folder(child)
+                games_folder(child)
                 revision_stamp(child)
             repo = project / history.REPO
             if os.path.lexists(repo):
-                history.check_folders(repo, private_folder)
+                history.check_folders(repo, games_folder)
             path, m = catalog._read(key, extras=())
             for child in path.iterdir():
                 if child.name.startswith(('.history-', '.new-revision-', '.write-')):
@@ -392,7 +382,7 @@ class GameCatalog:
                 extras = library_entries(self.root)[1]
             if any(name.startswith(key) for name in extras):
                 raise ValueError(CONFLICT)
-            return private_folder(self.root / key)
+            return games_folder(self.root / key)
         return existing_private_dir(self.root / key)
 
     @staticmethod
@@ -406,11 +396,11 @@ class GameCatalog:
                 raise ValueError(f'Linked game path: {child}')
             if child.name == '.lock':
                 st = child.lstat()
-                if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_mode & 0o077:
-                    raise ValueError(f'Game lock must be an owned, owner-only regular file: {child}')
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                    raise ValueError(f'Game lock must be a regular file without links: {child}')
         revisions = path / 'revisions'
         if os.path.lexists(revisions):
-            for child in private_folder(revisions).iterdir():
+            for child in games_folder(revisions).iterdir():
                 if not ID.fullmatch(child.name) or child.is_symlink():
                     raise ValueError(f'{CONFLICT} ({revisions})')
 
@@ -420,7 +410,7 @@ class GameCatalog:
         path = self._directory(key, extras)
         if self.shared:
             self._project_entries(path)
-        m = manifest(path / 'project.json', owned=self.shared)
+        m = manifest(path / 'project.json')
         revisions, current = m.get('revisions'), m.get('current')
         if (m.get('id') != key or not isinstance(revisions, dict) or not isinstance(current, str)
                 or current not in revisions):
@@ -466,7 +456,7 @@ class GameCatalog:
             try:
                 path, m = self._read(key, extras=extras)
                 game = self._game(path, m)
-                private_folder(game.files)
+                games_folder(game.files)
                 stamp = revision_stamp(game.files)
                 previous = self._scan_cache.get(key)
                 if previous and previous[:2] == (game.revision, stamp):
@@ -637,7 +627,7 @@ class GameCatalog:
     @contextmanager
     def _lock(self, key):
         path, _ = self._read(key)
-        with _file_lock(path, '.lock') as fd, history.inherit_lock(fd):
+        with _file_lock(path, '.lock', shared=self.shared) as fd, history.inherit_lock(fd):
             yield self._read(key)
 
     @contextmanager
@@ -651,8 +641,9 @@ class GameCatalog:
             yield game
 
     def _check_files(self, game):
-        existing_private_dir(game.files.parent)
-        existing_private_dir(game.files)
+        check = games_folder if self.shared else existing_private_dir
+        check(game.files.parent)
+        check(game.files)
         if self.shared:
             revision_stamp(game.files)
             snapshot(game.files)
@@ -711,7 +702,7 @@ class GameCatalog:
             # deliberately validates only the current snapshot.
             for rev in m['revisions']:
                 try:
-                    private_folder(root / 'revisions' / rev)
+                    games_folder(root / 'revisions' / rev)
                 except (OSError, ValueError) as exc:
                     raise history.HistoryError(f'A retained revision is unavailable. Wait for Dropbox to sync.\n{exc}') from exc
         if 'git_history' in m:
@@ -719,8 +710,8 @@ class GameCatalog:
                 raise history.damaged()
             try:
                 if self.shared:
-                    history.check_folders(root / history.REPO, private_folder)
-                repo = history.Repository(root / history.REPO)
+                    history.check_folders(root / history.REPO, games_folder)
+                repo = history.Repository(root / history.REPO, shared=self.shared)
                 commits, refs = history.published(repo, m)
                 if complete or self.shared:
                     for commit in commits.values():
@@ -746,7 +737,8 @@ class GameCatalog:
     def _publish_version(self, root, m, files, card, details, message, repo, commits, refs, check, *,
                          legacy_files, labels=None, tree=None):
         old, rev = m['current'], uuid4().hex
-        revisions = existing_private_dir(root / 'revisions')
+        check_dir = games_folder if self.shared else existing_private_dir
+        revisions = check_dir(root / 'revisions')
         if os.path.lexists(revisions / rev):
             raise ValueError('A new revision could not be allocated. Try again.')
         updated = dict(m, git_history=True, current=rev,

@@ -22,6 +22,15 @@ def data():
     return xdg("DATA", ".local/share") / "kid-agent"
 
 
+def games_folder(path):
+    """Writable directory in a trusted shared library; never follow a linked path."""
+    if path != path.resolve(strict=True) or not path.is_dir():
+        raise ValueError(f'The games folder was moved or replaced: {path}')
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK) or os.statvfs(path).f_flag & os.ST_RDONLY:
+        raise PermissionError(f'Read, write and search access is required: {path}')
+    return path
+
+
 def existing_private_dir(path):
     from stat import S_ISDIR
     st = path.lstat()
