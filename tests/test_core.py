@@ -1,6 +1,5 @@
 import json
 import os
-import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,7 +8,7 @@ from unittest.mock import patch
 from kid_agent.agent import pi
 from kid_agent.agent.policy import ROLES, worker_tools
 from kid_agent.games.catalog import Approval, DirectChange, GameCatalog, Plan, SNAKE_ID, StaleBase
-from kid_agent.games.files import FileBroker, fingerprint, snapshot, validate
+from kid_agent.games.files import FileBroker, snapshot, validate
 from kid_agent.paths import encode
 from kid_agent.settings import Preferences
 from kid_agent.ui.markdown import parts

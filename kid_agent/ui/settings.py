@@ -7,7 +7,7 @@ from ..agent.pi import PiError, models
 from ..games.catalog import GameCatalog
 from ..learn.speech import VOICES
 from ..maintenance import gui_update
-from ..settings import Preferences, THINKING_LEVELS
+from ..settings import THINKING_LEVELS
 from .common import ask, background, button, flow_add, section, text, vbox
 
 

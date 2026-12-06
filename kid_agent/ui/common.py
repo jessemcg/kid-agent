@@ -96,11 +96,11 @@ def section(child):
     return scrolled(clamp)
 
 
-def conversation_layout(child, *, has_page_title=False):
+def conversation_layout(child):
     """Use the same margins and title alignment for conversation pages."""
     child.set_margin_start(14)
     child.set_margin_end(14)
-    child.set_margin_top(PAGE_TOP_INSET if has_page_title else 8)
+    child.set_margin_top(PAGE_TOP_INSET)
     child.set_margin_bottom(8)
     return Adw.Clamp(maximum_size=880, tightening_threshold=670, vexpand=True, child=child)
 

@@ -1,4 +1,4 @@
-"""Shared conversation layout, read-only VTE and turn-scoped presentation."""
+"""Shared conversation layout, role-scoped VTE and turn-scoped presentation."""
 from dataclasses import dataclass
 import os
 from queue import Full
@@ -145,7 +145,7 @@ class Conversation:
         self.saved_edit = self.guided_edit = self.narrow_composer = self.fresh_create = False
         self.import_button = None
         box = self.box = vbox(7)
-        self.widget = conversation_layout(box, has_page_title=True)
+        self.widget = conversation_layout(box)
         box.append(page_title)
         self.stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         self.tabs = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.START)
@@ -319,7 +319,6 @@ class Conversation:
         self.active = self.displayed = None  # Presentation identities outlive a settled connection
         self.current = self.pending = None
         self.ready = self.stop_requested = self.locked = self.closed = False
-        self.allow_new = True
         self.show_terminal_placeholder()
         self.empty_answer()
         self.set_choices(())
@@ -342,7 +341,7 @@ class Conversation:
 
     def show_terminal_placeholder(self):
         clear(self.terminal_area)
-        desc = text('When you ask or make something, you can watch Pi work here. This is a read-only view.', 'dim-label')
+        desc = text('The Pi session will appear here when Pi starts.', 'dim-label')
         desc.set_margin_top(8)
         self.terminal_area.append(desc)
 
@@ -407,7 +406,6 @@ class Conversation:
             self.explore_shortcut.set_visible(bool(self.compact and self.displayed and self.choice_labels))
         else:
             self._create_actions()
-        self.reset_button.set_sensitive(self.allow_new)
         self.spinner.set_visible(self.busy)
         self.spinner.set_spinning(self.busy)
 

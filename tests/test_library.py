@@ -9,11 +9,11 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
 
+from kid_agent import paths
 from kid_agent.__main__ import main
 from kid_agent.games import catalog
 from kid_agent.games.catalog import GameCatalog, LibraryError, LIBRARY_MARKER, SNAKE_ID, SNAKE_MARKER, WAITING
 from kid_agent.games.files import snapshot
-from kid_agent import paths
 from kid_agent.paths import RESOURCES, encode
 
 BUNDLE = RESOURCES / 'starters' / 'snake'

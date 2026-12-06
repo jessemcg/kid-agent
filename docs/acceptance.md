@@ -123,7 +123,7 @@ malformed or stale ideas, and corrupt, conflicting or oversized bundles.
   details-only revision with the planner still connected and after reconnect.
   Cancel before build dispatch; send an invalid brief and verify there is no
   approval action. Direct edits still send only the typed instruction.
-- In both **Play → Modify** and **My games → Open**, check three ideas before any
+- Open a saved game through **Play → Modify** and check three ideas before any
   request is made. Try activating a pill twice with a typed draft in the field,
   then try **Pick one** on the clarification. Test Stop and reloading a stale
   revision, and confirm there is no builder request without approval. No

@@ -8,7 +8,7 @@ import traceback
 from unittest.mock import patch
 
 from kid_agent.__main__ import modules
-from kid_agent.games.catalog import Approval, GameCatalog, LIBRARY_MARKER, WAITING
+from kid_agent.games.catalog import Approval, LIBRARY_MARKER, WAITING
 from kid_agent.games.files import FileBroker, snapshot
 from kid_agent.paths import config
 from kid_agent.settings import Preferences

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from kid_agent.games import catalog, history
-from kid_agent.games.catalog import Approval, DirectChange, GameCatalog, NothingChanged, StaleBase
+from kid_agent.games.catalog import Approval, GameCatalog, NothingChanged, StaleBase
 from kid_agent.games.files import FileBroker, materialize, snapshot, suggested_note
 from kid_agent.games.metadata import commit_message
 from kid_agent.paths import MANIFEST_LIMIT, encode

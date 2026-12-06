@@ -1053,6 +1053,7 @@ class ConversationAcceptance(unittest.TestCase):
         c.entry.set_text('A draft stays put')
         c.stack.set_visible_child_name('pi')
         self.assertTrue(title.get_mapped())
+        self.assertEqual(c.terminal_area.get_first_child().get_label(), 'The Pi session will appear here when Pi starts.')
         self.assertEqual(c.entry.get_text(), 'A draft stays put')
         self.assertFalse(w.catalog.root.exists())
         self.assertEqual([w.stack.get_pages().get_item(i).get_name() for i in range(3)], ['learn', 'create', 'play'])
