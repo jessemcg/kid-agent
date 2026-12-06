@@ -127,11 +127,12 @@ class Bridge:
                 if cancel.is_set() or self.dead.is_set():
                     continue
                 try:
-                    if not set(spec['required']) <= args.keys() <= spec['properties'].keys():
-                        raise ValueError('Invalid tool arguments.')
-                    result = dict(ok=True, value=fn(name, args))
-                except (ValueError, OSError, KeyError, TypeError) as exc:
-                    result = dict(ok=False, error=str(exc)[:300])
+                    try:
+                        if not set(spec['required']) <= args.keys() <= spec['properties'].keys():
+                            raise ValueError('Invalid tool arguments.')
+                        result = dict(ok=True, value=fn(name, args))
+                    except (ValueError, OSError, KeyError, TypeError) as exc:
+                        result = dict(ok=False, error=str(exc)[:300])
                 except Exception:
                     result = dict(ok=False, error='The game tool could not complete this request.')
                 except BaseException:

@@ -75,6 +75,10 @@ class ToolBridge(unittest.TestCase):
         def handler(_, args):
             if args['first'] == 'bad':
                 raise RuntimeError('private exception detail')
+            if args['first'] == 'validation':
+                raise ValueError('Choose two different ideas.')
+            if args['first'] == 'interrupted':
+                raise KeyboardInterrupt
             if args['first'] == 'slow':
                 started.set()
                 release.wait(5)
@@ -118,6 +122,8 @@ class ToolBridge(unittest.TestCase):
                     self.assertNotIn('private exception', failure['error'])
                     call('b', 'good')
                     self.assertEqual(receive()['value'], 'valid result')
+                    call('validation', 'validation')
+                    self.assertEqual(receive()['error'], 'Choose two different ideas.')
                     call('c', 'slow')
                     self.assertTrue(started.wait(5))
                     bridge.stop(1, 'req')
@@ -133,6 +139,13 @@ class ToolBridge(unittest.TestCase):
                     self.assertEqual(receive()['call'], 'd')  # Cannot deliver the old call after Stop.
                     send('completed', 2, 'next', text='Done.')
                     self.assertEqual(events.get(timeout=5)[:3], ('completed', 2, 'next'))
+                    bridge.submit(3, 'last', 'Try one more idea')
+                    self.assertEqual(receive()['kind'], 'submit')
+                    send('busy', 3, 'last')
+                    self.assertEqual(events.get(timeout=5)[0], 'busy')
+                    call('e', 'interrupted', turn=3, request='last')
+                    self.assertEqual(events.get(timeout=5)[:3], ('unknown', 3, 'last'))
+                    self.assertEqual(input_stream.readline(), b'')
                 finally:
                     release.set()
                     bridge.close()
