@@ -58,6 +58,36 @@ class ImportAcceptance(TestCase):
         self.scope.enter_context(patch.object(ui, 'ImportBuild', side_effect=broker))
         return create, conv, requests, fixture, jobs
 
+    def test_native_create_keys_never_import_a_link(self):
+        press = con.native_keys(self)
+        _create, conv, requests, fixture, jobs = self.create_page()
+        conv.entry.grab_focus()
+        keys_for = {':': ('Shift_L', 'semicolon'), '/': ('slash',), '.': ('period',), '-': ('minus',)}
+        with patch.object(conv, 'submit_callback', wraps=conv.submit_callback) as submit:
+            for char in LINK:
+                press(*keys_for.get(char, (char,)))
+            self.wait(lambda: conv.entry.get_text() == LINK)
+            submit.assert_not_called()
+            conv.entry.set_text('')
+            conv.entry.get_clipboard().set(LINK)
+            press('Control_L', 'v')
+            self.wait(lambda: conv.entry.get_text() == LINK)
+            press('Return')
+            self.wait(lambda: conv.entry.get_text() == LINK + '\n')
+            submit.assert_not_called()
+            self.assertFalse(conv.busy or jobs or requests or fixture.calls)
+            press('Control_L', 'Return')
+            self.wait(lambda: 'Use Import game' in conv.status.get_label())
+            submit.assert_called_once_with(LINK)
+            self.assertEqual(conv.entry.get_text(), LINK + '\n')
+            self.assertFalse(conv.busy or jobs or requests or fixture.calls)
+        for keys, target in ((('Tab',), conv.send_button), (('Tab',), conv.import_button),
+                             (('Shift_L', 'Tab'), conv.send_button)):
+            press(*keys)
+            self.wait(lambda: self.window.get_focus() is target, f'{keys}: expected {target.get_label()}', timeout=4)
+        conv.entry.get_clipboard().set_content(None)
+        self.unchanged()
+
     def unchanged(self):
         self.assertFalse(list(self.window.catalog.root.glob('[0-9a-f]' * 32)))
 
@@ -67,7 +97,7 @@ class ImportAcceptance(TestCase):
         conv.entry.set_text(LINK)
         self.window.stack.set_visible_child_name('learn')
         self.window.stack.set_visible_child_name('create')
-        conv.entry.emit('activate')
+        conv.send_button.emit('clicked')
         self.assertIn('Use Import game', conv.status.get_label())
         self.assertEqual(conv.entry.get_text(), LINK)
         conv.entry.set_text(LINK + '/tree/main')
@@ -285,32 +315,67 @@ class ImportAcceptance(TestCase):
             self.assertEqual(len(requests), 2)
         self.unchanged()
 
+    def reopen_sized(self, size):
+        original = con.Window.__init__
+        self.window.quit()
+        def configure(window, app):
+            original(window, app)
+            window.set_default_size(*size)
+        with patch.object(con.Window, '__init__', configure):
+            self.open_window()
+        self.client_size(*size)
+
     @skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires a desktop without forced window tiling')
     def test_compact_geometry_and_keyboard_focus(self):
-        original = con.Window.__init__
         settings = Gtk.Settings.get_default()
         self.addCleanup(setattr, settings.props, 'gtk_font_name', settings.props.gtk_font_name)
-        settings.props.gtk_font_name = 'Sans 16'
-        for size in ((875, 690), (320, 405)):
-            self.window.quit()
-            def configure(window, app):
-                original(window, app)
-                window.set_default_size(*size)
-            with patch.object(con.Window, '__init__', configure):
-                self.open_window()
-            self.client_size(*size)
+        for size, font in (((875, 690), 'Sans 11'), ((320, 405), 'Sans 16')):
+            settings.props.gtk_font_name = font
+            self.reopen_sized(size)
             self.window.stack.set_visible_child_name('create')
             conv = self.window.create.conversation
-            conv.entry.set_text(LINK)
+            prompt = conv.entry
+            five_lines = '\n'.join(f'Line {i}' for i in range(1, 6))
+            prompt.set_text(five_lines)
             self.actionable(conv.import_button)
             self.assertEqual((self.window.get_width(), self.window.get_height()), size)
+            box = prompt.scroller
+            vertical, horizontal = box.get_vadjustment(), box.get_hadjustment()
+            bar = box.get_vscrollbar()
+            def set_height():
+                _, target = prompt.create_pango_layout('Mg\n' * 4 + 'Mg').get_pixel_size()
+                target += prompt.get_top_margin() + prompt.get_bottom_margin() + 2
+                return min(target, conv.answer_scroll.get_height() - 2) if conv.compact else target
+            self.wait(lambda: box.get_height() == set_height())
+            height = box.get_height()
+            if not conv.compact:
+                self.assertFalse(bar.get_child_visible())
+                self.assertLessEqual(vertical.get_upper(), vertical.get_page_size())
+            overflow = five_lines + '\n' + ('https://example.test/' + 'w' * 150 + '\n') * 8
+            prompt.set_text(overflow)
+            self.wait(lambda: bar.get_mapped() and vertical.get_upper() > vertical.get_page_size())
+            self.assertEqual(box.get_height(), height)
+            self.assertFalse(box.get_hscrollbar().get_mapped())
+            self.assertLessEqual(horizontal.get_upper(), horizontal.get_page_size())
+            self.assertEqual(prompt.get_text(), overflow)  # soft wrapping did not add newlines
+            vertical.set_value(vertical.get_upper())
+            self.assertGreater(vertical.get_value(), 0)
+            vertical.set_value(0)
+            buffer = prompt.get_buffer()
+            buffer.place_cursor(buffer.get_start_iter())
+            buffer.insert_at_cursor('Edit: ')
+            self.assertEqual(prompt.get_text(), 'Edit: ' + overflow)
+            prompt.set_text('A short draft')
+            self.wait(lambda: not bar.get_mapped())
+            self.assertEqual(box.get_height(), height)
             def bounds(widget):
                 ok, rect = widget.compute_bounds(conv.composer)
                 self.assertTrue(ok)
                 return rect
-            entry, send, import_button = (bounds(x) for x in (conv.entry, conv.send_button, conv.import_button))
-            self.assertAlmostEqual(send.get_y(), import_button.get_y(), delta=2)
-            self.assertLess(send.get_x(), import_button.get_x())
+            entry, send, import_button = (bounds(x) for x in (box, conv.send_button, conv.import_button))
+            self.assertEqual(send.get_width(), import_button.get_width())
+            self.assertEqual(send.get_x(), import_button.get_x())
+            self.assertGreaterEqual(import_button.get_y(), send.get_y() + send.get_height())
             if size[0] == 320:
                 self.assertGreaterEqual(entry.get_width(), conv.composer.get_width() - 1)
                 self.assertGreater(send.get_y(), entry.get_y())
@@ -321,8 +386,19 @@ class ImportAcceptance(TestCase):
             self.assertIs(self.window.get_focus(), conv.send_button)
             self.assertTrue(conv.composer.child_focus(Gtk.DirectionType.TAB_FORWARD))
             self.assertIs(self.window.get_focus(), conv.import_button)
+            if conv.compact:
+                def import_visible():
+                    button = conv.import_button.compute_bounds(conv.answer_scroll)[1]
+                    return button.get_y() >= 0 and button.get_y() + button.get_height() <= conv.answer_scroll.get_height()
+                self.wait(import_visible, 'Focused Import game was not scrolled into view')
 
+    @skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires a desktop without forced window tiling')
+    def test_compact_import_reveals_saved_row(self):
         from kid_agent.ui import play as play_ui
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(setattr, settings.props, 'gtk_font_name', settings.props.gtk_font_name)
+        settings.props.gtk_font_name = 'Sans 16'
+        self.reopen_sized((320, 405))
         catalog, play = self.window.catalog, self.window.play
         for title in ('Almond', 'Birch', 'Fir', 'Oak', CARD['title']):
             draft = catalog.create(title)
@@ -336,6 +412,8 @@ class ImportAcceptance(TestCase):
             scan, show = delayed.call_args.args
         old = scan()
         create, conv, _, _, _ = self.create_page()
+        conv.entry.set_text(LINK)
+        self.actionable(conv.import_button).grab_focus()
         conv.import_button.emit('clicked')
         self.assertIs(self.window.get_focus(), conv.stop_button)
         self.wait(lambda: self.window.stack.get_visible_child_name() == 'play')

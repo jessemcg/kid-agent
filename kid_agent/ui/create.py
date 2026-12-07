@@ -19,6 +19,7 @@ from .assets import thumbnail
 from .common import (ask, background, button, clear, flow_add, info, open_folder, pill, pill_flow,
                      scrolled, text, vbox, view_title)
 from .conversation import AnswerText, Conversation
+from .game_prompt import GamePrompt, PromptBox
 from .markdown import append, tag_buffer
 
 
@@ -154,7 +155,7 @@ class Create:
         if first.get_mapped():
             first.grab_focus()
         # After an asynchronous open/save the compact composer can be reparented
-        # in the next layout. Restore initial focus if GTK falls back to Entry;
+        # in the next layout. Restore initial focus if GTK falls back to the editor;
         # don't override focus the child moved to another control.
         def after_layout():
             c = self.conversation
@@ -531,18 +532,17 @@ class Create:
             pill(choices, label, lambda b, change=label: request(b, change))
 
         editor.append(text('Or write your own change'))
-        row = Gtk.Box(spacing=6)
-        editor.append(row)
-        entry = Gtk.Entry(placeholder_text='My change to the plan…', max_length=6000, hexpand=True, width_chars=4)
-        entry.update_property([Gtk.AccessibleProperty.LABEL], ['My change to the plan'])
-        row.append(entry)
+        entry = GamePrompt('My change to the plan', 'Send change', lambda: request(entry, entry.get_text()),
+                           height_limit=conv.answer_scroll.get_vadjustment())
         send = button('Send change', lambda b: request(b, entry.get_text()))
-        row.append(send)
+        actions = vbox()
+        actions.set_halign(Gtk.Align.START)
+        actions.append(send)
+        editor.append(PromptBox(entry, actions, orientation=Gtk.Orientation.VERTICAL))
         send.set_sensitive(False)
-        entry.connect('changed', lambda e: send.set_sensitive(bool(e.get_text().strip())))
-        entry.connect('activate', lambda e: request(e, e.get_text()))
+        entry.get_buffer().connect('changed', lambda *_: send.set_sensitive(bool(entry.get_text().strip())))
         conv.status.set_label('Pick a change or write your own below the plan.')
-        entry.grab_focus_without_selecting()
+        entry.grab_focus()
 
     def show_builder_details(self, control, plan):
         if (self.builder_dialog or self.conversation.busy or self.window.closing or plan is not self.plan
@@ -581,8 +581,12 @@ class Create:
         if (control is not conv.direct_button or not control.get_mapped() or not control.is_sensitive()
                 or not self.game or not self.game.kept or self.planner_prefs or self.plan or conv.displayed):
             return
-        instruction = conv.entry.get_text().strip()
-        self._build(DirectChange(instruction))
+        try:
+            change = DirectChange(conv.entry.get_text())
+        except ValueError as exc:
+            conv.status.set_label(str(exc))
+            return
+        self._build(change)
 
     def _build(self, request):
         conv = self.conversation

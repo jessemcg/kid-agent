@@ -21,6 +21,11 @@ CSS = b'''
 @define-color kid_learn_blue #3584e4;
 .conversation-card { padding: 10px; border-radius: 12px; background-color: @kid_reader_bg; color: @window_fg_color; }
 .conversation-text { font-size: 1.25em; }
+/* Match the regular Adwaita Entry surface, including in dark mode. */
+.game-prompt { border: 1px solid transparent; border-radius: 9px;
+  background-color: alpha(currentColor, .10); }
+.game-prompt textview, .game-prompt textview text { background-color: transparent; background-image: none; }
+.game-prompt:focus-within { outline: 2px solid alpha(@accent_color, .7); outline-offset: -2px; }
 button.reference-pill, .reference-pill > button { border-radius: 999px; padding: 3px 12px; min-height: 24px; font-size: .9em; }
 .conversation-text, .conversation-text text { background-color: transparent; background-image: none; }
 .conversation-photo { border-radius: 12px; }
@@ -29,7 +34,7 @@ button.picture-thumbnail { padding: 0; border: 0; border-radius: 12px; }
 .picture-viewer { padding: 8px 16px 16px; }
 flowboxchild.action-wrapper:hover { background-color: transparent; background-image: none; }
 .game-cover { border-radius: 7px; background-color: alpha(currentColor, .08); }
-.question-choices > flowboxchild, .create-actions > flowboxchild { padding: 0; }
+.question-choices > flowboxchild { padding: 0; }
 .question-pill {
   min-height: 32px; padding: 3px 14px; border-radius: 999px; font-weight: normal;
   color: @window_fg_color; background-image: none; border: none; box-shadow: none;
@@ -38,7 +43,7 @@ flowboxchild.action-wrapper:hover { background-color: transparent; background-im
 .question-pill:hover { background-color: mix(@window_bg_color, @kid_learn_blue, .32); }
 .question-pill:active { background-color: mix(@window_bg_color, @kid_learn_blue, .42); }
 .question-pill:disabled { opacity: .55; }
-.question-pill:focus-visible, flowboxchild.action-wrapper button:focus-visible {
+.question-pill:focus-visible, flowboxchild.action-wrapper button:focus-visible, .create-actions button:focus-visible {
   outline: 2px solid currentColor; outline-offset: -3px;
 }
 .conversation-tabs button { min-width: 0; font-weight: bold; border-radius: 8px; }

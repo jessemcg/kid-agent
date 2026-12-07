@@ -43,7 +43,9 @@ retries it automatically.
   detail but can show a broader illustration of the article instead. Tap the picture
   to see the full image in a larger viewer; press **Esc** or **Close** to return
   to the same spot in the answer. Enlarging it does not download another image.
-- **Create**: Type a game idea and choose **Send**. Nothing is sent or created
+- **Create**: Type a game idea and choose **Send** or press **Ctrl+Enter**.
+  Press **Enter** for a new line in any game description or change. The text wraps
+  as you type, and longer drafts scroll inside the box. Nothing is sent or created
   just by opening Create, typing, or switching tabs. Create sends your submitted words to the selected model
   without checking for personal details, so leave private information out. Once Pi accepts a planning or building request,
   Kid Agent waits without a time limit. Choose **Stop** to cancel. A lost connection is not retried automatically.
@@ -51,14 +53,14 @@ retries it automatically.
   question, tap a blue button under **Pick one** or type your own answer. A tap
   doesn't clear your draft. With desktop support, the planner can open a temporary game window, try a move,
   and use what it sees to shape the plan. Experiments do not create or save a game. Choose **Modify plan** to see three suggested changes below the plan. Tap one to request it immediately,
-  or write your own in **My change to the plan** and press Enter or **Send change** for a revised plan, or choose **Make this game**
+  or write your own in **My change to the plan** and press **Ctrl+Enter** or choose **Send change** for a revised plan, or choose **Make this game**
   to approve building and saving the finished first version. For an existing game, the plan names the game and shows **What will change** first. A saved game offers **Modify this game** instead. **Builder details** opens the full, read-only handoff;
   closing it doesn't approve the plan. Create aims for a small, finished game:
   a satisfying move or choice, a visible reaction, and a twist or reason to
   play again. On a saved game, **Pick an idea to plan** offers three change
   ideas immediately. Tapping one starts planning without replacing your draft
   or starting a build. The ideas need no model request to appear; planning
-  still needs a selected Game planner. **Plan it** (or Enter) also starts the
+  still needs a selected Game planner. **Plan it** (or **Ctrl+Enter**) also starts the
   guided conversation for a typed change. If you already know it, choose **Make this
   change** instead. That needs a Game builder but no Game planner. On a saved game, both Pi sessions start inside a private working copy of the selected game. The planner can read its source directly; the builder edits a fresh copy of the approved base. The builder’s file tools, terminal, and playtest see the same files. Neither session edits the saved version in place. **Start over** returns to a fresh game idea without changing a saved game.
   When an approved original build finishes successfully, Kid Agent saves it as
@@ -84,7 +86,7 @@ retries it automatically.
   The new save can carry three screened ideas from the builder; reviewed local
   ideas fill gaps and work for older and restored versions, too.
   If the saved game changed while you were building, reload the files and build
-  again. For a fresh idea, **Start over** is the only button below the input. Choose **Play** in the top menu to find saved games.
+  again. For a fresh idea, use **Start over** to clear the conversation. Choose **Play** in the top menu to find saved games.
   Unfinished projects are also in **Play**, with **Continue** instead of a play button.
   **Files** opens the selected project's current saved folder in the system file
   manager. If you edit a Git-backed game there, keep those edits through Create
@@ -92,11 +94,11 @@ retries it automatically.
   require reopening the game.
 - **Import a GitHub game**: In a fresh **Create** session, paste a public repository
   link like `https://github.com/owner/game` (a trailing slash or `.git` is fine), then choose
-  **Import game**. **Send** and Enter still plan written ideas. Use the repository link,
+  **Import game**. **Send** or **Ctrl+Enter** plans written ideas instead. Use the repository link,
   not a branch, file or page link. The selected **Game builder** prepares and tests the
   default-branch snapshot and draws a new cover; no Game planner or image model is needed.
   When it finishes successfully, Kid Agent saves **Version 1 · First playable version**
-  in **Play**, without launching it. Pasting or pressing Enter does not start an import.
+  in **Play**, without launching it. Pasting a link or using the keyboard shortcut in the box does not start an import.
   **Stop** before a successful turn or a declined import leaves no new Play card.
   **Retry saving** doesn't contact GitHub or the builder again. Expand **Import details**
   to see the pinned source, license information and test note. The import keeps the
@@ -398,6 +400,14 @@ KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_l
 "$P" run KidAgent python -m tests.import_1024_probe
 # Also measure the Learn and Create breakpoints without forced window tiling:
 KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
+# Native key and clipboard tests: use a disposable Xvfb display and private bus/runtime.
+runtime=$(mktemp -d)
+XDG_RUNTIME_DIR="$runtime" GDK_BACKEND=x11 KID_GTK_KEYS=1 KID_GTK_GEOMETRY=1 \
+  xvfb-run -a dbus-run-session -- "$P" run KidAgent python -m unittest \
+  tests.conversation_acceptance.ConversationAcceptance.test_native_paragraph_keys_plan_card_and_learn \
+  tests.conversation_acceptance.ConversationAcceptance.test_prompt_clipboard_limit_selection_and_undo \
+  tests.import_acceptance.ImportAcceptance.test_native_create_keys_never_import_a_link \
+  tests.import_acceptance.ImportAcceptance.test_compact_geometry_and_keyboard_focus
 "$P" run KidAgent python -m tests.gui_acceptance
 "$P" run KidAgent python -m tests.player_probe
 # Scripted first-preview scorecard; no model calls:

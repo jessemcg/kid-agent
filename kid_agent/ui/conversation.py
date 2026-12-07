@@ -9,7 +9,8 @@ from uuid import uuid4
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
-from .common import background, button, clear, conversation_layout, flow_add, pill, pill_flow, scrolled, text, vbox
+from .common import background, button, clear, conversation_layout, pill, pill_flow, scrolled, text, vbox
+from .game_prompt import GamePrompt, PromptBox
 from .markdown import append, parts, tag_buffer
 
 PHOTO_SIZE = 215
@@ -263,10 +264,12 @@ class Conversation:
         status_row.append(self.status)
         status_row.set_visible(False)
         box.append(status_row)
-        self.entry = Gtk.Entry(placeholder_text='Your own question…' if explore else '',
-                               max_length=6000, hexpand=True, width_chars=4)
-        self.entry.update_property([Gtk.AccessibleProperty.LABEL], ['Your own question' if explore else 'Your game idea'])
-        self.entry.connect('activate', self.send)
+        if explore:
+            self.entry = Gtk.Entry(placeholder_text='Your own question…', max_length=6000, hexpand=True, width_chars=4)
+            self.entry.update_property([Gtk.AccessibleProperty.LABEL], ['Your own question'])
+            self.entry.connect('activate', self.send)
+        else:
+            self.entry = GamePrompt('Your game idea', initial, self.send)
         self.send_button = button(initial, self.send, suggest=True)
         self.reset_button = button(reset_label, self.request_reset, suggest=explore)
         self.tabs.remove_css_class('linked')
@@ -274,9 +277,9 @@ class Conversation:
         self.tabs.set_valign(Gtk.Align.CENTER)
         self.tabs.get_layout_manager().set_spacing(8)
         self.tabs.set_hexpand(True)
-        self.composer = Gtk.Box(spacing=6)
-        self.composer.append(self.entry)
         if explore:
+            self.composer = Gtk.Box(spacing=6)
+            self.composer.append(self.entry)
             self.composer.append(self.send_button)
             self.reset_button.set_tooltip_text('Clear this chat and get new questions.')
             self.reset_button.get_child().set_wrap(False)
@@ -287,26 +290,25 @@ class Conversation:
             self.tab_row.append(self.reset_button)
             self.stop_button = None
         else:
-            self.action_row = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6, row_spacing=4,
-                                          max_children_per_line=2, halign=Gtk.Align.START, valign=Gtk.Align.CENTER,
-                                          css_classes=['create-actions'])
-            flow_add(self.action_row, self.send_button)
+            self.action_row = vbox(6)
+            self.action_row.set_halign(Gtk.Align.START)
+            self.action_row.set_valign(Gtk.Align.CENTER)
+            self.action_row.add_css_class('create-actions')
+            self.action_row.append(self.send_button)
             self.direct_button = button('Make this change', direct_submit, suggest=False)
-            flow_add(self.action_row, self.direct_button)
-            self.direct_button.bind_property('visible', self.direct_button.get_parent(), 'visible')
+            self.action_row.append(self.direct_button)
             if import_submit is not None:
                 self.import_button = button('Import game', lambda _: import_submit(self.entry.get_text().strip()))
-                flow_add(self.action_row, self.import_button)
-                self.import_button.bind_property('visible', self.import_button.get_parent(), 'visible')
+                self.action_row.append(self.import_button)
                 self.import_hint = text('When ready, the imported game will be saved in Play.', 'dim-label')
                 self.import_hint.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            self.composer.append(self.action_row)
+            self.composer = PromptBox(self.entry, self.action_row)
             self.composer_group.append(composer_heading)
             self.stop_button = button('Stop', self.stop)
             self.status.set_hexpand(True)
             self.status.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             status_row.append(self.stop_button)
-            self.entry.connect('changed', lambda *_: self._create_actions())
+            self.entry.get_buffer().connect('changed', lambda *_: self._create_actions())
         self.composer_group.append(self.composer)
         if not explore and self.import_button:
             self.composer_group.append(self.import_hint)
@@ -381,6 +383,8 @@ class Conversation:
         focus = self.window.get_focus()
         restore = focus and focus.is_ancestor(group)
         group.get_parent().remove(group)
+        if not self.explore:
+            self.entry.height_limit = self.answer_scroll.get_vadjustment() if compact else None
         if compact:
             self.reading.prepend(group)
         else:
@@ -420,7 +424,9 @@ class Conversation:
     def _create_actions(self):
         offer_direct = self.saved_edit and not self.guided_edit
         send_label = self.followup if self.displayed else self.initial
-        self.send_button.set_label('Plan it' if offer_direct else send_label)
+        send_label = 'Plan it' if offer_direct else send_label
+        self.send_button.set_label(send_label)
+        self.entry.describe_shortcut(send_label)
         self.direct_button.set_visible(offer_direct and not self.locked)
         self.direct_button.set_sensitive(self.send_button.get_sensitive() and bool(self.entry.get_text().strip()))
         offer_import = bool(self.import_button and self.fresh_create and not (self.locked or self.busy or self.displayed))
@@ -428,8 +434,7 @@ class Conversation:
             self.import_button.set_visible(offer_import)
             self.import_button.set_sensitive(self.send_button.get_sensitive() and bool(self.entry.get_text().strip()))
             self.import_hint.set_visible(offer_import)
-        self.composer.set_orientation(Gtk.Orientation.VERTICAL if self.narrow_composer and (offer_direct or offer_import)
-                                      else Gtk.Orientation.HORIZONTAL)
+        self.composer.set_orientation(Gtk.Orientation.VERTICAL if self.narrow_composer else Gtk.Orientation.HORIZONTAL)
         self.stop_button.set_visible(self.busy)
         self.stop_button.set_sensitive(self.busy and not self.stop_requested)
 

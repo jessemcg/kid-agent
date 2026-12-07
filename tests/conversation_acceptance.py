@@ -25,6 +25,7 @@ from kid_agent.learn.starter_catalog import BANK
 from kid_agent.learn.turn import UNCHECKED
 from tests.wiki_fixtures import ECLIPSE, PHASE, commons, pages, raster, wiki
 from kid_agent.ui import conversation as ui, learn as learn_ui, read_aloud as speech_ui
+from kid_agent.ui.game_prompt import GamePrompt
 from kid_agent.ui.window import App, Window
 
 SAMPLE = 'Fixture thinking sample.'
@@ -45,6 +46,37 @@ def content(conv):
     if conv.answer_action and conv.question_header.get_visible():
         return visible_text(conv.question) + '\n\n' + body
     return body
+
+
+def native_keys(case):
+    """Use real GDK events, only on an explicitly selected disposable X11 display."""
+    if os.environ.get('KID_GTK_KEYS') != '1':
+        case.skipTest('set KID_GTK_KEYS=1 under Xvfb to exercise native key events')
+    import ctypes as c
+    display = Gdk.Display.get_default()
+    case.assertEqual(display.__gtype__.name, 'GdkX11Display')
+    x11, xtst = c.CDLL('libX11.so.6'), c.CDLL('libXtst.so.6')
+    x11.XOpenDisplay.argtypes, x11.XOpenDisplay.restype = [c.c_char_p], c.c_void_p
+    x11.XCloseDisplay.argtypes = [c.c_void_p]
+    x11.XSync.argtypes = [c.c_void_p, c.c_int]
+    x11.XKeysymToKeycode.argtypes, x11.XKeysymToKeycode.restype = [c.c_void_p, c.c_ulong], c.c_ubyte
+    x11.XStringToKeysym.argtypes, x11.XStringToKeysym.restype = [c.c_char_p], c.c_ulong
+    xtst.XTestFakeKeyEvent.argtypes = [c.c_void_p, c.c_uint, c.c_int, c.c_ulong]
+    connection = x11.XOpenDisplay(None)
+    case.assertTrue(connection)
+    case.addCleanup(x11.XCloseDisplay, connection)
+    case.wait(case.window.is_active)
+
+    def press(*names):
+        codes = [x11.XKeysymToKeycode(connection, x11.XStringToKeysym(name.encode())) for name in names]
+        case.assertTrue(all(codes), names)
+        for code in codes:
+            xtst.XTestFakeKeyEvent(connection, code, True, 0)
+        for code in reversed(codes):
+            xtst.XTestFakeKeyEvent(connection, code, False, 0)
+        x11.XSync(connection, False)
+
+    return press
 
 
 def descendants(widget):
@@ -1080,7 +1112,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertFalse(create.files_button.get_visible() or c.stop_button.get_visible() or c.choices.get_visible())
         self.actionable(c.entry)
         self.actionable(c.send_button)
-        entry, actions = (widget.compute_bounds(c.composer)[1] for widget in (c.entry, c.action_row))
+        entry, actions = (widget.compute_bounds(c.composer)[1] for widget in (c.entry.scroller, c.action_row))
         if c.narrow_composer:
             self.assertEqual(c.composer.get_orientation(), Gtk.Orientation.VERTICAL)
             self.assertGreaterEqual(actions.get_y(), entry.get_y() + entry.get_height())
@@ -1137,6 +1169,113 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertTrue(conv.import_button.get_visible())
         self.assertEqual(w.catalog.projects()[0], [snake])
 
+    def test_native_paragraph_keys_plan_card_and_learn(self):
+        from tests.test_core import PLAN
+        w, create = self.window, self.window.create
+        c = create.conversation
+        press = native_keys(self)
+        with patch.object(self.learn, 'submit_callback') as ask:
+            self.assertIsInstance(self.learn.entry, Gtk.Entry)
+            self.learn.entry.set_text(QUESTION)
+            self.learn.entry.grab_focus()
+            press('Return')
+            self.wait(lambda: ask.call_count == 1)
+            ask.assert_called_once_with(QUESTION)
+        w.stack.set_visible_child_name('create')
+        self.actionable(c.entry)
+        c.set_saved_edit(saved=True, guided=False)
+        self.assertEqual(c.send_button.get_label(), 'Plan it')
+        with patch.object(c, 'submit_callback') as submit, patch.object(create, '_build') as direct:
+            c.entry.grab_focus()
+            press('Return')
+            self.wait(lambda: c.entry.get_text() == '\n')
+            press('Control_L', 'Return')  # blank draft
+            press('a')
+            self.wait(lambda: c.entry.get_text() == '\na')
+            submit.assert_not_called()
+            c.entry.set_text('Line one')
+            c.entry.get_buffer().place_cursor(c.entry.get_buffer().get_end_iter())
+            press('Return')
+            press('b')
+            self.wait(lambda: c.entry.get_text() == 'Line one\nb')
+            press('Tab')
+            self.wait(lambda: w.get_focus() is c.send_button)
+            press('Shift_L', 'Tab')
+            self.wait(lambda: w.get_focus() is c.entry)
+            press('Control_L', 'Return')
+            self.wait(lambda: submit.call_count == 1)
+            submit.assert_called_once_with('Line one\nb')
+            direct.assert_not_called()
+
+        create.plan = PLAN
+        create.review()
+        modify = next(b for b in descendants(create.plan_area) if isinstance(b, Gtk.Button)
+                      and b.get_label() == 'Modify plan')
+        self.actionable(modify).emit('clicked')
+        editor = next(b for b in descendants(create.plan_area) if isinstance(b, GamePrompt))
+        send = next(b for b in descendants(create.plan_area) if isinstance(b, Gtk.Button)
+                    and b.get_label() == 'Send change')
+        self.assertIs(w.get_focus(), editor)
+        with patch.object(create, 'idea') as revision, patch.object(create, 'make') as build:
+            press('m')
+            press('Return')
+            press('n')
+            self.wait(lambda: editor.get_text() == 'm\nn')
+            revision.assert_not_called()
+            press('Tab')
+            self.wait(lambda: w.get_focus() is send)
+            press('Shift_L', 'Tab')
+            self.wait(lambda: w.get_focus() is editor, 'Shift+Tab did not return to My change to the plan', timeout=4)
+            press('Control_L', 'Return')
+            self.wait(lambda: revision.call_count == 1)
+            revision.assert_called_once_with('m\nn', from_choice=True)
+            build.assert_not_called()
+            self.assertEqual(c.entry.get_text(), 'Line one\nb')
+
+        w.set_preferences(Preferences(planner=MODEL))
+        with patch.object(c, 'launch') as launch:
+            for stop in (True, False):
+                self.actionable(send).emit('clicked')
+                self.assertTrue(c.busy)
+                self.assertTrue(launch.call_args.args[4].endswith('m\nn'))
+                if stop:
+                    c.stop()
+                else:
+                    c.fail(c.active, 'failed')
+                self.actionable(editor)
+                self.assertEqual(editor.get_text(), 'm\nn')
+                self.assertEqual(c.entry.get_text(), 'Line one\nb')
+
+    def test_prompt_clipboard_limit_selection_and_undo(self):
+        native_keys(self)  # Clipboard contents are synthetic on the isolated display.
+        c = self.window.create.conversation
+        self.window.stack.set_visible_child_name('create')
+        self.actionable(c.entry)
+        editor = c.entry
+        buffer = editor.get_buffer()
+        suffix = 'keep ☀'
+        prefix = 'a' * (6000 - len(suffix) - 3)
+        editor.set_text(prefix + suffix)
+        buffer.place_cursor(buffer.get_iter_at_offset(len(prefix)))
+        clipboard = editor.get_clipboard()
+        clipboard.set('🐸\r\n🌈\rthis does not fit')
+        editor.emit('paste-clipboard')
+        first = prefix + '🐸\n🌈' + suffix
+        self.wait(lambda: editor.get_text() == first)
+        buffer.insert_at_cursor('z')  # no room, no deletion after the cursor
+        self.assertEqual(editor.get_text(), first)
+        buffer.undo()
+        self.assertEqual(editor.get_text(), prefix + suffix)
+        buffer.redo()
+        self.assertEqual(editor.get_text(), first)
+        buffer.select_range(buffer.get_iter_at_offset(len(prefix)), buffer.get_iter_at_offset(len(prefix) + 3))
+        clipboard.set('🌟\r界!')
+        editor.emit('paste-clipboard')
+        self.wait(lambda: editor.get_text() == prefix + '🌟\n界' + suffix)
+        buffer.undo()
+        self.assertEqual(editor.get_text(), first)
+        clipboard.set_content(None)
+
     def test_create_choices_send_once_keep_draft_and_fall_back_to_write_in(self):
         from tests.gui_acceptance import PLAN, text_content
         w, create = self.window, self.window.create
@@ -1173,7 +1312,7 @@ class ConversationAcceptance(unittest.TestCase):
         c.entry.set_text('A pond game')
         self.assertTrue(c.direct_button.get_sensitive())
         self.assertFalse(requests)
-        c.entry.emit('activate')
+        c.send_button.emit('clicked')
         self.assertEqual(c.send_button.get_label(), 'Send')
         self.assertFalse(c.direct_button.get_visible())
         self.wait(c.choice_heading.get_mapped)
@@ -1202,7 +1341,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(c.entry.get_text(), 'My own idea')
         self.assertIn('What should the player do?', content(c))
         self.assertEqual(c.answer_note.get_label(), 'Type your answer and press Send')
-        c.entry.emit('activate')
+        c.send_button.emit('clicked')
         self.wait(lambda: 'How should it move?' in content(c))
         self.assertFalse(c.choice_heading.get_visible())
         self.assertTrue(c.answer_note.get_visible())
@@ -1399,7 +1538,7 @@ class ConversationAcceptance(unittest.TestCase):
         conv.entry.set_text(draft)
         count = len(requests)
         modify.emit('clicked')
-        entry = next(w for w in descendants(c.plan_area) if isinstance(w, Gtk.Entry))
+        entry = next(w for w in descendants(c.plan_area) if isinstance(w, GamePrompt))
         self.assertTrue(self.window.get_focus().is_ancestor(entry) or self.window.get_focus() is entry)
         pills = [w for w in descendants(c.plan_area) if w.has_css_class('question-pill')]
         self.assertEqual(len(pills), 3)
@@ -1408,12 +1547,13 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(conv.entry.get_text(), draft)
         self.assertEqual(len(requests), count)
         self.assertFalse(c.building)
-        entry.set_text('Animate the last bounce')
+        change = 'Animate the last bounce\nThen settle.'
+        entry.set_text(change)
         self.assertTrue(submit.is_sensitive())
-        entry.emit('activate')
+        submit.emit('clicked')
         self.wait(lambda: not conv.busy)
         self.assertEqual(conv.entry.get_text(), draft)
-        self.assertEqual(sent[2], 'Animate the last bounce')
+        self.assertEqual(sent[2], change)
         self.assertEqual(c.plan.summary_text(), old.summary_text())
         self.assertEqual(c.plan.build_brief, revised['build_brief'])
         last_handoff = c.plan.worker_text()
@@ -1443,7 +1583,7 @@ class ConversationAcceptance(unittest.TestCase):
         manifest = snake.files.parent.parent / 'project.json'
         raw = manifest.read_bytes()
         prefs = Preferences(builder=MODEL)
-        change = 'Add a round for shooting a penalty shot'
+        change = 'Add a round for shooting a penalty shot.\nUse the arrow keys.'
         create.select(snake)
         self.wait(c.direct_button.get_mapped)
         c.entry.set_text('  ' + change + '  ')
@@ -1586,7 +1726,8 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertFalse(w.game_busy(draft.id))
 
     def test_direct_without_submit_keeps_instruction_and_saved_game(self):
-        from tests.gui_acceptance import BLUE, BLUE_HTML, text_content
+        from tests.gui_acceptance import BLUE_HTML, text_content
+        change = 'Make the apples blue.\nKeep the background green.'
         from kid_agent.games.files import snapshot
         w, create = self.window, self.window.create
         c = create.conversation
@@ -1597,7 +1738,8 @@ class ConversationAcceptance(unittest.TestCase):
 
         def reply(body, seq):
             if seq == 1:
-                self.assertEqual(text_content(body['messages'][-1]['content']), BLUE)
+                self.assertEqual(text_content(body['messages'][-1]['content']), change)
+                self.assertEqual(create.approval.worker_text, change)
                 return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML})]
             return 'Almost done.', []  # Missing submit_preview is not a candidate.
 
@@ -1606,12 +1748,22 @@ class ConversationAcceptance(unittest.TestCase):
         w.set_preferences(Preferences(builder=MODEL))
         create.select(snake)
         self.wait(c.direct_button.get_mapped)
-        c.entry.set_text(BLUE)
+        c.entry.set_text('  \n  ')
+        c.direct_button.emit('clicked')
+        c.send_button.emit('clicked')
+        self.assertFalse(c.busy or requests)
+        invalid = 'Make the apples\tblue.\nKeep the background green.'
+        c.entry.set_text(invalid)
+        c.direct_button.emit('clicked')
+        self.assertIn('control characters', c.status.get_label())
+        self.assertEqual(c.entry.get_text(), invalid)
+        self.assertFalse(c.busy or requests)
+        c.entry.set_text(f'  {change}\n')
         c.direct_button.emit('clicked')
         self.wait(lambda: not c.busy)
         self.assertIn('not submitted for preview', c.status.get_label())
         self.assertIsNone(create.candidate)
-        self.assertEqual(c.entry.get_text(), BLUE)
+        self.assertEqual(c.entry.get_text(), change)
         self.assertEqual(len(requests), 2)
         self.assertEqual(manifest.read_bytes(), before)
         self.assertEqual(snapshot(snake.files), original)
@@ -2109,16 +2261,17 @@ class ConversationAcceptance(unittest.TestCase):
                 if width == 320:
                     self.assertGreater(third.compute_bounds(create.idea_pills)[1].get_y(),
                                        first.compute_bounds(create.idea_pills)[1].get_y())
-                entry = c.entry.compute_bounds(c.composer)[1]
+                entry = c.entry.scroller.compute_bounds(c.composer)[1]
                 actions = c.action_row.compute_bounds(c.composer)[1]
                 plan, direct = (b.compute_bounds(c.action_row)[1] for b in (c.send_button, c.direct_button))
                 if width == 320:
                     self.assertEqual(entry.get_width(), c.composer.get_width())
                     self.assertGreaterEqual(actions.get_y(), entry.get_y() + entry.get_height())
-                    self.assertGreater(direct.get_y(), plan.get_y())  # both actions do not fit side by side at this font size
                 else:
                     self.assertGreaterEqual(actions.get_x(), entry.get_x() + entry.get_width())
-                    self.assertEqual(direct.get_y(), plan.get_y())
+                self.assertEqual(plan.get_width(), direct.get_width())
+                self.assertEqual(plan.get_x(), direct.get_x())
+                self.assertGreaterEqual(direct.get_y(), plan.get_y() + plan.get_height())
                 self.assertLessEqual(direct.get_x() + direct.get_width(), c.action_row.get_width())
                 c.set_saved_edit(saved=True, guided=True)
                 c.show_local('What should your snake collect?', choices=('Collect a chain of bright green stars as you go',

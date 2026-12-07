@@ -170,8 +170,12 @@ class DirectChange:
     instruction: str
 
     def __post_init__(self):
-        instruction = self.instruction.strip() if isinstance(self.instruction, str) else None
-        object.__setattr__(self, 'instruction', plain(instruction, 6000, 'change'))
+        instruction = self.instruction.strip() if isinstance(self.instruction, str) else ''
+        if not 1 <= len(instruction) <= 6000:
+            raise ValueError('Write a change of 1–6,000 characters.')
+        if any(c != '\n' and unicodedata.category(c) in ('Cc', 'Cs') for c in instruction):
+            raise ValueError('Use plain text and new lines, without tabs or other control characters.')
+        object.__setattr__(self, 'instruction', instruction)
 
     def worker_text(self):
         return self.instruction

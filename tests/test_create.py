@@ -153,6 +153,14 @@ class ToolBridge(unittest.TestCase):
 
 
 class IdeasAndApprovals(unittest.TestCase):
+    def test_direct_instruction_accepts_only_plain_text_and_internal_lf(self):
+        self.assertEqual(DirectChange(' \none\n\n two🌟\n ').worker_text(), 'one\n\n two🌟')
+        longest = '🌟' * 3000 + '\n' + 'a' * 2999
+        self.assertEqual(DirectChange(longest).worker_text(), longest)
+        for value in ('', ' \n  ', longest + '!', 'one\ttwo', 'one\rtwo', 'one\x00two', 'one\x7ftwo', None):
+            with self.subTest(value=repr(value)[:48]), self.assertRaises(ValueError):
+                DirectChange(value)
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
