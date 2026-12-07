@@ -99,7 +99,7 @@ class Window(Adw.ApplicationWindow):
         self.stop_player.set_visible(False)
         header.pack_start(self.stop_player)
         menu = Gio.Menu()
-        menu.append('Parent settings', 'win.settings')
+        menu.append('Settings', 'win.settings')
         menu_button = Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=menu, tooltip_text='Menu')
         header.pack_end(menu_button)
         main.add_top_bar(header)

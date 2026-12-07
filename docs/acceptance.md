@@ -314,10 +314,10 @@ real child-facing account, or paid model call was used.
 | Maintenance | Disposable HOME/XDG with synthetic Git history exercised install, no-op, source-only update, changed-lock runtime, active-use refusal, interrupted staging, dirty source and non-fast-forward refusal, offline failure, rollback, and uninstall. Game/art/settings sentinel bytes were unchanged. A second disposable history used the full app and real locked uv runtime: `--check` worked without Pi, a source-only release reused the runtime, a changed lock provisioned a second runtime, and the installed rollback/uninstall commands worked. The public URL cannot install until `main` is published. |
 | Desktop integration | Staged `.desktop`, launcher and three icon formats validated. The maintained `project-env` environment was explicitly provisioned and the installed development launcher passed `--check`. The GNOME document portal mount ID stayed unchanged during desktop checks. |
 
-The compass icon was observed at 32 and 64 pixels against the installed GNOME
-Clocks, Disks, Loupe and Boxes masters and the official HIG examples; its
-symbolic cutout was observed at 16 and 32 pixels in light/dark contexts. The
-512px exported PNG had alpha and fully transparent corners.
+The new brown-haired Pixel Pal icon was checked at 32 and 64 pixels on light
+and dark backgrounds beside GNOME Calculator, Loupe and Boxes. The symbolic
+cowlick and glasses were checked at 16 pixels in both appearances. The 512px
+PNG has an alpha channel and four fully transparent corners.
 
 ## Latest-answer conversation checks — 2026-12-01
 

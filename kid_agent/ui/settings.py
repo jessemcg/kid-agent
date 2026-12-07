@@ -25,7 +25,7 @@ class Settings:
         self.updating = True
         self.closed = False
         self.dirty = False
-        self.dialog = Adw.Dialog(title='Parent settings', content_height=650, content_width=645)
+        self.dialog = Adw.Dialog(title='Settings', content_height=650, content_width=645)
         toolbar = Adw.ToolbarView()
         bar = Adw.HeaderBar()
         self.save_button = button('Save', self.save, suggest=True)

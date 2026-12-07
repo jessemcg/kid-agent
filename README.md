@@ -1,6 +1,6 @@
 # Kid Agent
 
-<img src="kid_agent/resources/icons/com.mcglaw.KidAgent.svg" alt="Kid Agent icon" width="128" align="right">
+<img src="kid_agent/resources/icons/com.mcglaw.KidAgent.svg" alt="Pixel Pal, a smiling kid with brown hair and blue glasses" width="128" align="right">
 
 A Linux desktop app for kids to explore questions and make their own games.
 Learn and Create use the [Pi coding agent](https://github.com/earendil-works/pi/tree/main/packages/coding-agent). Playing a saved game is offline and needs no AI account.
@@ -33,7 +33,7 @@ Press **Enter** once to uninstall, or **Ctrl+C** to cancel. This removes the ins
 
 Launch **Kid Agent** from your applications menu. Open **Play** to try Snake without setting anything up.
 
-For Learn or Create, set up Pi with a provider that permits this use. In **Parent settings → Model settings**, choose a **Tutor** for questions or a **Game planner** and **Game builder** for making games, then choose **Save**.
+For Learn or Create, set up Pi with a provider that permits this use. In **Settings → Model settings**, choose a **Tutor** for questions or a **Game planner** and **Game builder** for making games, then choose **Save**.
 
 Model providers receive submitted questions, game ideas, and relevant game files. AI usage may incur provider charges. Keep personal details out of prompts and close sensitive windows before planning or building: with desktop tools enabled, those roles can see and interact with the desktop. The optional **Remember desktop permission for Create** setting is off by default and only asks GNOME to remember permission a parent grants.
 
@@ -41,7 +41,7 @@ Model providers receive submitted questions, game ideas, and relevant game files
 
 ## Update
 
-Open **☰ → Parent settings → App updates** and select **Update**. Kid Agent checks GitHub without closing. If a new version is available, finish your work and choose **Update and restart**. Your settings and saved games stay in place.
+Open **☰ → Settings → App updates** and select **Update**. Kid Agent checks GitHub without closing. If a new version is available, finish your work and choose **Update and restart**. Your settings and saved games stay in place.
 
 ## License
 

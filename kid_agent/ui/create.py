@@ -333,7 +333,7 @@ class Create:
             return
         prefs = self.planner_prefs or self.window.preferences
         if not prefs.planner or self.window.preferences.planner != prefs.planner:
-            conv.status.set_label('Choose a Game planner model in Parent settings to send your idea. You can still play offline.')
+            conv.status.set_label('Choose a Game planner model in Settings to send your idea. You can still play offline.')
             return
         idea_game = self.game if from_choice and self.idea_key and not self.planner_prefs else None
         previous = self.plan_context
@@ -440,7 +440,7 @@ class Create:
             conv.launch(turn, 'create-planner', prefs.planner, prefs.age, prompt, tool, done,
                         workspace=workspace, tools=tools, thinking=prefs.planner_thinking, plan_message=replay, authorize=authorized,
                         first_version=not (self.game and self.game.kept),
-                        unauthorized='Choose a Game planner model in Parent settings to send your idea.')
+                        unauthorized='Choose a Game planner model in Settings to send your idea.')
 
         if idea_game:
             catalog = self.catalog
@@ -598,7 +598,7 @@ class Create:
             return
         prefs = self.window.preferences
         if not prefs.builder:
-            conv.status.set_label('Choose a Game builder model in Parent settings before building.')
+            conv.status.set_label('Choose a Game builder model in Settings before building.')
             return
         selected = self.game
         catalog = self.catalog
@@ -682,7 +682,7 @@ class Create:
                 self.reload_required = isinstance(failure, (StaleBase, FileNotFoundError))
                 conv.fail(turn, 'unavailable', str(failure))
                 return
-            changed_builder = 'The Game builder selection changed. Check Parent settings and try again.'
+            changed_builder = 'The Game builder selection changed. Check Settings and try again.'
             if not authorized():
                 conv.fail(turn, 'unavailable', changed_builder)
                 return
@@ -755,7 +755,7 @@ class Create:
             return
         prefs = self.window.preferences
         if not prefs.builder:
-            conv.status.set_label('Choose a Game builder model in Parent settings before importing.')
+            conv.status.set_label('Choose a Game builder model in Settings before importing.')
             return
         project = uuid4().hex
         if not self.window.begin_game(project):
@@ -780,7 +780,7 @@ class Create:
 
         turn = conv.start(draft, on_failure=failed, status='Checking the games folder…', stop_immediately=True)
         self.update_editor()
-        changed_builder = 'The Game builder selection changed. Check Parent settings and try again.'
+        changed_builder = 'The Game builder selection changed. Check Settings and try again.'
 
         def authorized():
             current = self.window.preferences

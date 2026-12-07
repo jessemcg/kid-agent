@@ -252,7 +252,7 @@ class Conversation:
         self.terminal_area = vbox()
         self.terminal_area.add_css_class('conversation-card')
         self.terminal_area.set_overflow(Gtk.Overflow.HIDDEN)
-        self.stack.add_titled(self.terminal_area, 'pi', 'Pi session')
+        self.stack.add_titled(self.terminal_area, 'pi', 'Terminal')
         if answer_action is not None:
             self.stack.connect('notify::visible-child-name', self._answer_view_changed)
 
@@ -347,7 +347,7 @@ class Conversation:
 
     def show_terminal_placeholder(self):
         clear(self.terminal_area)
-        desc = text('The Pi session will appear here when Pi starts.', 'dim-label')
+        desc = text('When Pi starts, you’ll see what it’s doing here.', 'dim-label')
         desc.set_margin_top(8)
         self.terminal_area.append(desc)
 
@@ -690,7 +690,7 @@ class Conversation:
         return label
 
     def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, tools=None,
-               thinking='off', authorize=None, unauthorized='Choose a Tutor model in Parent settings to ask questions.',
+               thinking='off', authorize=None, unauthorized='Choose a Tutor model in Settings to ask questions.',
                plan_message=False, variant=None, workspace=None, first_version=None):
         if presentation is None or presentation is not self.active:
             return

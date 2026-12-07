@@ -5,11 +5,11 @@
 Learn something. Make a game. Play what you made. Kid Agent is a GTK 4 /
 libadwaita desktop app. **Play is offline**. Learn and game planning/building
 use explicitly selected Pi models. A submission opens
-**Pi session** with a spinner and the real Pi terminal. It shows Pi’s native startup logo
+**Terminal** with a spinner and the real Pi terminal. It shows Pi’s native startup logo
 and lists the extensions loaded for this child session, not the parent’s extensions.
 The scrollbar appears only when the session has scrollback. It shows any
 reasoning the selected model actually exposes. To share output, select text in
-**Pi session**, then press **Ctrl+Shift+C** or choose **Copy** from the right-click menu.
+**Terminal**, then press **Ctrl+Shift+C** or choose **Copy** from the right-click menu.
 In Create, click the terminal and type directly into Pi while planning or building your own game. Enter sends a message;
 Pi handles its normal shortcuts, slash commands and `!` shell commands. Shell commands run as your desktop
 user, not inside the game sandbox. Use Create's plan and build controls for results you want to review and save.
@@ -23,7 +23,7 @@ retries it automatically.
   or type your own and press Enter or **Ask**. Tapping a question leaves any draft
   alone. After each answer, **Explore next** offers follow-up questions above the reader. On narrow or short
   windows they scroll with the answer; **↑ Explore next** at the end takes you back
-  to the first pill. **Start over**, beside the Answer and Pi session tabs, immediately
+  to the first pill. **Start over**, beside the Answer and Terminal tabs, immediately
   clears the conversation and draft and gets new starter questions. Larger,
   emoji-friendly answers keep citations out of the way. Tap **Read aloud** beside
   a completed answer to hear it offline. Reading normally starts while the rest
@@ -31,7 +31,7 @@ retries it automatically.
   little longer at the start or pause briefly to catch up. Tap the same button
   to cancel preparation or stop reading. Once the full recording is ready you
   can replay it without preparing it again; leaving the answer clears it. Nothing
-  is read automatically. Change **Read-aloud voice** in **Parent settings → General**
+  is read automatically. Change **Read-aloud voice** in **Settings → General**
   and choose **Save** to use **Zoey (female)** (the default) or **Easton (male)**.
   A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
@@ -110,7 +110,7 @@ retries it automatically.
   card. The library starts with one editable Snake example, credited to Steven
   Lambert. **Delete…** moves the whole project, including previous versions, to
   desktop Trash after confirmation. No permanent-delete fallback; deleting
-  Snake does not make it reappear. Play uses the library selected in Parent settings.
+  Snake does not make it reappear. Play uses the library selected in Settings.
 
 ### Games you can import
 
@@ -135,7 +135,7 @@ gets an “agent tested” badge.
 
 ### Remember desktop permission for Create (optional)
 
-1. In the Linux account the child uses, open **Parent settings → General**,
+1. In the Linux account the child uses, open **Settings → General**,
    turn on **Remember desktop permission for Create**, choose **Save**, and start
    a fresh Create session. When GNOME first requests access, the **parent**
    selects the intended screen if asked, enables **Allow Remote Interaction**
@@ -164,7 +164,7 @@ gets an “agent tested” badge.
 ### Share one games folder with your household
 
 1. Jesse chooses a writable Dropbox folder and marks it available offline.
-   It can already contain other files; no ownership or mode change is needed. In **Parent settings → General → Games folder**,
+   It can already contain other files; no ownership or mode change is needed. In **Settings → General → Games folder**,
    choose that folder, **Save**, then confirm **Start library**. The chosen folder
    itself is the library; Kid Agent does not put a `projects/` folder inside it.
 2. **After Dropbox finishes syncing**, Kelly marks his local copy available offline,
@@ -191,7 +191,7 @@ objects/refs and required directories (even empty Git ref directories). A sync
 client that omits files or directories may not work. Dropbox does not need to
 preserve owner-only permissions. Give each participant **Can edit** access in
 Dropbox and make sure their Linux account can read and write the local copy. If the folder
-is unavailable, use **Retry** in Play or choose another folder in Parent settings.
+is unavailable, use **Retry** in Play or choose another folder in Settings.
 If a game is waiting for files, let sync finish before editing it. Play cannot
 detect every missing optional asset or tell you when Dropbox is done.
 
@@ -255,7 +255,7 @@ Afterward, open **Kid Agent** from the launcher or run `~/.local/bin/kid-agent`.
 Choose either this installation or the Desktop_Files installation: they use the
 same desktop ID and neither is supposed to adopt the other's files.
 
-Choose **☰ → Parent settings → App updates → Update** to check GitHub while Kid Agent stays open. If a new version is available, finish any game, preview or draft and choose **Update and restart**. Kid Agent installs the latest official version and reopens when it’s ready. If the update fails, you can reopen and retry. There are no automatic update checks.
+Choose **☰ → Settings → App updates → Update** to check GitHub while Kid Agent stays open. If a new version is available, finish any game, preview or draft and choose **Update and restart**. Kid Agent installs the latest official version and reopens when it’s ready. If the update fails, you can reopen and retry. There are no automatic update checks.
 
 Source-only releases reuse
 the same dependency runtime; changed locks are built and checked in a separate
@@ -287,7 +287,7 @@ as a repair.
 **Online features are on by default.** A model-backed activity still needs a
 model selected for its role. Check that the account terms allow this use before
 selecting a model; leave the role **Not selected** otherwise. No credentials ship
-with the app. **Parent settings → General → Child age** adjusts the language and
+with the app. **Settings → General → Child age** adjusts the language and
 examples for ages 8–12.
 
 - Install an independently managed [Pi](https://github.com/earendil-works/pi),
@@ -296,7 +296,7 @@ examples for ages 8–12.
   profile instead of loading global extensions/settings. Pi checks for `fd` and `rg`
   even in read-only sessions. Kid Agent reuses these helpers from Pi’s installed
   `bin` cache when available; Pi can also find `fd` (or `fdfind`) and `rg` on the
-  launcher’s PATH. If missing, Pi warns rather than downloading at startup. In **Parent settings → Model settings**,
+  launcher’s PATH. If missing, Pi warns rather than downloading at startup. In **Settings → Model settings**,
   choose the Tutor, Game planner and Game builder models you need, and set each
   model's **Reasoning effort** if it supports reasoning. Effort defaults to Off;
   Pi maps the requested effort to what the model supports. Click **Save** to
@@ -315,7 +315,7 @@ examples for ages 8–12.
   effort. It does not use evidence tools or show a Pi session. If no Tutor is
   selected, Pi is missing, or the request fails or reaches its 10-second deadline, Learn
   offers reviewed local questions. Those questions are available offline, but
-  getting an answer requires selecting a Tutor model in Parent settings.
+  getting an answer requires selecting a Tutor model in Settings.
 - When a child asks a question, the selected Tutor receives it at the saved
   reasoning effort. Wikipedia is the only external source for answer text;
   when no article is delivered, the Tutor can still explain from general knowledge.

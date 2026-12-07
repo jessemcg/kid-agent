@@ -220,7 +220,7 @@ It is not a sandbox against another program running as the same Linux user.
   cannot be installed. Normal WebKit Linux sandboxing is not disabled. Trusted
   native Back/Escape and the parent's stop action do not rely on game code.
 - For household sharing, Jesse picks a writable Dropbox folder and
-  chooses it in Parent settings, saves, and confirms initialization. After sync,
+  chooses it in Settings, saves, and confirms initialization. After sync,
   Kelly selects his local offline copy of the same folder. Share only with trusted
   household members on compatible Kid Agent versions. No Dropbox credentials
   enter the app; only the path and expected identity are stored in local settings.

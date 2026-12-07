@@ -1,11 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <title>Pocket explorer’s compass</title>
-  <defs><linearGradient id="brass" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f8e45c"/><stop offset="1" stop-color="#f5a623"/></linearGradient></defs>
-  <g id="bail"><rect x="51" y="7" width="26" height="21" rx="9" fill="#9a6815"/><rect x="51" y="4" width="26" height="21" rx="9" fill="#f6d32d"/><rect x="57" y="10" width="14" height="10" rx="4" fill="#865e18"/></g>
-  <circle id="lower-rim" cx="64" cy="70" r="52" fill="#915817"/>
-  <circle id="brass-rim" cx="64" cy="66" r="52" fill="url(#brass)"/>
-  <circle cx="64" cy="66" r="43" fill="#8f5c19"/>
-  <circle id="dial" cx="64" cy="68" r="40" fill="#153f54"/>
-  <path id="dial-marks" fill="#81b3b8" d="M62 32h4v8h-4zM62 96h4v8h-4zM28 66h8v4h-8zM92 66h8v4h-8z"/>
-  <g id="needle"><path fill="#ff795f" d="M88 42 75 76 53 60Z"/><path fill="#f7edcc" d="M40 94 53 60 75 76Z"/><circle cx="64" cy="68" r="5" fill="#1e5263"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" shape-rendering="crispEdges">
+  <title>Pixel Pal — KidAgent</title>
+  <desc>A smiling kid with a walnut-brown cowlick, oversized midnight-blue glasses and a teal sweatshirt, drawn on a sprite grid.</desc>
+  <g transform="scale(4)">
+    <g id="sweatshirt">
+      <path fill="#186572" d="M6 29v-2h2v-2h5v-2h6v2h5v1h2v2h1v2H6z"/>
+      <path fill="#30b6ac" d="M6 29v-2h2v-2h5v-2h6v2h5v1h2v3z"/>
+      <path fill="#186572" d="M12 25h8v1h-2v1h-4v-1h-2z"/>
+    </g>
+    <g id="head">
+      <path fill="#cb795e" d="M6 10h20v5h3v4h-1v1h-3v2h-2v2h-3v1h-7v-1h-3v-2H8v-2H5v-1H3v-4h3z"/>
+      <path fill="#ffbd88" d="M7 10h18v9h-1v2h-2v2h-3v1h-6v-1h-3v-2H8v-2H7zM3 16h3v2H3zm23 0h3v2h-3z"/>
+      <path fill="#9a4844" d="M13 20h7v1h-1v1h-4v-1h-2z"/>
+      <path fill="#fff4d7" d="M14 20h5v1h-5z"/>
+    </g>
+    <g id="cowlick">
+      <path fill="#543d30" d="M4 15V9h1V7h2V5h5V3h-2V2h5v1h2v2h3V4h3v2h3v2h1v7h-3v-4h-2V9h-3v2h-4v1h-3v-2H9v3H7v2z"/>
+      <path fill="#806046" d="M4 11V9h1V7h2V5h5V3h-2V2h5v1h2v2h3V4h3v2h2v2h-5V7h-2v2h-4v1h-2V8H9v1H7v2z"/>
+      <path fill="#aa825c" d="M7 6h6V5h2v2h-5v1H7z"/>
+    </g>
+    <g id="spectacles">
+      <path fill="#223249" d="M3 13h2v-1h9v1h1v1h2v-1h1v-1h9v1h2v2h-2v3h-1v1h-8v-1h-1v-2h-2v2h-1v1H6v-1H5v-3H3z"/>
+      <path fill="#ade6e7" d="M7 14h6v3H7zm12 0h6v3h-6z"/>
+      <path fill="#f5ffef" d="M7 14h3v1H9v1H7zm12 0h3v1h-1v1h-2z"/>
+      <path fill="#283349" d="M10 15h2v2h-2zm12 0h2v2h-2z"/>
+    </g>
+  </g>
 </svg>

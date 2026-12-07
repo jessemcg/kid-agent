@@ -1078,7 +1078,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertTrue(c.tabs.get_mapped())
         self.assertTrue(c.reset_button.get_mapped())
         self.assertEqual([widget.get_label() for widget in descendants(c.tabs) if isinstance(widget, Gtk.Label)],
-                         ['Answer', 'Pi session'])
+                         ['Answer', 'Terminal'])
         self.assertEqual(c.reset_button.get_label(), 'Start over')
         self.assertEqual(c.reset_button.get_tooltip_text(), 'Clear this chat and get new questions.')
         self.assertTrue(c.reset_button.has_css_class('suggested-action'))
@@ -1125,7 +1125,7 @@ class ConversationAcceptance(unittest.TestCase):
         c.entry.set_text('A draft stays put')
         c.stack.set_visible_child_name('pi')
         self.assertTrue(title.get_mapped())
-        self.assertEqual(c.terminal_area.get_first_child().get_label(), 'The Pi session will appear here when Pi starts.')
+        self.assertEqual(c.terminal_area.get_first_child().get_label(), 'When Pi starts, you’ll see what it’s doing here.')
         self.assertEqual(c.entry.get_text(), 'A draft stays put')
         self.assertFalse(w.catalog.root.exists())
         self.assertEqual([w.stack.get_pages().get_item(i).get_name() for i in range(3)], ['learn', 'create', 'play'])
@@ -2177,7 +2177,7 @@ class ConversationAcceptance(unittest.TestCase):
                 self.assertIs(w.get_focus(), c.choices.get_child_at_index(1).get_child())
                 self.assertTrue(focused.grab_focus())
                 self.assertTrue(focused.activate())  # same GTK action as a keyboard activation
-                self.wait(lambda: 'Parent settings' in c.status.get_label())
+                self.wait(lambda: 'Settings' in c.status.get_label())
                 self.assertEqual(c.entry.get_text(), 'Keep this draft')
 
                 c.show_picture(c.displayed, {'alt': 'A fixture photo', 'credit': 'Credit',
@@ -2301,7 +2301,7 @@ class ConversationAcceptance(unittest.TestCase):
         before = c.choice_labels
         c.entry.set_text('An unrelated draft')
         c.choices.get_first_child().get_child().emit('clicked')
-        self.assertIn('Parent settings', c.status.get_label())
+        self.assertIn('Settings', c.status.get_label())
         self.assertEqual(c.entry.get_text(), 'An unrelated draft')
         self.assertEqual(c.choice_labels, before)
         c.entry.set_text(QUESTION)

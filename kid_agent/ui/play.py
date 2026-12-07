@@ -262,7 +262,7 @@ class Play:
                 notice = text(str(error), 'error')
                 notice.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
                 self.status.append(notice)
-                for label, action in [('Retry', self.refresh), ('Parent settings', self.window.settings)]:
+                for label, action in [('Retry', self.refresh), ('Settings', self.window.settings)]:
                     control = button(label, lambda _, action=action: action())
                     control.set_halign(Gtk.Align.START)
                     self.status.append(control)

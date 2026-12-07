@@ -11,7 +11,7 @@ from .common import background, view_title
 from .conversation import Conversation
 from .read_aloud import ReadAloud
 
-OFFLINE = 'Choose a Tutor model in Parent settings to ask questions. Play works offline.'
+OFFLINE = 'Choose a Tutor model in Settings to ask questions. Play works offline.'
 
 
 def starter_key(prefs):
