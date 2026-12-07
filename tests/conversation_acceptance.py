@@ -148,40 +148,44 @@ class ConversationAcceptance(unittest.TestCase):
         c.fail(turn, 'failed')
         self.assertFalse(control.button.get_visible())
 
-        def prepare(voice, text, cancel):
-            job = SimpleNamespace(voice=voice, text=text, cancel=cancel, release=Event(), error=None)
+        pcm = b'\x01\x02' * (speech_ui.speech.FRAME_BYTES // 2)
+
+        def stream(voice, text, cancel, on_pcm):
+            job = SimpleNamespace(voice=voice, text=text, cancel=cancel, prefix=Event(), release=Event(), error=None)
             jobs.append(job)
-            if not job.release.wait(10):
-                raise TimeoutError
+            assert job.prefix.wait(10)
+            on_pcm(pcm)
+            on_pcm(pcm)
+            assert job.release.wait(10)
+            on_pcm(pcm[:2])  # even a cancelled worker may deliver a late result
             if job.error:
                 raise speech_ui.speech.SpeechError(job.error)
-            return bytes([len(jobs)])  # simulate even a cancelled worker producing a late WAV
+            return True
 
-        def media(audio):
-            # Test GTK-facing callbacks with an inert Player; the actual backend
-            # is exercised separately by tests.speech_acceptance.
-            class Fixture:
-                playing, ended, error = False, False, None
-                def __init__(self):
-                    self.audio, self.signals = audio, {}
-                def play(self): self.playing = True
-                def pause(self): self.playing = False
-                def clear(self): assert not self.playing and not self.signals
-                def get_error(self): return self.error
-                def get_ended(self): return self.ended
-                def connect(self, name, callback, key):
-                    self.signals[name] = (callback, key)
-                    return name
-                def disconnect(self, name): del self.signals[name]
-                def notify(self, name):
-                    callback, key = self.signals[f'notify::{name}']
-                    callback(self, None, key)
-            players.append(Fixture())
-            return players[-1], None
+        class Fixture:
+            playing = ended = error = False
+            queued = 0
 
-        self.scope.enter_context(patch.object(speech_ui.speech, 'prepare', prepare))
-        self.scope.enter_context(patch.object(speech_ui, 'player_for', media))
-        self.scope.callback(lambda: [job.release.set() for job in jobs])
+            def __init__(self, _gst, recording):
+                self.recording = recording
+                players.append(self)
+
+            def play(self): self.playing = True
+            def close(self): self.playing = False
+
+            def poll(self):
+                assert self.playing
+                if self.error:
+                    raise RuntimeError('Audio device failed')
+                self.queued = self.recording.status()[0]
+                return self.ended
+
+        self.scope.enter_context(patch.object(speech_ui.speech, 'stream', stream))
+        self.scope.enter_context(patch.object(speech_ui, 'StreamPlayer', Fixture))
+        ready = Event()
+        ready.set()
+        self.scope.enter_context(patch.object(speech_ui, 'registry', SimpleNamespace(ready=ready, gst=object())))
+        self.scope.callback(lambda: [(job.prefix.set(), job.release.set()) for job in jobs])
 
         def completed():
             turn = c.start('Do not read this question')
@@ -209,43 +213,77 @@ class ConversationAcceptance(unittest.TestCase):
         tap()  # no new child until the cancelled one is reaped
         self.assertTrue(first.cancel.is_set())
         self.assertFalse(control.button.get_sensitive())
+        first.prefix.set()
         first.release.set()
         self.wait(control.button.get_sensitive)
         self.assertFalse(players)
+        self.assertIsNone(control.cached)
 
-        for failure in (speech_ui.speech.MISSING, speech_ui.speech.UNSUPPORTED, speech_ui.speech.TIMEOUT):
-            job = start_job()
-            job.error = failure
-            job.release.set()
-            self.wait(lambda: control.job is None)
-            self.assertEqual(control.feedback.get_label(), failure)
-            self.assertIn('29.5 days', content(c))
-            self.assertFalse(players)
-        start_job().release.set()
-        self.wait(lambda: players and players[-1].playing)
-        players[-1].ended = True
-        players[-1].notify('ended')
-        self.wait(lambda: control.player is None)
+        def playing(job):
+            job.prefix.set()
+            self.wait(lambda: control.player and control.player.queued)
+            self.assertEqual(control.button.get_tooltip_text(), 'Stop reading')
+            self.assertIsNotNone(control.job)
+            self.assertIsNone(control.cached)
+            return control.player
+
+        job = start_job()
+        player = playing(job)
+        self.assertTrue(c.show_picture(displayed, picture_fixture('late').metadata, pixbuf(440, 210)))
+        self.assertIs(control.player, player)
+        queued = player.queued
         tap()
-        self.assertIs(players[0].audio, players[1].audio)
-        self.assertEqual(len(jobs), 5)
+        tap()
+        self.assertTrue(job.cancel.is_set())
+        self.assertFalse(player.playing)
+        job.release.set()
+        self.wait(control.button.get_sensitive)
+        self.assertEqual(player.queued, queued)
+        self.assertIsNone(control.cached)
+
+        job = start_job()
+        player = playing(job)
+        job.error = speech_ui.speech.TIMEOUT
+        job.release.set()
+        self.wait(lambda: control.job is None)
+        self.assertEqual(control.feedback.get_label(), job.error)
+        self.assertIn('29.5 days', content(c))
+        self.assertFalse(player.playing)
+        self.assertIsNone(control.cached)
+        self.assertTrue(c.send_button.get_sensitive())
+
+        job = start_job()
+        player = playing(job)
+        job.release.set()
+        self.wait(lambda: control.cached is not None)
+        self.assertTrue(player.playing)  # synthesis finished, but the sink has not drained
+        player.ended = True
+        self.wait(lambda: control.player is None)
+        count = len(jobs)
+        tap()
+        self.wait(lambda: control.player is not None)
+        self.assertIs(control.player.recording, player.recording)
+        self.assertEqual(len(jobs), count)
         tap()
         self.assertFalse(players[-1].playing)
         tap()
-        players[-1].error = RuntimeError('Audio device failed')
-        players[-1].notify('error')
+        self.wait(lambda: control.player is not None)
+        players[-1].error = True
         self.wait(lambda: control.feedback.get_label() == speech_ui.NO_PLAYBACK)
+        self.assertEqual(len(jobs), count)
         tap()
+        self.wait(lambda: control.player is not None)
         c.stack.set_visible_child_name('pi')
         self.assertFalse(players[-1].playing)
-        self.assertIsNone(control.audio)
+        self.assertIsNone(control.cached)
         c.stack.set_visible_child_name('answer')
         self.wait(control.button.get_mapped)
 
         for destination in ('followup', 'pi', 'create', 'play', 'voice', 'reset', 'close'):
             with self.subTest(destination=destination):
                 job = start_job()
-                played = len(players)
+                player = playing(job)
+                played, queued = len(players), player.queued
                 if destination == 'followup':
                     failed = c.start('A failed follow-up')
                     self.assertFalse(control.button.get_visible())
@@ -270,9 +308,11 @@ class ConversationAcceptance(unittest.TestCase):
                     window.quit()
                     self.assertFalse(control.button.get_visible())
                 self.assertTrue(job.cancel.is_set())
+                self.assertFalse(player.playing)
                 job.release.set()
                 self.wait(lambda: control.job is None)
-                self.assertEqual(len(players), played)
+                self.assertIsNone(control.cached)
+                self.assertEqual((len(players), player.queued), (played, queued))
                 if destination == 'reset':
                     completed()
                 elif destination != 'close':

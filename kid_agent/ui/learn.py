@@ -48,6 +48,7 @@ class Learn:
         self.wanted = self.running = None
 
     def _first_showing(self, *_):
+        self.read_aloud.prime()
         if not self.started:
             self._find_starters()
 

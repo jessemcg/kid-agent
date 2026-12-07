@@ -10,6 +10,7 @@ import stat
 import struct
 import subprocess
 import sys
+from threading import Lock
 from time import monotonic
 
 from ..paths import RESOURCES
@@ -20,8 +21,18 @@ CATALOG_IDS = dict(zip(VOICES, ('NbpkqMVS3CJeq2j8', 'LMDIYE0Oa377Qh6Z')))
 MAX_TEXT = 32_000  # UTF-16 code units; same bound as a completed Pi answer
 REQUEST_LIMIT = MAX_TEXT * 3 + max(map(len, VOICES)) + 1  # worst-case UTF-8 bytes
 RATE = 24_000
+SAMPLE_BYTES = 2
+FRAME_BYTES = RATE * SAMPLE_BYTES * 80 // 1000
+START_BYTES = 2 * FRAME_BYTES
+SLOW_START_BYTES = 16 * FRAME_BYTES  # 1.28 s, a later native Phonon chunk
+SLOW_FRAME_GAP = .050
+MAX_PCM = 5 * 60 * RATE * SAMPLE_BYTES
+# Magic, version, channels, signed sample bits, byte order ('L'), sample rate.
+PCM_HEADER = struct.pack('<4sBBBBI', b'KPCM', 1, 1, 16, ord('L'), RATE)
+# Unsigned LE byte length followed by PCM. A zero length marks the end and
+# is followed by the total PCM byte count, then EOF.
+PCM_COUNT = struct.Struct('<I')
 WAV_HEADER = struct.Struct('<4sI4s4sIHHIIHH4sI')
-MAX_WAV = WAV_HEADER.size + 5 * 60 * RATE * 2
 WATCHDOG = 180
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = RESOURCES / 'vendor/phonon-40m-en'
@@ -143,15 +154,98 @@ def wav_header(pcm_size):
                            b'data', pcm_size)
 
 
-def validate_wav(audio):
-    size = len(audio)
-    if not WAV_HEADER.size < size <= MAX_WAV or size % 2 or audio[:WAV_HEADER.size] != wav_header(size - WAV_HEADER.size):
-        raise SpeechError(FAILED)
+class Recording:
+    """One growing PCM copy. The worker only appends; GTK owns completion and playback."""
+
+    def __init__(self):
+        self._pcm = bytearray()
+        self._lock = Lock()
+        self._first_at = None
+        self._start_bytes = START_BYTES
+        self.complete = False
+
+    def append(self, frame):
+        with self._lock:
+            end = len(self._pcm) + len(frame)
+            if end > MAX_PCM:
+                raise SpeechError(TOO_LONG)
+            if self._first_at is None:
+                self._first_at = monotonic()
+            elif len(self._pcm) < START_BYTES <= end and monotonic() - self._first_at > SLOW_FRAME_GAP:
+                self._start_bytes = SLOW_START_BYTES
+            self._pcm.extend(frame)
+
+    def status(self):
+        with self._lock:
+            size = len(self._pcm)
+            return size, bool(size and (self.complete or size >= self._start_bytes))
+
+    def read(self, start, end):
+        with self._lock:
+            return bytes(memoryview(self._pcm)[start:end])
+
+    def wav(self):
+        if not self.complete:
+            raise SpeechError(FAILED)
+        return wav_header(len(self._pcm)) + self._pcm
 
 
-def _exchange(process, request, cancel, deadline):
+class _Frames:
+    """Incremental parser; only a single pipe read and an incomplete record are buffered."""
+
+    def __init__(self):
+        self.pending = bytearray()
+        self.header = False
+        self.short = b''
+        self.total = 0
+        self.ended = False
+
+    def feed(self, block):
+        self.pending.extend(block)
+        if not self.header:
+            if len(self.pending) < len(PCM_HEADER):
+                return
+            if self.pending[:len(PCM_HEADER)] != PCM_HEADER:
+                raise SpeechError(FAILED)
+            del self.pending[:len(PCM_HEADER)]
+            self.header = True
+
+        field = PCM_COUNT.size
+        while self.pending:
+            if self.ended:
+                raise SpeechError(FAILED)
+            if len(self.pending) < field:
+                return
+            size, = PCM_COUNT.unpack_from(self.pending)
+            if size == 0:
+                if len(self.pending) < 2 * field:
+                    return
+                total, = PCM_COUNT.unpack_from(self.pending, field)
+                if not total or total != self.total or len(self.pending) != 2 * field:
+                    raise SpeechError(FAILED)
+                self.pending.clear()
+                self.ended = True
+                if self.short:
+                    yield self.short
+                return
+            if size > FRAME_BYTES or size % SAMPLE_BYTES or self.short:
+                raise SpeechError(FAILED)
+            if self.total + size > MAX_PCM:
+                raise SpeechError(TOO_LONG)
+            if len(self.pending) < field + size:
+                return
+            pcm = bytes(self.pending[field:field + size])
+            del self.pending[:field + size]
+            self.total += size
+            if size == FRAME_BYTES:
+                yield pcm
+            else:
+                self.short = pcm  # a short frame is valid only as the last frame
+
+
+def _exchange(process, request, cancel, deadline, on_pcm):
     """Bound both pipes without writing to disk or allocating for an unlimited child reply."""
-    audio = bytearray()
+    frames = _Frames()
     pending = memoryview(request)
     with DefaultSelector() as selector:
         for pipe, mode in ((process.stdin, EVENT_WRITE), (process.stdout, EVENT_READ)):
@@ -159,30 +253,35 @@ def _exchange(process, request, cancel, deadline):
             selector.register(pipe, mode)
         while selector.get_map():
             if cancel.is_set():
-                return None
+                return False
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise SpeechError(TIMEOUT)
             for key, mode in selector.select(min(.05, remaining)):
+                if mode == EVENT_WRITE:
+                    try:
+                        pending = pending[os.write(key.fd, pending[:65536]):]
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        pending = pending[len(pending):]
+                    if not pending:
+                        selector.unregister(key.fileobj)
+                        process.stdin.close()
+                    continue
                 try:
-                    if mode == EVENT_WRITE:
-                        try:
-                            pending = pending[os.write(key.fd, pending[:65536]):]
-                        except BrokenPipeError:
-                            pending = pending[len(pending):]
-                        if not pending:
-                            selector.unregister(key.fileobj)
-                            process.stdin.close()
-                    else:
-                        block = os.read(key.fd, min(65536, MAX_WAV + 1 - len(audio)))
-                        if not block:
-                            selector.unregister(key.fileobj)
-                        else:
-                            audio.extend(block)
-                            if len(audio) > MAX_WAV:
-                                raise SpeechError(TOO_LONG)
+                    block = os.read(key.fd, 65536)
                 except BlockingIOError:
                     continue
+                if not block:
+                    selector.unregister(key.fileobj)
+                    continue
+                for pcm in frames.feed(block):
+                    if cancel.is_set():
+                        return False
+                    if monotonic() >= deadline:
+                        raise SpeechError(TIMEOUT)
+                    on_pcm(pcm)
     # The pipe can close before the child has exited. Keep cancel/deadline active.
     while not cancel.is_set():
         remaining = deadline - monotonic()
@@ -194,15 +293,19 @@ def _exchange(process, request, cancel, deadline):
             continue
         if code:
             raise SpeechError(WORKER_ERRORS.get(code, FAILED))
-        validate_wav(audio)
-        return bytes(audio)
-    return None
+        if not frames.ended:
+            raise SpeechError(FAILED)
+        return not cancel.is_set()
+    return False
 
 
-def prepare(voice, text, cancel):
-    """Off the GTK loop. No stdout bytes go to GTK until success, validation and reap."""
+def stream(voice, text, cancel, on_pcm):
+    """Run off GTK; on_pcm must not block. True means validated EOS, EOF and clean exit.
+
+    False means cancelled. SpeechError can follow a previously delivered prefix.
+    """
     if cancel.is_set():
-        return None
+        return False
     if not valid_request(voice, text):
         raise SpeechError(TOO_LONG)
     if not can_load():
@@ -215,7 +318,7 @@ def prepare(voice, text, cancel):
                           cwd=PACKAGE_ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as worker:
         try:
-            return _exchange(worker, request, cancel, deadline)
+            return _exchange(worker, request, cancel, deadline, on_pcm)
         finally:
             if worker.poll() is None:
                 worker.kill()

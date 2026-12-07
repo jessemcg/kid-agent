@@ -490,3 +490,45 @@ conversation cases, full Learn/Create/Play GUI workflow and offline player probe
 passed. The full conversation suite was not wholly green; the saved-game direct
 button mapping and first-idea focus failures also reproduced on unchanged HEAD
 on the live desktop. The direct-edit Stop case passed when rerun in isolation.
+
+## Learn Read aloud — streaming playback (2026-12-06)
+
+Home desktop, Ryzen 9 7950X, CPU-only Phonon 40M / `ptts==0.8.1`. Tested a
+locked disposable checkout with temporary HOME/XDG data and the existing local
+GNOME/Wayland desktop bus. No live Tutor request, child data, or audio settings
+changes. The live document portal mount was unchanged.
+
+`python -m tests.speech_acceptance --benchmark 5` measures from the actual
+Learn button handler until the muted real sink's playback position passes the
+first nonzero PCM sample. This is not sound measured at the speaker. With a
+warm plugin registry, each cell had five fresh workers:
+
+| Voice | Answer words | Median (s) | P90 (s) |
+| --- | ---: | ---: | ---: |
+| Zoey | 40 | 0.364 | 0.472 |
+| Easton | 40 | 0.357 | 0.368 |
+| Zoey | 160 | 0.361 | 0.381 |
+| Easton | 160 | 0.358 | 0.362 |
+
+Overall median **0.360 s**, P90 **0.374 s** (targets 0.75/1.00 s). Every
+160-word tap started playing before its worker exited. In a separate
+`--cold-registry` run with an empty registry path, registry initialization took
+1.820 s from the first Learn map; tap to the muted sink took 1.422 s because some
+initialization had already run before the tap. The unmodified production
+`autoaudiosink` also selected the local PulseAudio-compatible sink and drained
+an all-zero fixture. These timings do not establish subjective audio quality
+or performance on older processors or other systems.
+
+- `python -m unittest discover -s tests -v`: 140 cases, 12 opt-in skips.
+  `kid-agent --check`, installer shell syntax, and the GTK conversation
+  read-aloud lifecycle case passed.
+- `python -m tests.speech_acceptance`: muted playback, sink drain, worker-free
+  replay, late picture, and Stop. The two live worker cancellation checks
+  took 49 ms before playback and 23 ms while playing; Stop cleared the audio
+  queue and did not leave a replayable partial recording. GNOME AT-SPI also
+  exposed **Read aloud → Stop reading → Read aloud** on the disposable window.
+- `--stall`: clocked sink received identical ordered PCM through two forced
+  stalls, including the short last frame. First refill needs 480 ms; a second
+  stall waits for completion. `--buffered`, `--no-media` and `--bad-device`
+  checked the muted GTK compatibility path, unavailable GTK media, and a
+  real sink connection failure with no second playback attempt.

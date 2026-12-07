@@ -26,9 +26,11 @@ retries it automatically.
   to the first pill. **Start over**, beside the Answer and Pi session tabs, immediately
   clears the conversation and draft and gets new starter questions. Larger,
   emoji-friendly answers keep citations out of the way. Tap **Read aloud** beside
-  a completed question to prepare the whole answer offline and hear it when ready.
-  Tap again while it is preparing or reading to cancel or stop. After it finishes,
-  tap to replay the same audio; leaving the answer clears that recording. Nothing
+  a completed answer to hear it offline. Reading normally starts while the rest
+  of the speech is still being prepared. On a slower computer, it may wait a
+  little longer at the start or pause briefly to catch up. Tap the same button
+  to cancel preparation or stop reading. Once the full recording is ready you
+  can replay it without preparing it again; leaving the answer clears it. Nothing
   is read automatically. Change **Read-aloud voice** in **Parent settings → General**
   and choose **Save** to use **Zoey (female)** (the default) or **Easton (male)**.
   A small **References**
@@ -201,13 +203,17 @@ requires **girepository-2.0** (not only the old girepository-1.0). See
 Read aloud uses Gradium's stock Phonon wheel on the CPU: Linux x86-64 needs an
 **x86-64-v3** processor (including AVX2, FMA and F16C); Linux ARM64 has its own
 wheel. An unsupported processor does not prevent using Learn, Create or Play.
-Sound requires GTK's GStreamer media backend and the base/good plugins (including
-WAV parsing and an audio sink). On Ubuntu use `gstreamer1.0-plugins-base` and
-`gstreamer1.0-plugins-good`, plus `libgtk-4-media-gstreamer` on 24.04 and 25.04;
-on Fedora use GTK 4 with `gstreamer1-plugins-base` and `gstreamer1-plugins-good`.
-GTK 4.22+ plays a memory stream directly; older supported GTK versions use an
-anonymous RAM descriptor instead. `kid-agent --check` verifies the installed
-speech bundle without synthesizing or opening an audio device.
+Streaming Read aloud requires the core GStreamer typelib, the base/good
+plugins and a working audio sink. On Ubuntu use `gir1.2-gstreamer-1.0`,
+`gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`; on Fedora use
+`gstreamer1`, `gstreamer1-plugins-base` and `gstreamer1-plugins-good`.
+Older installs without the direct components wait for the whole recording and
+use GTK's GStreamer media backend (including WAV parsing). That backend is
+`libgtk-4-media-gstreamer` on Ubuntu 24.04 and 25.04. In this compatibility
+mode, GTK 4.22+ plays a memory stream directly; older supported GTK versions
+use an anonymous RAM descriptor. If the audio device fails, Learn shows an
+inline error rather than switching players mid-answer. `kid-agent --check`
+verifies the speech bundle without synthesizing or opening an audio device.
 
 ```sh
 P="$HOME/Dropbox/MCGLAW/config_files/scripts/PROJECTS/UvEnvironments/project-env"

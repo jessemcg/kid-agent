@@ -2,10 +2,12 @@
 from dataclasses import dataclass
 import os
 from threading import Event, Thread
+from time import monotonic
 
 from gi.repository import Gio, GLib, Gtk, Pango
 
 from ..learn import speech
+from .speech_playback import DirectUnavailable, PUMP_MS, START_TIMEOUT, StreamPlayer, registry
 
 NO_PLAYBACK = 'Could not play the audio. Check your sound settings.'
 
@@ -14,6 +16,7 @@ NO_PLAYBACK = 'Could not play the audio. Check your sound settings.'
 class Preparation:
     key: tuple
     cancel: Event
+    recording: speech.Recording
 
 
 def player_for(audio):
@@ -21,8 +24,7 @@ def player_for(audio):
         stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(audio))
         return Gtk.MediaFile.new_for_input_stream(stream), None
     # GTK 4.14–4.20's GStreamer backend only opens GFiles. Use an anonymous
-    # Linux memory descriptor (no filesystem or temporary audio file), with
-    # the same Gtk.MediaFile controls. Keep it until after clearing the player.
+    # Linux memory descriptor, and keep it until after clearing the player.
     fd = os.memfd_create('kid-agent-read-aloud', os.MFD_CLOEXEC)
     try:
         with os.fdopen(os.dup(fd), 'wb') as stream:
@@ -34,8 +36,35 @@ def player_for(audio):
         raise
 
 
+class BufferedPlayer:
+    def __init__(self, recording):
+        self.media, self.fd = player_for(recording.wav())
+        self.deadline = monotonic() + START_TIMEOUT
+
+    def play(self):
+        self.media.play()
+
+    def poll(self):
+        if self.media.get_error():
+            raise RuntimeError('GTK audio backend failed.')
+        if self.media.get_ended():
+            return True
+        if monotonic() >= self.deadline and self.media.get_timestamp() <= 0:
+            raise RuntimeError('GTK audio output did not start.')
+        return False
+
+    def close(self):
+        try:
+            self.media.pause()
+            self.media.clear()
+        finally:
+            if self.fd is not None:
+                os.close(self.fd)
+
+
 class ReadAloud:
     text_from_spans = staticmethod(speech.spoken_text)
+    prime = staticmethod(registry.prime)
 
     def __init__(self, voice):
         self.voice = voice
@@ -52,10 +81,9 @@ class ReadAloud:
         self.button.connect('clicked', self.tap)
         self.presentation, self.body = None, ''
         self.generation = 0
-        self.job = self.audio = self.cached = self.player = self.fd = None
+        self.job = self.cached = self.player = None
         self.available = False
-        self.signals = []
-        self.start_timer = 0
+        self.timer = 0
         self._show()
 
     def bind(self, presentation, body):
@@ -85,14 +113,19 @@ class ReadAloud:
 
     def invalidate(self):
         self._stop()
-        self.audio = self.cached = None
+        self.cached = None
 
-    def _stop(self):
+    def _stop(self, message=''):
         self.generation += 1
         if self.job is not None:
             self.job.cancel.set()
-        self._close_player()
-        self._show()
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        player, self.player = self.player, None
+        if player is not None:
+            player.close()
+        self._show(message=message)
 
     def _key(self):
         return self.presentation, self.voice(), self.generation
@@ -100,98 +133,79 @@ class ReadAloud:
     def tap(self, *_):
         if not self.available or not self.body or not self.button.get_mapped():
             return
-        if self.job is not None or self.player is not None:
-            self._stop()
-            return
+        if self.timer or self.job is not None:
+            if self.timer:
+                self._stop()
+            return  # A cancelled worker must be reaped before another tap can start one.
         self.generation += 1
         key = self._key()
-        if self.cached == key[:2]:
-            self._play(key)
-            return
-        self.audio = self.cached = None
-        job = self.job = Preparation(key, Event())
-        body = self.body
-        self._show('preparing', 'Getting ready…')
+        self.buffered = False
+        self.prime()
+        if self.cached is not None and self.cached[0] == key[:2]:
+            recording = self.cached[1]
+        else:
+            self.cached = None
+            recording = speech.Recording()
+            job = self.job = Preparation(key, Event(), recording)
+            body = self.body
 
-        def work():
+            def work():
+                try:
+                    ok, message = speech.stream(key[1], body, job.cancel, recording.append), ''
+                except speech.SpeechError as exc:
+                    ok, message = False, str(exc)
+                except Exception:
+                    ok, message = False, speech.FAILED
+                GLib.idle_add(self._prepared, job, ok, message)
+
             try:
-                audio, message = speech.prepare(job.key[1], body, job.cancel), ''
-            except speech.SpeechError as exc:
-                audio, message = None, str(exc)
-            except Exception:
-                audio, message = None, speech.FAILED
-            GLib.idle_add(self._prepared, job, None if job.cancel.is_set() else audio, message)
+                # The supervisor also kills/reaps on cancellation; never join on GTK.
+                Thread(target=work, name='learn-read-aloud').start()
+            except RuntimeError:
+                self._prepared(job, False, speech.FAILED)
+                return
+        self._show('preparing', 'Getting ready…')
+        self.timer = GLib.timeout_add(PUMP_MS, self._pump, key, recording)
 
-        try:
-            # Reap on normal exit too, without joining on the GTK thread.
-            Thread(target=work, name='learn-read-aloud').start()
-        except RuntimeError:
-            self._prepared(job, None, speech.FAILED)
-
-    def _prepared(self, job, audio, message):
+    def _prepared(self, job, ok, message):
         if self.job is not job:
             return False
         self.job = None
-        # Navigation invalidates the key synchronously. Mapping can also
-        # change for a transient GTK allocation, without leaving the answer.
         if job.cancel.is_set() or job.key != self._key() or not self.available:
-            self._show()
-            return False
-        if audio is None:
-            self._show(message=message or speech.FAILED)
-            return False
-        self.audio, self.cached = audio, job.key[:2]
-        self._play(job.key)
+            self._controls()  # Late completion must not change the current presentation.
+        elif ok:
+            job.recording.complete = True
+            self.cached = job.key[:2], job.recording
+        else:
+            self._stop(message or speech.FAILED)
         return False
 
-    def _play(self, key):
+    def _pump(self, key, recording):
+        if key != self._key() or not self.available:
+            self.timer = 0
+            self.invalidate()
+            return False
         try:
-            player, self.fd = player_for(self.audio)
-            self.player = player
-            for name in ('ended', 'error'):
-                self.signals.append(player.connect(f'notify::{name}', self._media_changed, key))
-            if player.get_error():
-                raise RuntimeError('Audio backend failed.')
-            self._show('playing')
-            self.start_timer = GLib.timeout_add_seconds(8, self._check_started, player, key)
-            player.play()
-            self._media_changed(player, None, key)
+            if self.player is None:
+                _, ready = recording.status()
+                if not ready or not registry.ready.is_set():
+                    return True
+                if registry.gst is not None and not self.buffered:
+                    try:
+                        self.player = StreamPlayer(registry.gst, recording)
+                    except DirectUnavailable:
+                        self.buffered = True
+                if self.player is None:
+                    if not recording.complete:
+                        return True
+                    self.player = BufferedPlayer(recording)
+                self.player.play()  # Once attempted, never fall back to a second playback.
+                self._show('playing')
+            if not self.player.poll():
+                return True
+            message = ''
         except Exception:
-            self._close_player()
-            self._show(message=NO_PLAYBACK)
-
-    def _check_started(self, player, key):
-        self.start_timer = 0
-        if player is self.player and key == self._key() and player.get_timestamp() <= 0:
-            self._close_player()
-            self._show(message=NO_PLAYBACK)
+            message = NO_PLAYBACK
+        self.timer = 0
+        self._stop(message)
         return False
-
-    def _media_changed(self, player, _prop, key):
-        # Defer clearing until outside the backend's notification.
-        if player.get_ended() or player.get_error():
-            GLib.idle_add(self._finished, player, key)
-
-    def _finished(self, player, key):
-        if player is self.player and key == self._key():
-            error = player.get_error()
-            self._close_player()
-            self._show(message=NO_PLAYBACK if error else '')
-        return False
-
-    def _close_player(self):
-        player, self.player = self.player, None
-        if self.start_timer:
-            GLib.source_remove(self.start_timer)
-            self.start_timer = 0
-        try:
-            if player is not None:
-                for ident in self.signals:
-                    player.disconnect(ident)
-                player.pause()
-                player.clear()
-        finally:
-            self.signals.clear()
-            if self.fd is not None:
-                os.close(self.fd)
-                self.fd = None
