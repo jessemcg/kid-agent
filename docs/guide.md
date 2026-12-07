@@ -50,8 +50,7 @@ retries it automatically.
   doesn't clear your draft. With desktop support, the planner can open a temporary game window, try a move,
   and use what it sees to shape the plan. Experiments do not create or save a game. Choose **Modify plan** to see three suggested changes below the plan. Tap one to request it immediately,
   or write your own in **My change to the plan** and press Enter or **Send change** for a revised plan, or choose **Make this game**
-  to start building. For an existing game, the plan names the game, shows **What will change** first,
-  and offers **Modify this game** instead. **Builder details** opens the full, read-only handoff;
+  to approve building and saving the finished first version. For an existing game, the plan names the game and shows **What will change** first. A saved game offers **Modify this game** instead. **Builder details** opens the full, read-only handoff;
   closing it doesn't approve the plan. Create aims for a small, finished game:
   a satisfying move or choice, a visible reaction, and a twist or reason to
   play again. On a saved game, **Pick an idea to plan** offers three change
@@ -60,13 +59,20 @@ retries it automatically.
   still needs a selected Game planner. **Plan it** (or Enter) also starts the
   guided conversation for a typed change. If you already know it, choose **Make this
   change** instead. That needs a Game builder but no Game planner. On a saved game, both Pi sessions start inside a private working copy of the selected game. The planner can read its source directly; the builder edits a fresh copy of the approved base. The builder’s file tools, terminal, and playtest see the same files. Neither session edits the saved version in place. **Start over** returns to a fresh game idea without changing a saved game.
-  **Try it** opens an isolated offline preview. After a successful Try, **Save
-  game** publishes a new game and makes **Version 1 · First playable version**,
-  your first local Git commit. For changes to a saved game, use **Commit changes**
-  after trying that preview. Edit the **Commit message** to say what changed
-  (1–72 printable characters on one line). A commit is a save point with a note.
-  **Discard changes** keeps the saved game as-is and returns to the instruction
-  or plan. Approving a plan, building, or trying the preview doesn't make a commit.
+  When an approved original build finishes successfully, Kid Agent saves it as
+  **Version 1 · First playable version** and makes the first local Git commit.
+  It opens **Play** and focuses the new game's **Play** button, without launching
+  the game. If you've left Create or have a dialog open, the game saves without
+  moving you. Original games include music and effects: play a move to start
+  sound, or use the game's **Sound on/off** button to mute both. Stopping a build
+  or losing the connection before it finishes does not save a playable version.
+  If **Retry saving** appears, it uses the same finished game without contacting
+  the model again. If version history is pending, the game is already playable.
+  For edits to a saved game, **Try it** opens the isolated preview. Then choose
+  **Commit changes** and edit the **Commit message** (1–72 printable characters
+  on one line). A commit is a save point with a note. **Discard changes** keeps
+  the saved game as-is and returns to the instruction or plan. A builder playtest
+  does not count as your Try or authorize a save.
   From **Play → Modify**, open **Time machine** beside **Files** to see every
   saved version. Choose a row, then use **Bring back version …** to confirm.
   This makes a new version with the older contents, without Pi or another Try.
@@ -87,9 +93,12 @@ retries it automatically.
   **Import game**. **Send** and Enter still plan written ideas. Use the repository link,
   not a branch, file or page link. The selected **Game builder** prepares and tests the
   default-branch snapshot and draws a new cover; no Game planner or image model is needed.
-  Check the source and the test result and choose **Try it**. Only after returning from the
-  preview can you choose **Save game**. **Discard import** or **Stop** leaves no new Play card.
-  The first save is **Version 1 · First playable version**. **Play**, **Modify**, **Files**
+  When it finishes successfully, Kid Agent saves **Version 1 · First playable version**
+  in **Play**, without launching it. Pasting or pressing Enter does not start an import.
+  **Stop** before a successful turn or a declined import leaves no new Play card.
+  **Retry saving** doesn't contact GitHub or the builder again. Expand **Import details**
+  to see the pinned source, license information and test note. The import keeps the
+  upstream sound or intentional silence. **Play**, **Modify**, **Files**
   and **Time machine** then work offline for that copy. Importing the same repository again
   makes another independent game, not an update.
 - **Play**: Play saved games without a model, or choose **Modify** to open that
@@ -116,8 +125,37 @@ The Game builder's provider receives the submitted link, relevant source text an
 any accessible gameplay observations; binary assets are copied locally. During an
 import the desktop tools can inspect only the verified disposable player's accessible
 game content and send limited gameplay input. They cannot take desktop screenshots.
-Canvas-only or unverifiable results get a manual Try prompt. A builder test never
-replaces your Try or marks a saved game “agent tested.”
+Canvas-only or unverifiable results say, “The files passed their checks. Try the
+controls yourself.” A known-broken game is repaired or declined. No saved game
+gets an “agent tested” badge.
+
+### Remember desktop permission for Create (optional)
+
+1. In the Linux account the child uses, open **Parent settings → General**,
+   turn on **Remember desktop permission for Create**, choose **Save**, and start
+   a fresh Create session. When GNOME first requests access, the **parent**
+   selects the intended screen if asked, enables **Allow Remote Interaction**
+   if needed, leaves **Remember This Selection** checked, and clicks **Share**.
+   Kid Agent never clicks or bypasses this dialog. The switch is off by default
+   and is a preference, not a grant.
+2. The [installed binary's RemoteDesktop v2 support](https://github.com/agent-sh/computer-use-linux/blob/v0.7.64/README.md)
+   uses the portal's [restore-token mechanism](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).
+   Later compatible processes can reuse the grant. Pointer, keyboard and
+   keyboard-with-clipboard grants are separate; a different request can prompt
+   again. The binary manages its `0600` token files under
+   `${XDG_STATE_HOME:-$HOME/.local/state}/computer-use-linux/`. Keep them
+   machine-local; do not print, copy or sync them. This is a local account/portal
+   grant, not a permission exclusive to one executable. Close sensitive windows
+   before Create sessions.
+3. A **Screenshot** prompt is separate: the switch does not preapprove
+   screenshots or guarantee a prompt-free desktop. Use scoped accessibility
+   observation without screenshots when sufficient; test visuals when needed
+   and permitted. If persistence is unsupported, denied, revoked, or the display
+   selection changed, respect GNOME's prompt and continue without desktop tests
+   when possible. No RDP service or blanket permission-store changes are needed.
+4. To stop future reuse in Kid Agent, switch it off, **Save**, and end existing
+   Create sessions. Use GNOME's stop-sharing control to end active sharing.
+   Turning the switch off does not revoke permissions OS-wide.
 
 ### Share one games folder with your household
 
@@ -333,7 +371,7 @@ Web Audio, WebGL/WebGL2 and local WebAssembly depend on the system/player;
 test manually. WebGPU, proprietary codecs, CDN code, multiplayer services,
 and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
-When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building and manual Try still work. For planning and ordinary builds this is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. GitHub imports use the restricted desktop path described above. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
+When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building, first saves and manual Try for saved-game edits still work. For planning and ordinary builds this is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. GitHub imports use the restricted desktop path described above. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
 ## Development and licenses
 
@@ -360,6 +398,7 @@ KID_GTK_GEOMETRY=1 "$P" run KidAgent python -m tests.conversation_acceptance
 "$P" run KidAgent python -m tests.game_quality_probe action
 "$P" run KidAgent python -m tests.game_quality_probe puzzle
 "$P" run KidAgent python -m tests.game_quality_probe spatial
+"$P" run KidAgent python -m tests.game_quality_probe audio
 ```
 
 The application, icon and documentation use GPL-3.0-only (`LICENSE`). The

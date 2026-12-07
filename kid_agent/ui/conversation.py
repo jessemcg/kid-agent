@@ -298,6 +298,8 @@ class Conversation:
                 self.import_button = button('Import game', lambda _: import_submit(self.entry.get_text().strip()))
                 flow_add(self.action_row, self.import_button)
                 self.import_button.bind_property('visible', self.import_button.get_parent(), 'visible')
+                self.import_hint = text('When ready, the imported game will be saved in Play.', 'dim-label')
+                self.import_hint.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             self.composer.append(self.action_row)
             self.composer_group.append(composer_heading)
             self.stop_button = button('Stop', self.stop)
@@ -306,6 +308,8 @@ class Conversation:
             status_row.append(self.stop_button)
             self.entry.connect('changed', lambda *_: self._create_actions())
         self.composer_group.append(self.composer)
+        if not explore and self.import_button:
+            self.composer_group.append(self.import_hint)
         tab_height = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
         if explore:
             tab_height.add_widget(self.reset_button)
@@ -423,6 +427,7 @@ class Conversation:
         if self.import_button:
             self.import_button.set_visible(offer_import)
             self.import_button.set_sensitive(self.send_button.get_sensitive() and bool(self.entry.get_text().strip()))
+            self.import_hint.set_visible(offer_import)
         self.composer.set_orientation(Gtk.Orientation.VERTICAL if self.narrow_composer and (offer_direct or offer_import)
                                       else Gtk.Orientation.HORIZONTAL)
         self.stop_button.set_visible(self.busy)
@@ -527,7 +532,7 @@ class Conversation:
 
         background(prepare, display)
 
-    def present_context(self, turn, context, *, on_ready, status):
+    def present_context(self, turn, context, *, status, on_ready=None):
         """A structured result is the whole Answer, without model prose."""
         if turn is self.active:
             self._present(turn, self._answer_buffer(None, []), status=status, on_ready=on_ready, start_at=context)
@@ -681,7 +686,7 @@ class Conversation:
 
     def launch(self, presentation, role, model, age, prompt, tool, done, *, source=None, tools=None,
                thinking='off', authorize=None, unauthorized='Choose a Tutor model in Parent settings to ask questions.',
-               plan_message=False, variant=None, workspace=None):
+               plan_message=False, variant=None, workspace=None, first_version=None):
         if presentation is None or presentation is not self.active:
             return
         self.pending = (prompt, done, tool, authorize, unauthorized, plan_message)
@@ -702,9 +707,14 @@ class Conversation:
                 return
             self.bridge = bridge
             self._terminal_start(stamp, bridge)
+        options = {}
+        if role in ('create-planner', 'create-worker'):
+            options['remember_desktop'] = self.window.preferences.remember_create_desktop
+        if first_version is not None:
+            options['first_version'] = first_version
         background(lambda: Bridge(role, model, age, tool, event, source=source, tools=tools, thinking=thinking,
                                   **({'workspace': workspace} if workspace is not None else {}),
-                                  **({'variant': variant} if variant else {})), prepared)
+                                  **({'variant': variant} if variant else {}), **options), prepared)
 
     def _terminal_start(self, stamp, bridge):
         clear(self.terminal_area)
@@ -881,7 +891,7 @@ class Conversation:
         self._invalidate()
         self.update()
 
-    def reset(self):
+    def reset(self, *, focus=True):
         self._invalidate()
         self.show_terminal_placeholder()
         self.terminal = None
@@ -897,5 +907,5 @@ class Conversation:
         self.clear_picture()
         clear(self.reference_list)
         self.update()
-        if not self.explore:
+        if not self.explore and focus:
             self.entry.grab_focus()

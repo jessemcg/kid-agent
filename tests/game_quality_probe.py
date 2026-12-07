@@ -1,7 +1,7 @@
 """Manual scorecard for scripted first builds; no model requests.
 
-Run with `action`, `puzzle`, or `spatial`. The spatial mode opens the real
-candidate, then reopens the saved game with WebGL2 deliberately unavailable.
+Run with `action`, `puzzle`, `spatial`, or `audio`. All fixtures save before
+opening the real offline player; spatial and audio also open forced fallbacks.
 Use only the shown controls and return with Back to games in each player.
 """
 from argparse import ArgumentParser
@@ -43,8 +43,9 @@ const pond = document.querySelector('#pond');
 function play(i) {
     if (hops === 4) return;
     const drift = hops === 3;
-    if (i !== (drift ? 1 - target : target))
-        return draw(drift ? 'Splash! Follow the bubbles to the empty pad.' : 'Splash! Try the pad with the letter.');
+    const landed = i === (drift ? 1 - target : target);
+    if (typeof pondSound === 'function') pondSound(landed ? 'letter' : 'splash');
+    if (!landed) return draw(drift ? 'Splash! Follow the bubbles to the empty pad.' : 'Splash! Try the pad with the letter.');
     hops++;
     if (hops === 3) {
         pond.classList.add('drift');
@@ -62,8 +63,89 @@ pads.forEach((pad, i) => pad.onclick = () => play(i));
 window.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowLeft') play(0); if (e.key === 'ArrowRight') play(1);
 });
-document.querySelector('#reset').onclick = reset;
+document.querySelector('#reset').onclick = () => {
+    reset();
+    if (typeof restartPhrase === 'function') restartPhrase();
+};
 reset();'''
+
+# Developer-only signal meters in an original first version. The four Web
+# Audio meters observe rendered samples, not scheduled notes or timing flags.
+SOUND = '''const AudioEngine = document.body.dataset.fixture === 'no-audio' ? null : window.AudioContext;
+const sound = document.querySelector('#sound'), meter = document.querySelector('#meter');
+let audio, mix, timer = 0, beat = 0, muted = false, playing = false, unavailable = !AudioEngine;
+const tracks = {}, voices = new Set(), peaks = {music: 0, letter: 0, splash: 0};
+function initAudio() {
+    if (unavailable) return false;
+    try {
+        if (!audio) {
+            audio = new AudioEngine();
+            mix = audio.createAnalyser(); mix.connect(audio.destination);
+            for (const layer of Object.keys(peaks)) {
+                const bus = audio.createAnalyser(); bus.connect(mix); tracks[layer] = bus;
+            }
+        }
+        // Taken inside the actual click/key handler. No autoplay on page load.
+        audio.resume().catch(() => { unavailable = true; stopPhrase(); });
+        return true;
+    } catch {
+        unavailable = true; stopPhrase(); return false;
+    }
+}
+function noteAt(track, pitch, delay, length, level, type = 'sine', endPitch = pitch) {
+    const time = audio.currentTime + delay, osc = audio.createOscillator(), shape = audio.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(pitch, time);
+    osc.frequency.exponentialRampToValueAtTime(endPitch, time + length);
+    shape.gain.setValueAtTime(.0001, time);
+    shape.gain.exponentialRampToValueAtTime(level, time + .015);
+    shape.gain.exponentialRampToValueAtTime(.0001, time + length);
+    osc.connect(shape); shape.connect(tracks[track]); voices.add(osc);
+    osc.onended = () => { voices.delete(osc); osc.disconnect(); shape.disconnect(); };
+    osc.start(time); osc.stop(time + length);
+}
+function startPhrase() {
+    if (!audio || unavailable || muted || !playing || timer) return;
+    const phrase = [261.63, 329.63, 392, 329.63, 293.66, 349.23, 440, 349.23];
+    const tick = () => noteAt('music', phrase[beat++ % phrase.length], 0, .27, .065, 'triangle');
+    tick(); timer = setInterval(tick, 360);
+}
+function stopPhrase() {
+    clearInterval(timer); timer = beat = 0;
+    for (const voice of voices) voice.stop();
+}
+function restartPhrase() { stopPhrase(); startPhrase(); }
+function pondSound(track) {
+    playing = true;
+    if (muted || !initAudio()) return;
+    startPhrase();
+    if (track === 'letter') {
+        noteAt(track, 523.25, 0, .15, .08);
+        noteAt(track, 783.99, .09, .3, .09);
+    } else {
+        noteAt(track, 340, 0, .27, .12, 'triangle', 95);
+    }
+}
+sound.onclick = () => {
+    muted = !muted;
+    sound.textContent = muted ? 'Sound off' : 'Sound on';
+    if (muted) stopPhrase();
+    else if (playing && initAudio()) startPhrase();
+};
+addEventListener('pagehide', () => { stopPhrase(); if (audio) audio.close().catch(() => {}); });
+const samples = new Float32Array(2048);
+function rms(track) {
+    track.getFloatTimeDomainData(samples);
+    return Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+}
+setInterval(() => {
+    if (unavailable) { meter.textContent = 'Audio unavailable. Play still works.'; return; }
+    if (!audio || audio.state !== 'running') return;
+    for (const name of Object.keys(peaks)) peaks[name] = Math.max(peaks[name], rms(tracks[name]));
+    meter.textContent = 'Peak RMS: music ' + peaks.music.toFixed(3) + ', delivery ' + peaks.letter.toFixed(3) +
+        ', splash ' + peaks.splash.toFixed(3) + '. Mixed RMS ' + rms(mix).toFixed(3) +
+        '. Active music loops: ' + Number(Boolean(timer)) + '.';
+}, 90);'''
 
 PUZZLE = '''const board = document.querySelector('#board'), status = document.querySelector('#status');
 let cells, round;
@@ -163,6 +245,10 @@ FIXTURES = {
     'action': ('Puddle Post', 'Use Left and Right or tap a pad to deliver letters.',
                '<div id="field"><div id="pond"><button>Left pad</button><button>Right pad</button></div></div>'
                '<button id="reset">Reset</button>', ACTION),
+    'audio': ('Puddle Post: Pond Sounds', 'Try the right pad first (splash), then the left (delivery).',
+              '<div id="field"><div id="pond"><button>Left pad</button><button>Right pad</button></div></div>'
+              '<button id="reset">Reset</button><button id="sound">Sound on</button>'
+              '<p id="meter">Silent until a gameplay gesture.</p>', SOUND + '\n' + ACTION),
     'puzzle': ('Pocket Constellation', 'Light all nine stars. Tap a tile to flip it and its neighbors. No timer.',
                '<div id="field"><div id="board"></div></div><button id="reset">Reset</button>'
                '<button id="next" hidden>Try a new sky</button>', PUZZLE),
@@ -206,15 +292,24 @@ def main():
         files = dict(broker.candidate.files)
         assert (MODULE in files) == (args.game == 'spatial')
         assert snapshot(game.files) == original
-        try_player(files, title + ' — preview')
-        if args.game == 'spatial':
-            saved = catalog.keep(approval, files)
-            with GameCatalog(root).access(saved.id, saved.revision) as reopened:
-                kept = snapshot(reopened.files)
-            assert files == kept
-            try_player(kept, title + ' — saved')
-            forced = kept | {'index.html': kept['index.html'].replace(b'<body>', b'<body data-fixture="no-webgl2">')}
-            try_player(forced, title + ' — WebGL2 unavailable')
+        result = catalog.save_first(approval, broker.candidate)
+        assert not result.history_pending
+        saved = result.game
+        with GameCatalog(root).access(saved.id, saved.revision) as reopened:
+            kept = snapshot(reopened.files)
+        assert files == kept
+        if args.game == 'audio':
+            print('Check: initially silent. Play right, then left: listen for the repeating tune, descending splash, '
+                  'and rising delivery; all three peak RMS readings must be positive. Tab to Sound and use Space: '
+                  'mixed RMS must settle to 0.000 when muted. Unmute, reset repeatedly (one music loop), and return.',
+                  flush=True)
+        try_player(kept, title + ' — saved v1')
+        fallback = {'spatial': 'no-webgl2', 'audio': 'no-audio'}.get(args.game)
+        if fallback:
+            forced = kept | {'index.html': kept['index.html'].replace(b'<body>', f'<body data-fixture="{fallback}">'.encode())}
+            if args.game == 'audio':
+                print('Silent fallback: both pads and Reset must still give the same visible feedback.', flush=True)
+            try_player(forced, title + ' — ' + fallback)
     print('PASS: fixture revisions preserved and the player exited cleanly.', flush=True)
 
 

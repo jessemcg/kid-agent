@@ -1494,6 +1494,57 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertEqual((snake.files.parent.parent / 'project.json').read_bytes(), before)
             self.assertEqual(snapshot(snake.files), original)
 
+    def test_finish_unfinished_original_retry_without_second_worker(self):
+        from tests.test_core import PLAN
+        from kid_agent.games.catalog import GameCatalog
+        from kid_agent.games.files import snapshot
+        from kid_agent.games.history import HistoryError, Repository
+        from tests.gui_acceptance import GAME
+
+        w, create = self.window, self.window.create
+        c, catalog = create.conversation, w.catalog
+        draft = catalog.create(PLAN.title)
+        create.select(draft)
+        self.wait(lambda: create.game == draft and not create.opening)
+        original = snapshot(draft.files)
+
+        def reply(body, seq):
+            self.assertIn('FIRST VERSION of an original game', str(body['messages']))
+            if seq == 1:
+                return '', [('write_file', {'path': 'index.html', 'text': GAME}),
+                            ('set_cover', {'svg': '<svg><circle cx="160" cy="120" r="90" fill="lime"/></svg>'}),
+                            ('submit_preview', {})]
+            return 'Ready for Play.', []
+
+        requests = self.fixture(reply)
+        w.set_preferences(Preferences(builder=MODEL))
+        create.plan = PLAN
+        create.review()
+        make = self.actionable(next(b for b in descendants(create.plan_area) if isinstance(b, Gtk.Button)
+                                    and b.get_label() == 'Make this game'))
+        with patch.object(Repository, 'commit', side_effect=HistoryError('fixture Git unavailable')):
+            make.emit('clicked')
+            self.wait(lambda: 'fixture Git unavailable' in c.status.get_label())
+        self.assertEqual(snapshot(draft.files), original)
+        self.assertFalse(catalog.read(draft.id)[0].kept)
+        self.assertTrue(w.game_busy(draft.id))
+        retry = next(b for b in descendants(create.plan_area) if isinstance(b, Gtk.Button)
+                     and b.get_label() == 'Retry saving')
+        with patch.object(w, 'launch_player') as launch:
+            self.actionable(retry).emit('clicked')
+            self.wait(lambda: not create.publishing)
+            self.assertIn('is saved', c.status.get_label())
+            self.assertEqual(w.stack.get_visible_child_name(), 'play')
+            self.wait(lambda: draft.id in w.play.actions and w.get_focus() is w.play.actions[draft.id])
+            launch.assert_not_called()
+        saved, m = GameCatalog(catalog.root).read(draft.id)
+        self.assertTrue(saved.kept)
+        self.assertEqual(snapshot(saved.files)['index.html'], GAME.encode())
+        self.assertNotIn('playtest', m['revisions'][saved.revision])
+        self.assertEqual([v.number for v in catalog.versions(saved.id, saved.revision).entries], [1])
+        self.assertEqual(len(requests), 2)
+        self.assertFalse(w.game_busy(draft.id))
+
     def test_direct_without_submit_keeps_instruction_and_saved_game(self):
         from tests.gui_acceptance import BLUE, BLUE_HTML, text_content
         from kid_agent.games.files import snapshot

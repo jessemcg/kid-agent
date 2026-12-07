@@ -97,16 +97,15 @@ def run():
             root = Path(tmp) / 'games'
             catalog = GameCatalog(root)
             dest = catalog.import_destination()
-            try_player(job.preview.candidate.files, '1024 Moves — manual Try')
             assert not root.exists()
             job.close()  # No broker or GitHub connection for publication or replay.
-            game = catalog.save_import(uuid4().hex, dest, job.preview, model='fixture/1024-probe', thinking='off')
+            game = catalog.save_import(uuid4().hex, dest, job.preview, model='fixture/1024-probe', thinking='off').game
             assert len(catalog.versions(game.id, game.revision).entries) == 1
             reopened, _ = GameCatalog(root).read(game.id)
             files = snapshot(reopened.files)
             assert files == job.preview.candidate.files and PIN.encode() in files[IMPORT_CREDITS]
             try_player(files, '1024 Moves — saved offline replay')
-        print('Pinned source, new cover, manual test, v1 Save, and offline replay passed.', flush=True)
+        print('Pinned source, new cover, v1 save before Play, and offline replay passed.', flush=True)
     finally:
         job.close()
 

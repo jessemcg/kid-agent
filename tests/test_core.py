@@ -271,7 +271,9 @@ class LearnTests(unittest.TestCase):
             self.assertTrue(updated.authorized(updated.tutor))
             updated.save()
             self.assertEqual(Preferences.load(), updated)
-            self.assertEqual(path.read_bytes(), encode({'schema': 1, **old, 'learn_voice': 'zoey'}))
+            self.assertFalse(updated.remember_create_desktop)
+            self.assertEqual(path.read_bytes(), encode({'schema': 1, **old, 'learn_voice': 'zoey',
+                                                        'remember_create_desktop': False}))
             for unknown in ('unknown', None, ['zoey']):
                 raw = encode({'schema': 1, **old, 'learn_voice': unknown})
                 path.write_bytes(raw)
@@ -282,6 +284,40 @@ class LearnTests(unittest.TestCase):
 
 
 class PiDiscoveryTests(unittest.TestCase):
+    def test_remember_create_desktop_requires_boolean_and_installed_create_extension(self):
+        from kid_agent.agent.bridge import Bridge
+        from kid_agent.agent.pi import PERSIST_DESKTOP, agent_env
+        from kid_agent.player.launch import player_environment
+
+        for value in (0, 1, 'true', None):
+            with self.assertRaisesRegex(ValueError, 'on or off'):
+                Preferences(remember_create_desktop=value)
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {PERSIST_DESKTOP: 'inherited'}), \
+                patch('kid_agent.agent.bridge.executable', return_value='/fixture/pi'), patch('kid_agent.agent.bridge.Thread'):
+            fixture = Path(tmp)
+            extension = fixture / 'npm/node_modules/@agent-sh/computer-use-linux/pi/extension/index.ts'
+            self.assertNotIn(PERSIST_DESKTOP, agent_env(fixture, '/fixture/pi'))  # Also used by model discovery.
+            self.assertNotIn(PERSIST_DESKTOP, player_environment())
+            for installed in (False, True):
+                if installed:
+                    extension.parent.mkdir(parents=True)
+                    extension.touch()
+                for remember in (False, True):
+                    for role, variant in (('learn-tutor', None), ('learn-starters', None), ('create-planner', None),
+                                          ('create-worker', None), ('create-worker', 'import')):
+                        with self.subTest(installed=installed, role=role, variant=variant, remember=remember):
+                            bridge = Bridge(role, 'test/model', 10, None, None, source=fixture, variant=variant,
+                                            remember_desktop=remember)
+                            try:
+                                expected = '1' if installed and remember and role.startswith('create-') else None
+                                self.assertEqual(bridge.env.get(PERSIST_DESKTOP), expected)
+                                if variant:
+                                    self.assertFalse({'list_windows', 'screenshot', 'setup_accessibility'} & bridge.tools.keys())
+                                    self.assertNotIn('computer_use_linux_*', bridge.argv[-1])
+                            finally:
+                                bridge.listener.close()
+                                bridge.tmp.cleanup()
+
     def test_model_discovery_without_version_support(self):
         with TemporaryDirectory() as tmp:
             program = Path(tmp) / 'pi'

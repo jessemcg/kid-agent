@@ -14,7 +14,7 @@ from uuid import uuid4
 from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
 from .limits import check_submit
-from .pi import FLAGS, agent_env, executable, prepare, trusted_agent
+from .pi import FLAGS, PERSIST_DESKTOP, agent_env, executable, prepare, trusted_agent
 from .policy import DESKTOP_TOOLS, IMPORT_INTERNAL, IMPORT_VARIANT, ROLES, guided_worker, prompt, worker_tools
 
 LIMIT = 256 * 1024
@@ -22,7 +22,7 @@ LIMIT = 256 * 1024
 
 class Bridge:
     def __init__(self, role, model, age, tool, event, *, tools=None, source=None, thinking='off',
-                 variant=None, workspace=None):
+                 variant=None, workspace=None, first_version=None, remember_desktop=False):
         if thinking not in THINKING_LEVELS:
             raise ValueError('Invalid reasoning effort.')
         self.role, self.model, self.tool, self.event = role, model, tool, event
@@ -64,9 +64,11 @@ class Bridge:
             self.listener.listen(1)
             self.listener.settimeout(0.15)
             prompt_file = root / 'policy.txt'
-            atomic(prompt_file, prompt(role, age, variant=variant).encode())
+            atomic(prompt_file, prompt(role, age, variant=variant, first_version=first_version).encode())
             program = executable()
             self.env = agent_env(directory, program)
+            if self.desktop and remember_desktop is True:
+                self.env[PERSIST_DESKTOP] = '1'
             self.env.update(KID_AGENT_ROLE=role, KID_AGENT_RUN=self.run, KID_AGENT_TOKEN=self.token,
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model, KID_AGENT_DESKTOP='1' if self.desktop else '0',
                             KID_AGENT_DOCS_TOOLS=json.dumps(self.docs_tools),

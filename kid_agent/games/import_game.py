@@ -130,7 +130,7 @@ class ImportBuild:
             self.preview = ImportedPreview(Candidate(assembled.files, MappingProxyType(card)),
                                            assembled.credits, result if observed else MANUAL, observed)
             self.playtest.close()
-            return 'Import ready for the child’s Try. End the turn now.'
+            return 'Import ready for Kid Agent to save in Play. End the turn now.'
         # Arbitrary new text is allowed, but original attribution survives and
         # the original staged sources and unmodified binaries must remain present.
         result = self.overlay.call(name, args)
@@ -147,7 +147,7 @@ class ImportBuild:
     def _target(self):
         target = self.target
         if not target or not self.playtest.alive(target['pid']):
-            raise ValueError('No active import playtest. Open it first, or use manual Try.')
+            raise ValueError('No active import playtest. Open it first, or report the manual fallback if untested.')
         if not self.playing or self.playing is not self.assembly or not self.playing.matches(self.overlay.files):
             raise ValueError('The files changed. Reopen the playtest after edits.')
         return dict(target)

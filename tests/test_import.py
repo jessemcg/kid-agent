@@ -400,13 +400,16 @@ class OverlayAndPublication(unittest.TestCase):
                     raise OSError('sync interrupted')
 
                 with patch('kid_agent.games.catalog._rename_new', side_effect=ambiguous):
-                    with self.assertRaisesRegex(OSError, 'sync interrupted'):
-                        save()
-                saved = save()
-                self.assertEqual(saved, save())
+                    result = save()
+                self.assertFalse(result.history_pending)
+                self.assertEqual(result, save())
+                saved = result.game
+                with patch('kid_agent.games.catalog.GameCatalog._history', side_effect=OSError('Git unavailable')):
+                    self.assertTrue(save().history_pending)
                 m = catalog.read(project)[1]
                 self.assertEqual(list(m['revisions']), [saved.revision])
-                self.assertEqual(m['revisions'][saved.revision]['playtest'], 'manual')
+                self.assertNotIn('playtest', m['revisions'][saved.revision])
+                self.assertEqual((saved.title, saved.goal, saved.controls), tuple(CARD.values()))
                 self.assertTrue(saved.kept)
                 candidate = dict(job.preview.candidate.files)
                 self.assertEqual(snapshot(saved.files), candidate)
@@ -432,7 +435,8 @@ class OverlayAndPublication(unittest.TestCase):
                 self.assertEqual([v.number for v in catalog.versions(project, restored.revision).entries], [3, 2, 1])
                 subprocess.run(['git', f'--git-dir={root / project / "history.git"}', 'fsck', '--strict'], check=True)
                 second = catalog.save_import(uuid4().hex, catalog.import_destination(), job.preview, **key)
-                self.assertNotEqual(second.id, project)
+                self.assertNotEqual(second.game.id, project)
+                self.assertEqual(m['current'], saved.revision)
 
     def test_replaced_library_and_existing_project_never_overwritten(self):
         job = build(Fixture())

@@ -60,6 +60,9 @@ def run():
                         groups.append(group)
                     assert not hasattr(dialog, 'catalog_status')
                     assert dialog.voice.get_selected() == 0
+                    assert not dialog.remember_desktop.get_active()
+                    dialog.remember_desktop.set_active(True)
+                    assert not window.preferences.remember_create_desktop
                     options = dialog.voice.get_model()
                     assert [options.get_string(i) for i in range(options.get_n_items())] == ['Zoey (female)', 'Easton (male)']
                     dialog.voice.set_selected(1)
@@ -89,7 +92,7 @@ def run():
                     assert not dialog.save_button.get_sensitive()
                     assert dialog.dialog.get_can_close() and dialog.dialog.close()
                     assert Preferences.load() == window.preferences == Preferences(
-                        age=11, tutor=MODEL, tutor_thinking='medium', learn_voice='easton')
+                        age=11, tutor=MODEL, tutor_thinking='medium', learn_voice='easton', remember_create_desktop=True)
                     stage = 2
                 elif stage == 2 and window.dialog_settings.closed:
                     window.settings()
@@ -99,6 +102,19 @@ def run():
                     if MODEL not in dialog.models:
                         return True
                     assert not dialog.dirty and dialog.model_choice('tutor') == MODEL
+                    assert dialog.remember_desktop.get_active()
+                    dialog.remember_desktop.set_active(False)
+                    assert dialog.dirty and Preferences.load().remember_create_desktop
+                    dialog.dialog.force_close()
+                    stage = 4
+                elif stage == 4 and window.dialog_settings.closed:
+                    window.settings()
+                    stage = 5
+                elif stage == 5:
+                    dialog = window.dialog_settings
+                    if MODEL not in dialog.models:
+                        return True
+                    assert not dialog.dirty and dialog.remember_desktop.get_active()
                     assert dialog.efforts['tutor'][1].get_selected() == THINKING_LEVELS.index('medium')
                     dialog.fill_models(None, PiError('Fixture catalog unavailable'))
                     assert 'unavailable' in dialog.checks['tutor'][0].get_label()

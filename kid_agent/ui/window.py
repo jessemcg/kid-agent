@@ -68,7 +68,7 @@ class Window(Adw.ApplicationWindow):
         self.game_operations = set()
         self.launching = self.stop_launching = False
         self.closing = False
-        self.launch_generation = 0
+        self.launch_generation = self.view_epoch = 0
         self.dialog_settings = None
         self.stack = Adw.ViewStack()
         self.learn = Learn(self)
@@ -127,6 +127,7 @@ class Window(Adw.ApplicationWindow):
         self.add_action(action)
         self.connect('close-request', self.close_requested)
         self.connect('notify::is-active', self._active_changed)
+        self.connect('notify::visible-dialog', self._dialog_changed)
         self.set_icon_name(APP_ID)
 
     def _layout(self, narrow, tight):
@@ -136,13 +137,21 @@ class Window(Adw.ApplicationWindow):
         self.create.layout(narrow=current in (narrow, tight), compact=current is not None)
 
     def _view_changed(self, *_):
+        self.view_epoch += 1
         view = self.stack.get_visible_child_name()
         if view != 'learn':
             self.learn.leave()
+        if view != 'play':
+            self.play.stop_poll()
+            self.play.cancel_reveal()
 
     def _active_changed(self, *_):
         if self.is_active() and self.play.widget.get_mapped():
             self.play.refresh()
+
+    def _dialog_changed(self, *_):
+        if self.get_visible_dialog():
+            self.play.cancel_reveal()
 
     def current_library(self, catalog, generation):
         return not self.closing and self.catalog is catalog and self.library_generation == generation
@@ -265,9 +274,7 @@ class Window(Adw.ApplicationWindow):
         def release():
             self.end_game(game.id)
             if not focus.get_root() and self.play.widget.get_mapped():
-                replacement = self.play.actions.get(game.id) or next(iter(self.play.actions.values()), None)
-                if replacement and replacement.get_mapped():
-                    replacement.grab_focus()
+                self.play.return_to(game.id)
 
         def ready(value, error):
             if not self.current_library(catalog, generation):
@@ -290,6 +297,7 @@ class Window(Adw.ApplicationWindow):
         self.launching = True
         self.stop_launching = False
         self.launch_generation += 1
+        self.play.cancel_reveal()
         generation = self.launch_generation
         self.stop_player.set_visible(True)
         self.stop_player.set_label('Stop game')
@@ -349,16 +357,24 @@ class Window(Adw.ApplicationWindow):
         if self.closing:
             return False
         if self.create.publishing:
-            return True  # Let the explicitly requested atomic Save settle before closing.
+            return True  # Let the approved publication settle before closing.
         conv = self.learn.conversation
         if self.create.unsaved() or conv.busy or conv.entry.get_text():
+            work = self.create.generation
+
+            def close_if_current():
+                if work == self.create.generation:
+                    self.quit()
+
             ask(self, 'Close Kid Agent?', 'Unfinished conversations and previews will be cleared. Kept games stay safe.',
-                'Close Kid Agent', self.quit)
+                'Close Kid Agent', close_if_current)
             return True
         self._cleanup()
         return False
 
     def quit(self):
+        if self.create.publishing:
+            return
         self._cleanup()
         self.close()
 

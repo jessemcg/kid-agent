@@ -148,15 +148,12 @@ def run():
                 return picture_fixture('moon')
             return None
         scope.enter_context(patch.object(learn_ui, 'find_picture', fixture_picture))
-        worker_render, release_worker = Event(), Event()
         parse = conversation_ui.parts
-        def delay_worker(answer):
-            if answer == 'The copy is ready for your manual try.' and not release_worker.is_set():
-                worker_render.set()
-                release_worker.wait(20)
+        def reject_worker_markdown(answer):
+            if answer == 'The copy is ready for your manual try.':
+                raise ValueError('First-save fixture: prose rendering unavailable')
             return parse(answer)
-        scope.enter_context(patch.object(conversation_ui, 'parts', delay_worker))
-        scope.callback(release_worker.set)
+        scope.enter_context(patch.object(conversation_ui, 'parts', reject_worker_markdown))
         Preferences(age=10, tutor=MODEL, planner=MODEL, builder=MODEL).save()
         app = App()
         app.set_application_id('com.mcglaw.KidAgent.GuiFixture')
@@ -180,7 +177,7 @@ def run():
         timing = monotonic()
         starter = None
         original = snapshot(RESOURCES / 'starters/snake/files')
-        blank = abandoned = saved_snake = None
+        saved_frog = abandoned = saved_snake = None
         snake_before = blue_game = None
         completion = False
         def jump(next_stage):
@@ -189,7 +186,7 @@ def run():
             stage = next_stage
             timing = monotonic()
         def check():
-            nonlocal result, starter, blank, abandoned, saved_snake, snake_before, blue_game, completion
+            nonlocal result, starter, saved_frog, abandoned, saved_snake, snake_before, blue_game, completion
             w = app.get_active_window()
             if not w:
                 return True
@@ -313,52 +310,28 @@ def run():
                 create.make()
                 create.make()  # cannot materialize a second draft or start another worker
                 jump(8)
-            elif stage == 8 and worker_render.is_set() and not release_worker.is_set():
-                conv = create.conversation
-                assert create.building and create.candidate is None and conv.pid is None and conv.bridge is None
-                assert conv.spinner.get_spinning() and not conv.entry.get_sensitive()
-                release_worker.set()
-            elif stage == 8 and create.candidate:
-                conv = create.conversation
-                assert content(conv) == 'The copy is ready for your manual try.'
-                assert conv.stack.get_visible_child_name() == 'answer' and not conv.spinner.get_spinning()
-                assert conv.locked and not conv.entry.get_sensitive()
-                assert not create.plan_area.get_last_child().get_child_at_index(1).get_child().get_sensitive()
-                assert approved == [create.approval.worker_text]
-                assert len(approved[0].encode('utf-16-le')) // 2 > 12_000
-                assert b'Your game starts here' in snapshot(create.game.files)['index.html']
-                assert create.game.title == PLAN['title'] and not create.game.kept
-                assert not create.idea_group.get_visible() and not any(name.startswith('vendor/') for name in create.candidate.files)
-                assert w.catalog.projects(kept_only=True)[0] == [starter]
-                assert create.candidate.files['assets/cover.png'].startswith(b'\x89PNG')
-                assert not create.history_button.get_visible()
-                assert not (create.game.files.parents[1] / 'history.git').exists()
-                blank = create.game
-                create.try_it(create.plan_area.get_last_child().get_child_at_index(0).get_child())
-                print('Try Jumping Frogs, then return (blank project).', flush=True)
-                jump(9)
-            elif stage == 9 and create.tried:
-                assert not (blank.files.parents[1] / 'history.git').exists()
-                create.keep()
-                jump(10)
-            elif stage == 10 and not create.building:
-                assert create.game.id == blank.id and create.game.revision != blank.revision
-                assert create.conversation.status.get_label() == 'You made your first Git commit! Find it in Time machine.'
-                assert w.catalog.versions(blank.id, create.game.revision).entries[0].message == 'First playable version'
-                assert create.game.ideas == IDEAS and create.idea_group.get_mapped()
-                assert w.catalog.read(blank.id)[0].ideas == IDEAS
-                assert {g.id for g in w.catalog.projects(kept_only=True)[0]} == {starter.id, blank.id}
-                w.stack.set_visible_child_name('play')
+            elif stage == 8 and w.stack.get_visible_child_name() == 'play' and not create.building:
+                saved_frog, = [g for g in w.catalog.projects(kept_only=True)[0] if g.id != starter.id]
+                assert w.player is None and not w.launching and not create.candidate and not create.game
+                assert len(approved) == 1 and len(approved[0].encode('utf-16-le')) // 2 > 12_000
+                assert create.conversation.status.get_label() == 'Jumping Frogs is saved. Press Play to try it.'
+                version, = w.catalog.versions(saved_frog.id, saved_frog.revision).entries
+                assert version.message == 'First playable version' and version.number == 1
+                assert saved_frog.ideas == IDEAS
+                assert snapshot(saved_frog.files)['index.html'] == GAME.encode()
+                assert snapshot(saved_frog.files)['assets/cover.png'].startswith(b'\x89PNG')
+                m = w.catalog.read(saved_frog.id)[1]
+                assert 'playtest' not in m['revisions'][saved_frog.revision]
                 jump(10.1)
-            elif stage == 10.1 and len(w.play.actions) == 2 and w.play.actions[blank.id].get_mapped():
-                w.play.actions[blank.id].emit('clicked')
+            elif stage == 10.1 and saved_frog.id in w.play.actions and w.get_focus() is w.play.actions[saved_frog.id]:
+                w.play.actions[saved_frog.id].emit('clicked')
                 jump(10.11)
             elif stage == 10.11 and w.player:
                 print('Play Jumping Frogs from the saved shelf card, then return.', flush=True)
                 jump(10.12)
             elif stage == 10.12 and not w.player and not w.launching:
-                assert w.get_focus() is w.play.actions[blank.id]
-                assert not w.game_busy(blank.id) and counts['planner'] == 4 and counts['builder'] == 2
+                assert w.get_focus() is w.play.actions[saved_frog.id]
+                assert not w.game_busy(saved_frog.id) and counts['planner'] == 4 and counts['builder'] == 2
                 snake_actions = w.play.actions[starter.id].get_parent().get_parent()
                 action(snake_actions, 'Modify').emit('clicked')
                 jump(11)
@@ -524,10 +497,10 @@ def run():
                 action(w.play.actions[starter.id].get_parent().get_parent(), 'Delete…').emit('clicked')
                 answer_dialog('yes')
                 jump(19)
-            elif stage == 19 and set(w.play.actions) == {blank.id}:
+            elif stage == 19 and set(w.play.actions) == {saved_frog.id}:
                 assert create.game is None and not create.conversation.entry.get_text() and not saved_snake.files.exists()
-                assert w.get_focus() is w.play.actions[blank.id]
-                action(w.play.actions[blank.id].get_parent().get_parent(), 'Delete…').emit('clicked')
+                assert w.get_focus() is w.play.actions[saved_frog.id]
+                action(w.play.actions[saved_frog.id].get_parent().get_parent(), 'Delete…').emit('clicked')
                 answer_dialog('yes')
                 jump(20)
             elif stage == 20 and not w.play.actions:

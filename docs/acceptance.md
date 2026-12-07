@@ -1,5 +1,56 @@
 # Kid Agent acceptance
 
+## First save into Play
+
+Use the disposable checkout, paired `project-env` and temporary HOME/XDG
+procedure below. Run `--check`, `tests.test_history`, `tests.test_import` and the
+loopback Create/import/shared-library GTK fixtures. Check:
+
+- Opening Create, typing, planning, builder playtesting and submission alone do
+  not publish. Stop, disconnect, rejection and a cover-only blank draft must not
+  commit. Continue can finish an unfinished project under the same project ID.
+- Settled success saves exactly one playable **Version 1 · First playable
+  version** before child input: exact files, card, cover and pinned import credits.
+  `main` equals `v1`, `git fsck --strict` passes and there is no `playtest: manual`
+  row. Edits still require Try and retain the reviewed note and manual metadata.
+  Restore and confirmed whole-project Trash still work.
+- Inject disk/Git failure before publication; **Retry saving** uses the same
+  candidate with no new model, fetch or player. After atomic publication, verify
+  the receipt, revision and refs; history pending is not “not saved.” A stale
+  base never overwrites a kept version. Shared readers never replay a synced journal.
+- On a cold or refreshing shelf, at 320 × 405 and with duplicate titles, the
+  exact saved card scrolls into view and its **Play** button has focus. Nothing
+  launches. Navigation away, another open game and dialogs should not lose focus
+  to a late reveal. **Back to games** returns to the originating card.
+- Run `python -m tests.game_quality_probe audio` in the offline player. Check
+  separate nonzero music, delivery and splash RMS; no sound on page load;
+  zero mixed RMS when muted; unmute; Reset without stacked loops; and visual
+  feedback with audio deliberately unavailable. Listen separately for a gentle
+  repeating phrase and distinct cues before claiming audible quality. Meter
+  readings validate rendered signals, not the listening experience.
+- In `tests.settings_acceptance`, check default off, staging, Save, discard
+  and reopening. Role tests cover inherited environment stripping, missing
+  extension and propagation to new Create only. Denied or unavailable desktop
+  evidence uses the fallback without broadening import permissions. Only a
+  parent-supervised grant followed by the same portal-backed action in a fresh
+  process can verify no second prompt; `doctor` or an AT-SPI click does not.
+
+### Home results — first save, 2026-12-06
+
+- A disposable checkout passed `kid-agent --check`, unit and loopback Pi tests,
+  GTK first-save/retry, the Create and shared-library workflows, settings,
+  scoped import desktop tests, and the offline player isolation check. At
+  320 × 405, a cold shelf with an in-flight scan and duplicate titles focused
+  and scrolled to the exact saved ID. The live document portal mount ID stayed
+  unchanged. No real library or hosted model was used.
+- In the real offline audio fixture, peak RMS was nonzero for music (0.024),
+  delivery (0.037) and splash (0.016). The mixed meter read 0.000 when muted;
+  unmute and Reset returned to one loop. Splash, delivery and Reset still worked
+  in the forced silent fallback. This was a signal check, not a listening check.
+- Loopback Pi processes verified opt-in environment propagation and the fixture
+  simulated denied desktop testing. No real grant was created or reused; no
+  “no second prompt” result is claimed.
+
 ## Import a GitHub game
 
 - Run `kid-agent --check` and `python -m unittest -v tests.test_import`. The
@@ -11,19 +62,19 @@
 - Run `python -m tests.import_acceptance` on an untiled desktop for real GTK
   and a loopback Pi builder. Check mixed Send/Import keyboard navigation at
   875 × 690 and **320 × 405**, tab/draft preservation, builder-only dispatch,
-  one job per activation pair, Stop during fetch and player testing, changing
-  model/effort before dispatch, decline, fallback, and Save gating/retry. Use
-  `KID_IMPORT_INTERACTIVE=1` on the `test_link_uses_selected_builder_save_retry_and_ordinary_modify`
-  case to open the real manual preview: plant a seed, restart and return. The
-  default test controls only the manual-player result; the worker-player Stop
-  case uses a real disposable player.
+  one job per activation pair, Stop during fetch, player testing and after
+  submission, changing model/effort before dispatch, decline, fallback and
+  automatic save/retry. Use `KID_IMPORT_INTERACTIVE=1` on the
+  `test_link_uses_selected_builder_save_retry_and_ordinary_modify` case to open
+  the real **saved** game from Play: plant a seed, restart and return. The
+  worker-player Stop case uses a real disposable player.
 - `KID_TEST_DESKTOP_PI=1 python -m unittest -v tests.test_builder_desktop`
   uses the installed Linux Computer Use extension and a loopback provider. The
   import case must refuse setup/window listings, screenshot capture, a foreign
   PID, and a modified keyboard shortcut. It should observe **Seeds: 0 → 1 → 0**
   through the scoped player's web accessibility tree and bind the report to
   those files. Run on an unlocked desktop with verified window targeting. If
-  unavailable, the app offers manual Try rather than broadening the scope.
+  unavailable, the app records the file-check note rather than broadening the scope.
 - Opt in to public network access with `python -m tests.import_1024_probe`
   (no model, no real library). It fetches 1024 Moves at
   `d82863909d8b583dc0d4d35228597a8ec3ff0d20`, stages its verified files and GPL
@@ -31,8 +82,8 @@
   cover. In the real player, start the game and look for the teal board and cube.
   Wait out the introductory tutorial, then make one move and Restart. Confirm
   **0 → 1 → 0**, return with **Back to games**, and confirm the check after
-  returning. The test then publishes exactly one playable v1 in a temporary
-  library. Reopen the saved copy and repeat, without contacting GitHub again.
+  returning. The test publishes exactly one playable v1 in a temporary library
+  before opening that copy from disk, without contacting GitHub again.
   No copy of the example or special import rule ships in Kid Agent.
 
 ### Home results — GitHub import, 2026-12-04
@@ -71,8 +122,8 @@ With the disposable checkout and temporary app data described below:
   ref advancement, unchanged previews, stale receipts, uncommitted Files edits,
   missing Git, linked or damaged history, the manifest limit, and branched legacy import.
 - Run `python -m tests.gui_acceptance` for real isolated Try and Play on a local
-  loopback model and synthetic games. Confirm that **Try it** alone publishes
-  neither the first save nor an edit, and that **Commit changes** keeps the exact
+  loopback model and synthetic games. Confirm that v1 exists before **Play**, that
+  **Try it** alone never publishes an edit, and that **Commit changes** keeps the exact
   edited note. Check the safe default **Keep preview**, then discard a direct
   edit and verify its instruction returns. Test Files and whole-project Trash.
 - Run the conversation acceptance cases `test_time_machine_guided_review_copy_retry_cancel_and_restore`
@@ -109,7 +160,7 @@ With the disposable checkout and temporary app data described below:
   choices timeout that also occurred on unchanged `HEAD`. The live document
   portal mount was unchanged. No real projects, settings or model accounts were used.
 
-## Previous checks: small first builds, detailed handoff, saved-game ideas
+## Small first builds, detailed handoff, and saved-game ideas
 
 Use the disposable-checkout procedure below. Run `kid-agent --check` before
 opening an app window; it verifies the pinned Three.js modules, license and
@@ -128,13 +179,12 @@ malformed or stale ideas, and corrupt, conflicting or oversized bundles.
   then try **Pick one** on the clarification. Test Stop and reloading a stale
   revision, and confirm there is no builder request without approval. No
   planner selected should show settings guidance, not start a worker. Exercise
-  Save/reopen, failed or discarded previews, legacy games, and restored revisions.
+  first-save/reopen, failed or discarded edit previews, legacy games, and restored revisions.
   At 320 × 405 with larger text, check that the first idea receives focus and
   Tab reaches the other two on wrapped rows.
 - Run `tests.game_quality_probe` for each fixture below in the isolated player.
   Use the game's own visible controls rather than altering its state. The spatial
-  probe saves the manually opened preview, reopens the identical saved bytes,
-  and then simulates no WebGL2 on a temporary copy. Run `tests.player_probe`
+  probe opens the exact auto-saved bytes, then simulates no WebGL2 on a temporary copy. Run `tests.player_probe`
   separately for the network backstop; the listener must see no requests.
 
 ### First-preview scorecard (scripted fixtures, not model quality)
@@ -185,10 +235,10 @@ and after. Do not run a second portal session against the live runtime directory
   recovery on either side of sample publication, bad bundles, legacy projects,
   stale revisions, linked paths, lock conflicts, Trash failure, and no reseed.
 - Run `python -m tests.gui_acceptance` with fixture models. In the planned
-  frog preview and saved shelf game, press Space or use **Jump** and check that
+  frog game opened from the saved shelf, press Space or use **Jump** and check that
   the score changes. In Snake, look for a blue apple, then try W in the controls
   preview. Return with **Esc** or **Back to games**. Check the exact worker
-  instruction, no planner request for either direct edit, locked Save or Commit until Try,
+  instruction, no planner request for either direct edit, locked Commit until Try,
   no Play card changes for blue apples, and only Controls changed for W.
   The fixture exercises **Files** and **Delete…** on synthetic games. For native
   Trash, set `KID_GUI_REAL_TRASH=1` and use a private `TMPDIR` on the same

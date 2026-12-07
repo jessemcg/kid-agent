@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from kid_agent.games import catalog, history
 from kid_agent.games.catalog import Approval, GameCatalog, NothingChanged, StaleBase
-from kid_agent.games.files import FileBroker, materialize, snapshot, suggested_note
+from kid_agent.games.files import Candidate, FileBroker, materialize, snapshot, suggested_note
 from kid_agent.games.metadata import commit_message
 from kid_agent.paths import MANIFEST_LIMIT, encode
 from tests.test_core import GAME, PLAN
@@ -57,8 +57,15 @@ class GitHistory(unittest.TestCase):
         worker.call('submit_preview', {'commit_note': 'Added a frog'})
         self.assertFalse(self.repo.exists())
         self.assertEqual(self.manifest.read_bytes(), before)
-        first = self.catalog.keep(approval, worker.candidate.files, message='Ignored on first save')
+        save = self.catalog.save_first(approval, worker.candidate)
+        first = save.game
+        self.assertFalse(save.history_pending)
+        self.assertEqual(self.catalog.save_first(approval, worker.candidate), save)
+        self.assertNotIn('playtest', self.catalog.read(first.id)[1]['revisions'][first.revision])
+        self.assertEqual(self.git('rev-parse', 'main'), self.git('rev-parse', 'v1'))
+        self.assertEqual(self.git('rev-list', '--count', 'main'), b'1\n')
         second = self.keep(first, SECOND, NOTE)
+        self.assertEqual(self.catalog.read(second.id)[1]['revisions'][second.revision]['playtest'], 'manual')
         restored, source = self.restore(second, 1)
         self.assertNotEqual(restored.revision, first.revision)
         self.assertEqual(snapshot(restored.files), source)
@@ -86,6 +93,48 @@ class GitHistory(unittest.TestCase):
         self.assertEqual(snapshot(fourth.files), SECOND)
         self.assertEqual(self.git('show', '-s', '--format=%an <%ae>', 'v1'), b'Kid Agent <kid-agent@localhost>\n')
         self.assertEqual(self.git('fsck', '--strict'), b'')
+
+    def test_first_save_rejects_cover_only_and_stale_base(self):
+        approval = self.approval(self.draft)
+        blank = Candidate(catalog.BLANK | {'assets/cover.png': FIRST['assets/cover.png']}, {})
+        with self.assertRaisesRegex(NothingChanged, 'blank game'):
+            self.catalog.save_first(approval, blank)
+        self.assertFalse(self.catalog.read(self.draft.id)[0].kept)
+        path = self.draft.files / 'game.js'
+        path.write_bytes(b'// Files edit before save')
+        with self.assertRaises(StaleBase):
+            self.catalog.save_first(approval, Candidate(FIRST, {}))
+        self.assertFalse(self.repo.exists())
+        fresh = self.approval(self.draft)
+        result = self.catalog.save_first(fresh, Candidate(FIRST, {}))
+        with self.assertRaises(StaleBase):
+            self.catalog.save_first(fresh, Candidate(SECOND, {}))
+        with self.assertRaises(StaleBase):
+            self.catalog.save_first(self.approval(result.game), Candidate(SECOND, {}))
+        self.assertEqual(self.git('tag', '--list'), b'v1\n')
+
+    def test_first_save_disk_retry_and_history_pending(self):
+        approval = self.approval(self.draft)
+        candidate = Candidate(FIRST, {})
+        with patch.object(history.Repository, 'commit', side_effect=history.HistoryError('fixture Git failure')):
+            with self.assertRaisesRegex(history.HistoryError, 'fixture Git failure'):
+                self.catalog.save_first(approval, candidate)
+        self.assertFalse(self.catalog.read(self.draft.id)[0].kept)
+        with patch.object(history, 'recover', side_effect=self.fail_after_manifest):
+            saved = self.catalog.save_first(approval, candidate)
+        self.assertTrue(saved.history_pending)
+        self.assertEqual(snapshot(saved.game.files), FIRST)
+        self.assertTrue(self.journal.exists())
+        completed = self.catalog.save_first(approval, candidate)
+        self.assertEqual(saved.game, completed.game)
+        self.assertFalse(completed.history_pending)
+        self.assertEqual(self.git('tag', '--list'), b'v1\n')
+        self.assertEqual(self.git('fsck', '--strict'), b'')
+
+    @staticmethod
+    def fail_after_manifest(root, manifest, **_kw):
+        if manifest['revisions'][manifest['current']]['kept']:
+            raise OSError('fixture ref update unavailable')
 
     def test_shared_versions_wait_for_objects_and_never_recover_a_synced_journal(self):
         a_path, b_path = self.catalog.root.with_name('Home games'), self.catalog.root.with_name('Other games')

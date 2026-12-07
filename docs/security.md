@@ -18,6 +18,15 @@ It is not a sandbox against another program running as the same Linux user.
   change real files, including saved games. Kid Agent's structured plan/build tools still require an active
   app request. A standalone terminal conversation does not create a plan card or approved preview.
   Shelves and the native player run without Pi entirely.
+- **Remember desktop permission for Create** defaults off and writes one strict
+  boolean only on explicit Save. With it on, new Create Pi processes that load
+  the desktop extension (including the restricted importer) receive
+  `COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1`. Learn, model discovery and the
+  offline player do not receive it, even if inherited by Kid Agent. No backend
+  is forced. The parent must grant access in GNOME; no screenshots or other
+  permissions are granted by Kid Agent. The installed binary manages its local
+  restore tokens; do not copy or sync them. Turning the switch off affects new
+  sessions, not active sharing or OS-wide permissions. See the [parent instructions](guide.md#remember-desktop-permission-for-create-optional).
 - Create roles, including the import builder, can also load the explicitly selected Context7 extension from the trusted Pi installation. Only `resolve-library-id` and `query-docs` are allowed from it. The extension sends model-supplied lookup terms directly to Context7 outside the file broker; the instruction to omit private data is not a filter. Documentation cannot grant permissions or add player network access.
 - With a Tutor model selected, first showing Learn and an accepted Reset can
   make one automatic `learn-starters` request. The separate private process has
@@ -106,11 +115,13 @@ It is not a sandbox against another program running as the same Linux user.
   and close the disposable player. A reported gameplay result needs an observed
   change after gameplay input on the tested file fingerprint; a window opening
   or a builder claim alone is not proof. Inconclusive or unavailable testing uses
-  the manual fallback. Known-broken imports should be repaired or declined.
+  a truthful fallback note about file checks, not an observed test. Known-broken
+  imports must be repaired or declined.
 - Import staging is separate from the library. A new rendered cover and plain
-  Play card are required. Manual Try tests the frozen candidate; only then does
-  **Save game** prepare an owner-only hidden project and publish by one no-replace
-  rename after checking the selected library again. The first version is already
+  Play card are required. Once the matching **Import game** turn settles
+  successfully, the controller uses the frozen preview and original destination
+  receipt to prepare an owner-only hidden project and publish by one no-replace
+  rename. There is no manual Try for publication and no automatic game launch. The first version is already
   playable (`main` and `v1`, no unfinished ancestor). Retries use the same project
   ID and verify an already published candidate rather than duplicating it. The
   project has `UPSTREAM.txt` and an app-owned `import-credits.json` in its playable
@@ -123,7 +134,8 @@ It is not a sandbox against another program running as the same Linux user.
   count and byte caps, and verifies local entry references. The approval binds
   the exact plan or direct instruction, project, base revision, file fingerprint,
   and selected builder, including the original Play card for both build paths.
-  They require an explicit **Make this change** on a kept game. Create sends submitted ideas,
+  A build requires explicit **Make this game**, **Modify this game**, or
+  **Make this change**, as applicable. Create sends submitted ideas,
   plan changes and direct edit instructions without a local sensitive-text or personal-details check. Builder selection and effort are
   rechecked before dispatch. A fresh worker receives only the accepted prompt,
   not the planner conversation. The guided receipt binds both the short summary
@@ -142,10 +154,16 @@ It is not a sandbox against another program running as the same Linux user.
   details, links, markup and control characters, and supplies a local fallback. Screening
   is conservative, not a guarantee. The child's reviewed note is literal,
   single-line printable text, saved locally and never sent back to Pi by Kid Agent.
-  There is no model tool for Git, project metadata, or publication. A build or
-  playtest on its own does not publish. After a successful manual Try of the
-  exact candidate, **Save game** or **Commit changes** rechecks the bound base
-  under the project lock. The manifest records the approval digest, not the
+  There is no model tool for Git, project metadata, or publication. A playtest
+  or submission on its own does not publish. After **Make this game**, a matching
+  settled success lets the controller publish the frozen first version under
+  the project lock, after rechecking the bound library, plan, card and base
+  fingerprint. Stop, disconnect before settlement, or an unchanged blank game
+  does not publish. Already kept games still require a successful manual Try
+  of the exact edit and explicit **Commit changes**. Only those tried edits
+  get `playtest: manual` on the current path. A recoverable first-save failure
+  retries the same frozen candidate; a published save is identified by its
+  receipt and never duplicated to repair pending history. The manifest records the approval digest, not the
   raw instruction, builder brief or chat. A saved revision may carry up to three
   screened action labels from the worker's trailing ideas list or reviewed local
   alternatives. Only the latest set is stored, tagged with its revision; an older

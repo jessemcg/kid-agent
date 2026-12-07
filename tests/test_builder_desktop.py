@@ -11,7 +11,7 @@ import unittest
 from uuid import uuid4
 
 from kid_agent.agent.bridge import Bridge
-from kid_agent.agent.pi import trusted_agent
+from kid_agent.agent.pi import PERSIST_DESKTOP, trusted_agent
 from kid_agent.games.files import FileBroker
 from kid_agent.player.launch import BuildPlaytest
 from tests.local_provider import MODEL, provider
@@ -20,6 +20,16 @@ from tests.test_import import CARD, REPORT, Fixture, build
 
 @unittest.skipUnless(os.getenv('KID_TEST_DESKTOP_PI') == '1', 'requires a local graphical Pi installation')
 class BuilderDesktopTests(unittest.TestCase):
+    def test_opt_in_environment_of_real_pi_processes_without_portal_actions(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, {PERSIST_DESKTOP: 'inherited'}):
+            for role, variant, remember in (('create-planner', None, True), ('create-worker', None, False),
+                                            ('create-worker', 'import', True), ('learn-tutor', None, True)):
+                with self.subTest(role=role, variant=variant, remember=remember):
+                    with self.run_worker(role, None, lambda _body, _n: ('Fixture ready.', []), variant=variant,
+                                         remember_desktop=remember):
+                        pass
+
     def test_saved_game_cwd_and_relative_read_in_both_roles(self):
         from kid_agent.agent.policy import saved_planner_tools, worker_tools
         from kid_agent.games.workspace import GameWorkspace
@@ -173,9 +183,13 @@ class BuilderDesktopTests(unittest.TestCase):
             thread.start()
             try:
                 assert (event := events.get(timeout=25)) == ('ready', 0, '', None), event
+                from pathlib import Path
                 if 'workspace' in options:
-                    from pathlib import Path
                     assert Path(f'/proc/{child.pid}/cwd').resolve() == options['workspace'].root
+                prefix = PERSIST_DESKTOP.encode() + b'='
+                process_env = Path(f'/proc/{child.pid}/environ').read_bytes().split(b'\0')
+                actual = [item[len(prefix):] for item in process_env if item.startswith(prefix)]
+                assert actual == ([b'1'] if role.startswith('create-') and options.get('remember_desktop') else [])
                 bridge.submit(1, uuid4().hex, 'Check the game UI.')
                 assert (event := events.get(timeout=15))[0] == 'busy', event
                 assert (event := events.get(timeout=90))[0] == 'completed', event

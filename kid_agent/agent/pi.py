@@ -34,11 +34,14 @@ def trusted_agent():
     return Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi/agent').absolute()
 
 
+PERSIST_DESKTOP = 'COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP'
+
+
 def agent_env(directory, program):
     # Strip harness control flags, add only parameters owned by Kid Agent.
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(('PI_', 'KID_AGENT_', 'NODE_', 'npm_config_'))
-           and k not in ('BASH_ENV', 'ENV', 'PYTHONPATH', 'PYTHONHOME')}
+           and k not in ('BASH_ENV', 'ENV', 'PYTHONPATH', 'PYTHONHOME', PERSIST_DESKTOP)}
     if Path(program).parent == managed_bin():
         # The managed Pi script uses /usr/bin/env node; use its matching Node.
         env['PATH'] = os.pathsep.join((str(managed_bin()), env.get('PATH') or os.defpath))

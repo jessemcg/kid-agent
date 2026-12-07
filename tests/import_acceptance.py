@@ -7,9 +7,10 @@ import os
 
 from tests import conversation_acceptance as con
 from tests.local_provider import MODEL
-from tests.test_import import BATCH, CARD, LINK, REPORT, REPAIR, SVG, Fixture
-from kid_agent.agent.pi import trusted_agent
-from kid_agent.games.files import IMPORT_CREDITS, snapshot
+from tests.test_import import BATCH, CARD, COMMIT, LINK, REPORT, REPAIR, SVG, Fixture
+from kid_agent.agent.pi import PERSIST_DESKTOP, trusted_agent
+from kid_agent.games.catalog import Approval, Plan
+from kid_agent.games.files import Candidate, IMPORT_CREDITS, snapshot
 from kid_agent.games.import_game import ImportBuild, MANUAL
 from kid_agent.settings import Preferences
 from kid_agent.ui import create as ui
@@ -25,7 +26,7 @@ def success(_body, seq):
         3: ('', [('stage_source_files', {'files': BATCH})]),
         4: ('', [('replace_text', REPAIR), ('set_cover', {'svg': SVG})]),
         5: ('', [('submit_preview', CARD | REPORT)]),
-    }.get(seq, ('The game is ready for Try.', []))
+    }.get(seq, ('The game is ready for Play.', []))
 
 
 class ImportAcceptance(TestCase):
@@ -79,57 +80,141 @@ class ImportAcceptance(TestCase):
         self.assertFalse(jobs or requests or fixture.calls)
         self.unchanged()
         self.window.set_preferences(Preferences(builder=MODEL, builder_thinking='medium'))
-        conv.import_button.emit('clicked')
-        conv.import_button.emit('clicked')
-        self.wait(lambda: bool(create.import_review), 'Import did not reach review')
+        with patch('kid_agent.games.catalog._rename_new', side_effect=OSError('fixture disk full')):
+            conv.import_button.emit('clicked')
+            conv.import_button.emit('clicked')
+            self.wait(lambda: 'disk full' in conv.status.get_label())
         self.assertEqual(len(jobs), 1)
         self.assertEqual(len(requests), 6)
         self.assertTrue(all(req.get('reasoning_effort') == 'medium' for req in requests))
         tools = {x['function']['name'] for x in requests[0]['tools']}
         self.assertTrue({'stage_source_files', 'replace_text'} <= tools)
         self.assertFalse({'offer_plan', 'open_playtest', 'search_topic'} & tools)
-        labels = [x.get_label() for x in con.descendants(create.plan_area) if isinstance(x, Gtk.Label)]
-        self.assertIn(MANUAL, labels)
-        self.assertTrue(any(LINK in line for line in labels))
-        self.assertFalse(conv.import_button.get_visible())
-        self.assertFalse(create.save_button.get_sensitive())
         self.unchanged()
-        create.save_button.emit('clicked')
-        self.unchanged()
-        preview = dict(create.candidate.files)
-        if os.getenv('KID_IMPORT_INTERACTIVE') == '1':
-            create.try_it(create.try_button)
-            self.wait(lambda: self.window.player, 'Manual preview did not open')
-            print(f'Manual Try player PID {self.window.player.process.pid}: plant a seed, restart, and return.', flush=True)
-            self.wait(lambda: create.tried, 'Manual preview did not complete', timeout=120)
-        else:
-            # Deterministic UI gating, including unsuccessful return. The separate
-            # desktop test drives the real game, and interactive mode drives Try.
-            with patch.object(self.window, 'launch_player', side_effect=lambda f, t, s, done: (done(-1), True)[1]):
-                create.try_it(create.try_button)
-            self.assertFalse(create.save_button.get_sensitive())
-            def tried(files, _title, _focus, done):
-                self.assertEqual(files, preview)
-                done(0)
-                return True
-            with patch.object(self.window, 'launch_player', side_effect=tried):
-                create.try_it(create.try_button)
-        self.assertTrue(create.save_button.get_sensitive())
-        self.unchanged()
-        with patch('kid_agent.games.catalog._rename_new', side_effect=OSError('fixture disk full')):
-            create.keep()
-            self.wait(lambda: 'disk full' in conv.status.get_label())
-        self.unchanged()
-        self.assertTrue(create.save_button.get_sensitive())
-        create.keep()
-        create.keep()
-        self.wait(lambda: bool(create.game and create.game.kept))
-        self.assertEqual(snapshot(create.game.files), preview)
+        pending = create.first_save
+        self.assertTrue(self.window.game_busy(create.build_project))
+        preview = dict(pending.imported.candidate.files)
+        network = list(fixture.calls)
+        retry = next(b for b in con.descendants(create.plan_area) if isinstance(b, Gtk.Button)
+                     and b.get_label() == 'Retry saving')
+        catalog, play = self.window.catalog, self.window.play
+        with patch.object(self.window, 'launch_player') as launch:
+            retry.emit('clicked')
+            retry.emit('clicked')
+            self.wait(lambda: 'is saved' in conv.status.get_label())
+            saved, = [game for game in catalog.projects(kept_only=True)[0] if game.title == CARD['title']]
+            self.wait(lambda: saved.id in play.actions and self.window.get_focus() is play.actions[saved.id])
+            launch.assert_not_called()
+        self.assertEqual(snapshot(saved.files), preview)
         self.assertIn(IMPORT_CREDITS, preview)
-        self.assertTrue(create.history_button.get_visible() and create.files_button.get_visible())
-        self.assertFalse(conv.import_button.get_visible())
-        self.assertEqual(conv.send_button.get_label(), 'Plan it')
+        self.assertEqual(fixture.calls, network)
         self.assertEqual(len(requests), 6)
+        self.assertFalse(self.window.game_operations)
+        details = next(x for x in con.descendants(play.completion) if isinstance(x, Gtk.Expander))
+        details.set_expanded(True)
+        labels = [x.get_label() for x in con.descendants(play.completion) if isinstance(x, Gtk.Label)]
+        self.assertIn(MANUAL, labels)
+        self.assertIn(f'Source: {LINK}', labels)
+        self.assertIn(f'Commit: {COMMIT}', labels)
+        self.assertIn('License: MIT', labels)
+        if os.getenv('KID_IMPORT_INTERACTIVE') == '1':
+            play.actions[saved.id].emit('clicked')
+            self.wait(lambda: self.window.player, 'Saved player did not open')
+            print('Saved game: plant a seed, restart, and return with Back to games.', flush=True)
+            self.wait(lambda: not self.window.player and not self.window.launching, timeout=120)
+            self.assertIs(self.window.get_focus(), play.actions[saved.id])
+        self.window.create.select(saved)
+        self.wait(conv.direct_button.get_mapped)
+        self.assertTrue(create.history_button.get_visible() and create.files_button.get_visible())
+        self.assertEqual(conv.send_button.get_label(), 'Plan it')
+
+    def test_stop_after_submission_does_not_save(self):
+        self.check_interrupted_submission(disconnect=False)
+
+    def test_disconnect_after_submission_does_not_save(self):
+        self.check_interrupted_submission(disconnect=True)
+
+    def check_interrupted_submission(self, *, disconnect):
+        waiting, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def reply(body, seq):
+            if seq == 6:
+                waiting.set()
+                assert release.wait(10)
+            return success(body, seq)
+
+        create, conv, _, _, jobs = self.create_page(reply)
+        conv.entry.set_text(LINK)
+        conv.import_button.emit('clicked')
+        self.wait(waiting.is_set)
+        self.assertTrue(jobs[0].preview)
+        self.unchanged()
+        if disconnect:
+            self.assertIsNotNone(conv.pid)
+            conv._kill(conv.pid)  # Kill only this fixture process before its final reply.
+            self.wait(lambda: not conv.busy)
+        else:
+            conv.stop()
+        release.set()
+        self.assertFalse(conv.busy or create.first_save or self.window.game_operations)
+        self.unchanged()
+
+    def test_save_while_navigating_away_does_not_steal_focus(self):
+        from kid_agent.games.catalog import GameCatalog
+        started, release = Event(), Event()
+        self.addCleanup(release.set)
+        original = GameCatalog.save_import
+
+        def hold(catalog, *args, **kwargs):
+            started.set()
+            assert release.wait(10)
+            return original(catalog, *args, **kwargs)
+
+        create, conv, _, _, _ = self.create_page()
+        with patch.object(GameCatalog, 'save_import', hold):
+            conv.entry.set_text(LINK)
+            conv.import_button.emit('clicked')
+            self.wait(started.is_set)
+            self.assertTrue(create.publishing and self.window.game_busy(create.build_project))
+            self.assertTrue(self.window.close_requested())
+            self.window.stack.set_visible_child_name('learn')
+            entry = self.window.learn.conversation.entry
+            entry.grab_focus()
+            release.set()
+            self.wait(lambda: not create.publishing)
+        self.assertEqual(self.window.stack.get_visible_child_name(), 'learn')
+        self.assertTrue(entry.has_focus() or self.window.get_focus().is_ancestor(entry))
+        self.assertFalse(self.window.player or self.window.play.reveal_request)
+        self.window.stack.set_visible_child_name('play')
+        self.wait(lambda: any(item[0][0].title == CARD['title'] for item in self.window.play.rows.values()))
+
+    @skipUnless((PACKAGE / 'pi/extension/index.ts').is_file(), 'requires the installed Linux Computer Use extension')
+    def test_denied_desktop_test_does_not_block_import_or_claim_gameplay(self):
+        def reply(body, seq):
+            if seq <= 4:
+                return success(body, seq)
+            if seq == 5:
+                return '', [('open_playtest', {})]
+            if seq == 6:
+                self.assertIn('Fixture desktop test denied', str(body['messages'][-1]['content']))
+                return '', [('submit_preview', CARD | {'test_status': 'manual', 'test_result': MANUAL})]
+            return 'Ready for Play.', []
+
+        create, conv, requests, _, jobs = self.create_page(reply, desktop=True)
+        self.window.set_preferences(Preferences(builder=MODEL, remember_create_desktop=True))
+
+        def denied(_files):
+            self.assertEqual(conv.bridge.env.get(PERSIST_DESKTOP), '1')
+            raise PermissionError('Fixture desktop test denied')
+
+        with patch.object(ui.BuildPlaytest, 'open', side_effect=denied):
+            conv.entry.set_text(LINK)
+            conv.import_button.emit('clicked')
+            self.wait(lambda: 'is saved' in conv.status.get_label())
+        self.assertEqual(len(requests), 7)
+        self.assertEqual(jobs[0].preview.test_result, MANUAL)
+        self.assertFalse(jobs[0].preview.observed or create.publishing or self.window.player)
 
     def test_stop_during_fetch_and_builder_change_before_dispatch(self):
         started, release = Event(), Event()
@@ -237,30 +322,31 @@ class ImportAcceptance(TestCase):
             self.assertTrue(conv.composer.child_focus(Gtk.DirectionType.TAB_FORWARD))
             self.assertIs(self.window.get_focus(), conv.import_button)
 
+        from kid_agent.ui import play as play_ui
+        catalog, play = self.window.catalog, self.window.play
+        for title in ('Almond', 'Birch', 'Fir', 'Oak', CARD['title']):
+            draft = catalog.create(title)
+            plan = Plan(title, CARD['goal'], CARD['controls'], 'Look for the count.', 'Make a garden.', 'Build a garden.')
+            approved = Approval.bind(draft, snapshot(draft.files), MODEL, plan)
+            catalog.save_first(approved, Candidate({'index.html': b'<html><p>Different game</p></html>'}, {}))
+        duplicate = draft.id
+        self.assertFalse(play.generation)  # The shelf has never been mapped.
+        with patch.object(play_ui, 'background') as delayed:
+            play.refresh()
+            scan, show = delayed.call_args.args
+        old = scan()
         create, conv, _, _, _ = self.create_page()
         conv.import_button.emit('clicked')
         self.assertIs(self.window.get_focus(), conv.stop_button)
-        self.wait(lambda: bool(create.import_review))
-        self.wait(create.try_button.get_mapped)
+        self.wait(lambda: self.window.stack.get_visible_child_name() == 'play')
+        self.assertTrue(play.queued)
+        show(old, None)
+        self.assertIsNot(self.window.get_focus(), play.actions[duplicate])
+        saved, = [g for g in catalog.projects(kept_only=True)[0] if g.title == CARD['title'] and g.id != duplicate]
+        self.wait(lambda: self.window.get_focus() is play.actions.get(saved.id) and saved.id in play.actions)
+        self.wait(lambda: play.scroll.get_vadjustment().get_value() > 0, 'Saved row was not scrolled into view')
         self.assertEqual(self.window.get_width(), 320)
-        self.assertFalse(create.save_button.get_sensitive())
-        self.assertTrue(create.try_button.grab_focus())
-        discard = next(b for b in con.descendants(create.plan_area) if isinstance(b, Gtk.Button)
-                       and b.get_label() == 'Discard import')
-        visited = []
-        for _ in range(12):
-            if self.window.get_focus() is discard:
-                break
-            self.window.child_focus(Gtk.DirectionType.TAB_FORWARD)
-            focus = self.window.get_focus()
-            visited.append(focus.get_label() if isinstance(focus, Gtk.Button) else type(focus).__name__)
-        self.assertIs(self.window.get_focus(), discard, visited)
-        discard.emit('clicked')
-        dialog = self.window.get_visible_dialog()
-        self.assertEqual(dialog.get_heading(), 'Discard import?')
-        next(b for b in con.descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Discard import').emit('clicked')
-        self.wait(lambda: not create.candidate and conv.import_button.get_mapped())
-        self.unchanged()
+        self.assertIsNone(self.window.player)
 
 
 if __name__ == '__main__':

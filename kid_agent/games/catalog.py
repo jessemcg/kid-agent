@@ -214,9 +214,19 @@ class StaleBase(ValueError):
     pass
 
 
+class StaleImport(LibraryError, StaleBase):
+    pass
+
+
+@dataclass(frozen=True)
+class FirstSave:
+    game: Game
+    history_pending: bool = False
+
+
 class NothingChanged(ValueError):
-    def __init__(self):
-        super().__init__('Nothing changed.')
+    def __init__(self, message='Nothing changed.'):
+        super().__init__(message)
 
 
 def _legacy_provenance(name):
@@ -568,7 +578,7 @@ class GameCatalog:
         current = self.import_destination()
         if (current.root, current.scope, current.identity) != (destination.root, destination.scope, destination.identity) or (
                 destination.inode is not None and current.inode != destination.inode):
-            raise LibraryError('The selected library changed. Reopen it before saving the import.')
+            raise StaleImport('The selected library changed. Reopen it before importing again.')
         files = preview.candidate.files
         credits = preview.credits
         if files.get(IMPORT_CREDITS) != credits.data() or COVER not in files:
@@ -579,8 +589,17 @@ class GameCatalog:
         provenance = dict(source=credits.source, commit=credits.commit, license=credits.license,
                           credits=sha256(files[IMPORT_CREDITS]).hexdigest(), builder=model, thinking=thinking)
         receipt = sha256(encode([key, card, digest, provenance])).hexdigest()
-        # Default is created only on an explicit Save. Never create a custom library here.
+        # The approved import has settled. Never create a custom library here.
         root = self._make_root()
+
+        def existing():
+            with self._lock(key) as (path, m):
+                game = self._game(path, m)
+                if (m.get('import_receipt') != receipt or len(m['revisions']) != 1 or not game.kept
+                        or history.card_fields(m['revisions'][game.revision]) != card
+                        or fingerprint(snapshot(game.files)) != digest):
+                    raise StaleImport('This import ID is already in use. Nothing was overwritten.')
+                return self._first_result(path, m, files, card)
         root_fd = os.open(root, DIR)
         tmp = temp_inode = None
         try:
@@ -588,15 +607,9 @@ class GameCatalog:
             inode = (opened.st_dev, opened.st_ino)
             if ((destination.inode is not None and destination.inode != inode) or
                     self.import_destination().inode != inode):
-                raise LibraryError('The games folder was replaced. Nothing was saved.')
+                raise StaleImport('The games folder was replaced. Nothing was saved.')
             if os.path.lexists(root / key):
-                game, m = self.read(key)
-                if (m.get('import_receipt') == receipt and len(m['revisions']) == 1 and game.kept
-                        and history.card_fields(m['revisions'][game.revision]) == card
-                        and fingerprint(snapshot(game.files)) == digest):
-                    self._history(root / key, m, recover=False, complete=True)
-                    return game  # Save already crossed the atomic publication point.
-                raise FileExistsError('This import ID is already in use. Nothing was overwritten.')
+                return existing()  # Never stage another revision after publication.
             tmp = Path(tempfile.mkdtemp(dir=root, prefix='.new-'))
             temp_stat = tmp.stat()
             temp_inode = (temp_stat.st_dev, temp_stat.st_ino)
@@ -609,17 +622,22 @@ class GameCatalog:
             oid = repo.commit(repo.tree(files, card), history.ZERO, rev, FIRST_COMMIT)
             repo.sync_objects()
             repo.transaction([f'create {history.MAIN} {oid}', f'create refs/tags/v1 {oid}'])
-            row = {**card, 'kept': True, 'playtest': 'manual'}
+            row = {**card, 'kept': True}
             m = dict(schema=1, id=key, current=rev, provenance=provenance, git_history=True,
                      import_receipt=receipt, revisions={rev: row})
             atomic(tmp / 'project.json', encode(m))
             repo.contents(history.published(repo, m)[0][1])
             sync_dir(tmp)
             if self.import_destination().inode != inode or os.stat(tmp.name, dir_fd=root_fd, follow_symlinks=False).st_ino != temp_inode[1]:
-                raise LibraryError('The games folder was replaced. Nothing was saved.')
-            _rename_new(root_fd, tmp.name, root_fd, key)
-            os.fsync(root_fd)
-            return self._game(root / key, m)
+                raise StaleImport('The games folder was replaced. Nothing was saved.')
+            try:
+                _rename_new(root_fd, tmp.name, root_fd, key)
+                os.fsync(root_fd)
+            except OSError:
+                if self.import_destination().inode == inode and os.path.lexists(root / key):
+                    return existing()
+                raise
+            return FirstSave(self._game(root / key, m))
         finally:
             try:
                 if tmp and temp_inode:
@@ -851,6 +869,61 @@ class GameCatalog:
         if actual != original:
             raise StaleBase('The saved game changed. Reload the game files before continuing.')
         return actual
+
+    def _first_result(self, root, m, files, card, *, recover=False):
+        game = self._game(root, m)
+        try:
+            repo, commits, _ = self._history(root, m, recover=recover)
+            if (set(commits) != {1} or commits[1].message != FIRST_COMMIT
+                    or repo.contents(commits[1]) != (files, card)):
+                raise history.damaged()
+        except (ValueError, OSError):
+            # The exact revision is already selected. Never republish it to fix Git.
+            return FirstSave(game, history_pending=True)
+        return FirstSave(game)
+
+    def save_first(self, approved, candidate, *, ideas=None, idea_origin=None):
+        """Publish only the approved first build, or verify that exact earlier save."""
+        with self._lock(approved.project) as (root, m):
+            if not isinstance(approved.request, Plan) or approved.card:
+                raise ValueError('A first build needs an approved game plan.')
+            files = candidate.files
+            validate(files)
+            card_changes(candidate.card_changes)  # Only the approved plan supplies these fields.
+            if all(files.get(name) == value for name, value in BLANK.items()):
+                raise NothingChanged('The builder left the blank game unchanged.')
+            card = history.card_fields({field: getattr(approved.request, field) for field in CARD_LIMITS})
+            receipt = sha256(encode([self.scope, approved.digest, card, fingerprint(files)])).hexdigest()
+
+            def existing(actual):
+                row = actual['revisions'][actual['current']]
+                if (row.get('first_save') != receipt or row.get('parent') != approved.revision
+                        or sum(r['kept'] for r in actual['revisions'].values()) != 1
+                        or history.card_fields(row) != card
+                        or snapshot(self._game(root, actual).files) != files):
+                    raise StaleBase('The saved game changed. Reload the game files before continuing.')
+                return self._first_result(root, actual, files, card, recover=True)
+
+            if any(row['kept'] for row in m['revisions'].values()):
+                return existing(m)
+            base_files = self._check_base(approved, root, m)
+            self._check_credits(m, files)
+            repo, commits, refs = self._history(root, m)
+            labels = choose_ideas(card, ideas, exclude=(approved.request.changes, approved.request.goal, idea_origin))
+
+            def check():
+                self._check_base(approved, root, self._recheck(approved.project, m))
+
+            try:
+                self._publish_version(root, m, files, card, {'approved_plan': approved.digest, 'first_save': receipt},
+                                      FIRST_COMMIT, repo, commits, refs, check,
+                                      legacy_files={m['current']: base_files}, labels=labels)
+            except (OSError, ValueError):
+                _, actual = self._read(approved.project)
+                if actual['current'] == m['current']:
+                    raise
+                return existing(actual)
+            return existing(self._read(approved.project)[1])
 
     def keep(self, approved, files, *, message=None, proposed=None, ideas=None, idea_origin=None):
         with self._lock(approved.project) as (root, m):

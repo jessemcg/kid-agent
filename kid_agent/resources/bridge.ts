@@ -50,7 +50,7 @@ export default function bridge(pi: ExtensionAPI) {
   if (importing) {
     const allowed = ['get_app_state', 'click', 'press_key'];
     const prefix = 'computer_use_linux_';
-    const fallback = 'Could not verify the disposable player. Use manual Try if gameplay cannot be checked.';
+    const fallback = 'Could not verify the disposable player. If inconclusive, submit with test_status manual; the child can try the controls in Play.';
     const checked = new Map<string, Frame>();
     let observed: Frame | undefined;
     let inputSent = false;

@@ -20,8 +20,11 @@ class Preferences:
     learn_voice: str = DEFAULT_VOICE
     games_folder: str = ''
     games_identity: str = ''
+    remember_create_desktop: bool = False
 
     def __post_init__(self):
+        if type(self.remember_create_desktop) is not bool:
+            raise ValueError('Remember desktop permission must be on or off.')
         if type(self.age) is not int or not 8 <= self.age <= 12:
             raise ValueError('Choose an age from 8 to 12.')
         for selection in (self.tutor, self.planner, self.builder):

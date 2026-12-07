@@ -32,7 +32,7 @@ class Settings:
         bar.pack_end(self.save_button)
         toolbar.add_top_bar(bar)
         self.sections = self.boxed_list()
-        general = self.general_section = Adw.ExpanderRow(title='General', subtitle='Child age, read-aloud voice and games folder')
+        general = self.general_section = Adw.ExpanderRow(title='General', subtitle='Child age, voice, desktop permission and games folder')
         self.model_section = Adw.ExpanderRow(title='Model settings', subtitle='Tutor, Game planner and Game builder')
         for row in (general, self.model_section):
             self.sections.append(row)
@@ -86,6 +86,12 @@ class Settings:
         voice_row.add_suffix(self.voice)
         voice_row.set_activatable_widget(self.voice)
         general.add_row(voice_row)
+
+        self.remember_desktop = Adw.SwitchRow(title='Remember desktop permission for Create',
+                                              subtitle='Ask GNOME to remember a permission you grant. Off by default.',
+                                              active=self.old.remember_create_desktop)
+        self.remember_desktop.connect('notify::active', self.changed)
+        general.add_row(self.remember_desktop)
 
         folder_contents = vbox(6)
         for side in ('top', 'bottom', 'start', 'end'):
@@ -218,7 +224,7 @@ class Settings:
         selections = {f: self.model_choice(f) for f in self.MODEL_FIELDS}
         efforts = {f'{f}_thinking': THINKING_LEVELS[effort.get_selected()] for f, (_, effort) in self.efforts.items()}
         return replace(self.old, age=self.age.get_value_as_int(), learn_voice=VOICES[self.voice.get_selected()],
-                       **selections, **efforts)
+                       remember_create_desktop=self.remember_desktop.get_active(), **selections, **efforts)
 
     def show_folder(self):
         default = str(GameCatalog().root)

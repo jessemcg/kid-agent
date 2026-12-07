@@ -24,6 +24,7 @@ def run():
     from gi.repository import Adw, Gio, GLib, Gtk
     from kid_agent.ui.window import App, Window
     from kid_agent.ui import settings as settings_ui, window as window_ui
+    from kid_agent.ui.create import PendingFirstSave
     from tests.conversation_acceptance import descendants
 
     with tempfile.TemporaryDirectory(prefix='ka-shared-') as temporary, patch.dict(os.environ, {
@@ -145,7 +146,7 @@ def run():
             close_settings(w)
             shutil.copytree(a_root, b_root)
 
-            step = 'Create, real Try, Save and Commit on A'
+            step = 'Create first save, real shelf Play and Commit on A'
             w.stack.set_visible_child_name('create')
             create = w.create
             draft = a.create(PLAN.title)
@@ -155,23 +156,29 @@ def run():
             broker = FileBroker(files, first_build=True)
             broker.call('set_cover', {'svg': '<svg><circle cx="160" cy="120" r="90" fill="lime"/></svg>'})
             broker.call('submit_preview', {})
-            create.approval = Approval.bind(draft, create.base_files, 'fixture/builder', PLAN)
-            create.candidate = broker.candidate
-            create.preview_controls()
-            create.try_button.emit('clicked')
-            # Close using the sandboxed player's native Back to games button.
+            approval = Approval.bind(draft, create.base_files, 'fixture/builder', PLAN)
+            turn = create.conversation.start()
+            assert w.begin_game(draft.id)
+            create.build_project = draft.id
+            create.settle_first(turn, PendingFirstSave(lambda: a.save_first(approval, broker.candidate),
+                                                       w.view_epoch, w.launch_generation))
+            assert w.game_busy(draft.id) and create.publishing
+            wait(lambda: draft.id in w.play.actions and w.get_focus() is w.play.actions[draft.id])
+            first, manifest = a.read(draft.id)
+            assert first.kept and snapshot(first.files) == broker.candidate.files
+            assert 'playtest' not in manifest['revisions'][first.revision]
+            assert len(a.versions(first.id, first.revision).entries) == 1 and w.player is None
+            w.play.actions[draft.id].emit('clicked')
             wait(lambda: w.player is not None)
             try:
                 w.check_switch()
             except ValueError as exc:
                 assert 'Close the game or preview' in str(exc)
             else:
-                raise AssertionError('Catalog switches must be blocked during Try')
-            print('Preview: choose Back to games in the offline player.', flush=True)
-            wait(lambda: create.tried, timeout=45)
-            create.save_button.emit('clicked')
-            wait(lambda: create.game.kept and not create.publishing)
-            first = create.game
+                raise AssertionError('Catalog switches must be blocked during Play')
+            print('Saved game: choose Back to games in the offline player.', flush=True)
+            wait(lambda: not w.player and not w.launching, timeout=90)
+            assert w.get_focus() is w.play.actions[draft.id]
             second_files = {**snapshot(first.files), 'index.html': files['index.html'].replace(b'Frog pond', b'Blue frog pond')}
             second = a.keep(Approval.bind(first, snapshot(first.files), 'fixture/builder', PLAN), second_files,
                             message='A blue frog pond')
@@ -296,7 +303,7 @@ def run():
             wait(lambda: second.id in w.play.actions)
             assert file_bytes(b.root) == b_tree
             assert not w.create.game and not w.create.history_popover.get_visible()
-            print('PASS: shared settings, Try/Save, staged files, polling, offline Play, covers, Files, history, edit and Trash.', flush=True)
+            print('PASS: shared settings, first save, staged files, polling, offline Play, covers, Files, history, edit and Trash.', flush=True)
             result = 0
 
         step = 'startup'

@@ -6,8 +6,8 @@ A Linux desktop app for kids to explore questions and make their own games.
 Learn and Create use the [Pi coding agent](https://github.com/earendil-works/pi/tree/main/packages/coding-agent). Playing a saved game is offline and needs no AI account.
 
 - **Learn:** Ask a question, explore a follow-up, or listen to the answer. Open **References** to see the sources.
-- **Create:** Describe a game, review the plan, and try it before you save. You can also import a small web game from GitHub.
-- **Play:** Start with Snake or pick a game you made. Choose **Modify** to change it or **Time machine** in the editor to bring back an earlier version.
+- **Create:** Describe a game and review the plan. **Make this game** saves the finished game, with music and sound effects, as **Version 1** in **Play**. You can also use **Import game** to save a small web game from GitHub, keeping its original sound or silence.
+- **Play:** Start with Snake or pick a game you made. New games are ready to play but never launch on their own. Choose **Modify**, then **Try it** and **Commit changes** to keep an edit. Use **Time machine** in the editor to bring back an earlier version.
 
 ## Install
 
@@ -35,7 +35,7 @@ Launch **Kid Agent** from your applications menu. Open **Play** to try Snake wit
 
 For Learn or Create, set up Pi with a provider that permits this use. In **Parent settings → Model settings**, choose a **Tutor** for questions or a **Game planner** and **Game builder** for making games, then choose **Save**.
 
-Model providers receive submitted questions, game ideas, and relevant game files. AI usage may incur provider charges. Keep personal details out of prompts and close sensitive windows before planning or building: with desktop tools enabled, those roles can see and interact with the desktop.
+Model providers receive submitted questions, game ideas, and relevant game files. AI usage may incur provider charges. Keep personal details out of prompts and close sensitive windows before planning or building: with desktop tools enabled, those roles can see and interact with the desktop. The optional **Remember desktop permission for Create** setting is off by default and only asks GNOME to remember permission a parent grants.
 
 [User and maintainer guide](docs/guide.md) · [Privacy and security](docs/security.md)
 
