@@ -1,12 +1,13 @@
 from dataclasses import replace
 from pathlib import Path
 
-from gi.repository import Adw, Gio, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from ..agent.pi import PiError, models
 from ..games.catalog import GameCatalog
 from ..learn.speech import VOICES
 from ..maintenance import gui_update
+from ..paths import RESOURCES
 from ..settings import THINKING_LEVELS
 from .common import ask, background, button, flow_add, section, text, vbox
 
@@ -36,6 +37,13 @@ class Settings:
         self.model_section = Adw.ExpanderRow(title='Model settings', subtitle='Tutor, Game planner and Game builder')
         for row in (general, self.model_section):
             self.sections.append(row)
+        skills = Adw.ActionRow(title='Agent Skills')
+        opener = Gtk.Button(label='Open Folder', valign=Gtk.Align.CENTER)
+        opener.connect('clicked', self._open_skills)
+        opener.update_property([Gtk.AccessibleProperty.LABEL], ['Open Agent Skills Folder'])
+        skills.add_suffix(opener)
+        skills.set_activatable_widget(opener)
+        self.sections.append(skills)
         self.update_pending = False
         self.update_row = Adw.ActionRow(title='App updates', subtitle='Check GitHub for a new version', use_markup=False)
         self.update_button = button('Update', self.update_app)
@@ -272,6 +280,23 @@ class Settings:
         if self.chooser:
             chooser, self.chooser = self.chooser, None
             chooser.destroy()
+
+    def _open_skills(self, _button):
+        folder = RESOURCES / 'skills'
+        if not folder.is_dir():
+            self.show_feedback(f'Agent Skills folder not found: {folder}')
+            return
+
+        def finished(_source, result):
+            try:
+                Gio.AppInfo.launch_default_for_uri_finish(result)
+            except GLib.Error as exc:
+                self.show_feedback(f'Unable to open Agent Skills: {exc.message}')
+
+        try:
+            Gio.AppInfo.launch_default_for_uri_async(folder.as_uri(), None, None, finished)
+        except GLib.Error as exc:
+            self.show_feedback(f'Unable to open Agent Skills: {exc.message}')
 
     def show_feedback(self, message):
         self.feedback.set_label(message)

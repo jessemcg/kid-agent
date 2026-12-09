@@ -47,7 +47,15 @@ def run():
                     assert dialog.folder_label.is_ancestor(dialog.general_section)
                     dialog.model_section.set_expanded(True)
                     assert dialog.general_section.get_parent() is dialog.model_section.get_parent() is dialog.sections
-                    assert dialog.update_row.get_prev_sibling() is dialog.model_section
+                    skills = dialog.update_row.get_prev_sibling()
+                    assert skills.get_title() == 'Agent Skills' and skills.get_prev_sibling() is dialog.model_section
+                    opener = skills.get_activatable_widget()
+                    assert opener.get_label() == 'Open Folder' and not opener.get_child().get_wrap()
+                    from kid_agent.paths import RESOURCES
+                    with patch('kid_agent.ui.settings.Gio.AppInfo.launch_default_for_uri_async') as launch:
+                        opener.emit('clicked')
+                        assert launch.call_args.args[0] == (RESOURCES / 'skills').as_uri()
+                    assert not dialog.dirty
                     assert not dialog.update_button.get_sensitive()
                     assert 'GitHub installer' in dialog.update_row.get_subtitle()
                     groups = []
