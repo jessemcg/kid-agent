@@ -272,6 +272,8 @@ its original XDG paths, then run the new bootstrap above. That route preserves
 settings and games while switching to the new driver's 96 MiB archive limit.
 Do not manually replace the installed driver or delete settings or games.
 
+Standalone installations made with the icon-aware installer update the desktop icons on update and rollback. A version check does not change them. If an icon update is interrupted, close Kid Agent and run `~/.local/bin/kid-agent-update` to finish it. For an older installation that keeps showing the original icon, use the normal uninstall/reinstall route once to enable future icon updates; settings and games stay in place.
+
 The standalone dispatcher uses the original, receipt-bound maintenance driver.
 For a healthy installation made before the failed-update cleanup fix, use the
 same normal uninstall/reinstall route to get the fixed driver; an ordinary

@@ -362,6 +362,40 @@ printf '%s\\n' 'mkdir -p "$UV_UNMANAGED_INSTALL"' 'cp "$(command -v fixture-uv)"
         self.assertNotIn(b'com.mcglaw.KidAgent', cache.read_bytes())
         self.assertIn(b'other', cache.read_bytes())
 
+    def test_changed_icons_resume_then_rollback_without_adopting_edits(self):
+        self.install.initial()
+        icons = self.install.external_paths()[3:]
+        original = [p.read_bytes() for p in icons]
+        changed = [raw + b'\n' for raw in original]
+        for path, raw in zip(icons, changed):
+            (self.src / 'kid_agent/resources/icons' / path.name).write_bytes(raw)
+        self.commit('replace all icons')
+        real = cli.atomic
+
+        def interrupt(path, *args):
+            if path == icons[1]:
+                raise OSError('interrupted icon installation')
+            real(path, *args)
+
+        with patch.object(cli, 'atomic', side_effect=interrupt), self.assertRaisesRegex(OSError, 'interrupted icon'):
+            self.install.update('update')
+        self.assertEqual([p.read_bytes() for p in icons], changed[:1] + original[1:])
+        icons[2].write_bytes(b'local edit')
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.install.update('update')
+        self.assertEqual(icons[2].read_bytes(), b'local edit')
+        icons[2].write_bytes(original[2])
+        with patch.object(self.install, 'refresh_icon_cache') as refresh:
+            self.install.update('check')
+            refresh.assert_not_called()
+            self.install.update('update')
+            refresh.assert_called_once_with()
+        self.assertNotIn('pending_icons', self.install.load())
+        self.assertEqual([p.read_bytes() for p in icons], changed)
+        self.install.update('rollback')
+        self.assertEqual([p.read_bytes() for p in icons], original)
+        self.uninstall_with_enter()
+
     def test_never_adopt_existing_launcher(self):
         p = self.install.external_paths()[0]
         p.parent.mkdir(parents=True)

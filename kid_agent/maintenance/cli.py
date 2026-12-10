@@ -224,9 +224,12 @@ class Install:
         base = self.root / 'driver'
         if tree_digest(base) != m['driver_tree']:
             raise ValueError('The installed maintenance driver was changed.')
+        pending = m.get('pending_icons', {})
+        if not isinstance(pending, dict) or pending.keys() - {str(p) for p in self.external_paths()[3:]}:
+            raise ValueError('Invalid pending icon receipt.')
         for name, artifact in m['owned'].items():
             p = Path(name)
-            if file_digest(p) != artifact['digest'] or stat.S_IMODE(p.stat().st_mode) != artifact['mode']:
+            if file_digest(p) not in (artifact['digest'], pending.get(name)) or stat.S_IMODE(p.stat().st_mode) != artifact['mode']:
                 raise ValueError(f'The install file {p} was changed; maintenance refused.')
 
     def locate_uv(self, m):
@@ -335,9 +338,40 @@ class Install:
         icons = [(source / 'kid_agent/resources/icons' / p.name).read_bytes() for p in paths[3:]]
         return [(p, raw, 0o755 if i < 2 else 0o644) for i, (p, raw) in enumerate(zip(paths, [launcher, launcher, desktop, *icons]))]
 
-    @staticmethod
-    def _proposed(m, rev, record):
-        return dict(m, current=rev, previous=m['current'], releases={**m['releases'], rev: record})
+    def _proposed(self, m, rev, record):
+        proposed = dict(m, current=rev, previous=m['current'], releases={**m['releases'], rev: record})
+        # Commit the selection before touching external files. Until finalized,
+        # only the exact old and new bytes are valid for each changing icon.
+        icons = self.releases / rev / 'kid_agent/resources/icons'
+        pending = {}
+        for path in self.external_paths()[3:]:
+            digest = file_digest(icons / path.name)
+            if digest != m['owned'][str(path)]['digest']:
+                pending[str(path)] = digest
+        if pending:
+            proposed['pending_icons'] = pending
+        return proposed
+
+    def _finish_icons(self, m):
+        if not m.get('pending_icons'):
+            return m
+        self.validate_external(m)
+        owned = m['owned'].copy()
+        for name, target in m['pending_icons'].items():
+            path = Path(name)
+            raw = (self.releases / m['current'] / 'kid_agent/resources/icons' / path.name).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != target:
+                raise ValueError('Release icon does not match the pending receipt.')
+            if file_digest(path) != target:
+                atomic(path, raw, owned[name]['mode'])
+            else:
+                sync_dir(path.parent)  # Retry after a post-replace sync failure.
+            owned[name] = dict(owned[name], digest=target)
+        self.refresh_icon_cache()
+        final = dict(m, owned=owned)
+        del final['pending_icons']
+        self._write_receipt(final)
+        return final
 
     def _write_receipt(self, proposed):
         atomic(self.receipt, encode(proposed))
@@ -416,6 +450,8 @@ class Install:
             m = self.load()
             self.validate_external(m)
             self.validate_release(m, m['current'])
+            if action in ('update', 'rollback'):
+                m = self._finish_icons(m)
             if action == 'uninstall':
                 for rev in m['releases']:
                     self.validate_release(m, rev)
@@ -449,6 +485,7 @@ class Install:
                 except BaseException:
                     if not self._resolve_failed_switch(m, proposed):
                         raise
+                self._finish_icons(proposed)
                 return f'Rolled back to {rev[:10]}.'
             rev = self.fetch()
             # Compare against every previously activated revision, including after rollback.
@@ -470,6 +507,7 @@ class Install:
                 except BaseException:
                     if not self._resolve_failed_switch(m, proposed, staging):
                         raise
+            self._finish_icons(proposed)
             return f'Updated to {rev[:10]}. Previous release retained.'
 
 
