@@ -96,7 +96,7 @@ def worker_tools(*, direct=False, variant=None):
          'required': []})}
 
 
-def prompt(role, age, *, variant=None, first_version=None):
+def prompt(role, age, *, variant=None, first_version=None, tutor_visual=False):
     if first_version is not None and (type(first_version) is not bool or variant
                                      or role not in ('create-planner', 'create-worker')):
         raise ValueError('First-version context is for ordinary Create roles.')
@@ -121,4 +121,9 @@ def prompt(role, age, *, variant=None, first_version=None):
                    'Include the first-version music and sound requirements.' if first_version else
                    'EDIT to an already-saved game. Preserve unrelated audio; do not add a soundtrack by default.')
         skill = 'Kid Agent controller context: ' + context + '\n\n' + skill
+    if role == 'learn-tutor' and tutor_visual:
+        skill += ('\n\nWhen render_widget is the only tool offered, Kid Agent is asking for a visual of the last answer, '
+                  'not a new factual question. In that turn do not look anything up, add facts, or give Explore next '
+                  'suggestions. Draw one visual with local tabs, details, or reveals; no links, images, code or actions '
+                  'that send a message. After drawing, finish without repeating the answer.')
     return (directory / 'age.md').read_text().replace('AGE', str(age)) + '\n\n' + skill

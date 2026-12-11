@@ -6,12 +6,13 @@ import signal
 from typing import Callable
 from uuid import uuid4
 
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, Vte
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
 from .common import background, button, clear, conversation_layout, pill, pill_flow, scrolled, text, vbox
 from .game_prompt import GamePrompt, PromptBox
 from .markdown import append, parts, tag_buffer
+from .visual_answer import VisualAnswer
 
 PHOTO_SIZE = 215
 
@@ -138,7 +139,7 @@ class Presentation:
 class Conversation:
     def __init__(self, window, submit, reset, *, initial, followup, reset_label,
                  page_title, composer_heading=None, context=None, explore=False, direct_submit=None,
-                 answer_action=None, import_submit=None):
+                 answer_action=None, import_submit=None, visuals=False):
         self.window, self.submit_callback, self.reset_callback = window, submit, reset
         self.answer_action = answer_action
         self.initial, self.followup = initial, followup
@@ -164,25 +165,23 @@ class Conversation:
         self.card.add_css_class('conversation-card')
         self.card.set_valign(Gtk.Align.START)
         self.card.set_hexpand(True)
+        self.visual = VisualAnswer(self) if visuals else None
         if answer_action is not None:
             self.question = AnswerText()
-            self.question_header = Gtk.Overlay(visible=False, margin_bottom=8)
-            row = Gtk.Box()
-            row.append(self.question)
-            spacer = Gtk.Box(margin_start=6)
-            row.append(spacer)
-            # GTK measures the actual themed button. Reserve its width only in
-            # the question; the answer below can wrap across the entire card.
-            reserve = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
-            reserve.add_widget(spacer)
-            reserve.add_widget(answer_action.button)
-            answer_action.button.bind_property('visible', spacer, 'visible', GObject.BindingFlags.SYNC_CREATE)
-            self.question_header.set_child(row)
-            self.question_header.add_overlay(answer_action.button)
-            self.question_header.set_measure_overlay(answer_action.button, True)
+            self.question_header = Gtk.Box(spacing=5, visible=False, margin_bottom=8)
+            self.question_header.append(self.question)
+            actions = Gtk.Box(spacing=4, halign=Gtk.Align.END, valign=Gtk.Align.START)
+            actions.append(answer_action.button)
+            if self.visual:
+                actions.append(self.visual.action)
+            self.question_header.append(actions)
             self.card.append(self.question_header)
             self.card.append(answer_action.feedback)
+        if self.visual:
+            self.card.append(self.visual.notice)
         self.card.append(self.answer)
+        if self.visual:
+            self.card.append(self.visual.widget)
         self.answer_note = text('', 'dim-label')
         self.answer_note.set_visible(False)
         self.card.append(self.answer_note)
@@ -226,7 +225,8 @@ class Conversation:
         self.choices = pill_flow()
         self.choice_labels = ()
         if explore:
-            self.explore_group = self.composer_group
+            self.explore_group = vbox(5)
+            self.composer_group.append(self.explore_group)
             self.explore_heading = text('Pick a question', 'heading')
             self.explore_group.append(self.explore_heading)
             self.finding = text('Finding questions…', 'dim-label')
@@ -234,10 +234,6 @@ class Conversation:
             self.finding.set_visible(False)
             self.explore_group.append(self.finding)
             self.explore_group.append(self.choices)
-            self.explore_shortcut = button('↑ Explore next', self._return_to_choices)
-            self.explore_shortcut.set_halign(Gtk.Align.START)
-            self.explore_shortcut.set_visible(False)
-            self.reading.append(self.explore_shortcut)
         else:
             self.choice_group = vbox(5)
             self.choice_heading = text('Pick one', 'heading')
@@ -281,6 +277,7 @@ class Conversation:
             self.composer = Gtk.Box(spacing=6)
             self.composer.append(self.entry)
             self.composer.append(self.send_button)
+            self.composer_group.prepend(self.composer)
             self.reset_button.set_tooltip_text('Clear this chat and get new questions.')
             self.reset_button.get_child().set_wrap(False)
             actions = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.BOTH)
@@ -304,12 +301,12 @@ class Conversation:
                 self.import_hint.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             self.composer = PromptBox(self.entry, self.action_row)
             self.composer_group.append(composer_heading)
+            self.composer_group.append(self.composer)
             self.stop_button = button('Stop', self.stop)
             self.status.set_hexpand(True)
             self.status.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             status_row.append(self.stop_button)
             self.entry.get_buffer().connect('changed', lambda *_: self._create_actions())
-        self.composer_group.append(self.composer)
         if not explore and self.import_button:
             self.composer_group.append(self.import_hint)
         tab_height = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
@@ -323,7 +320,7 @@ class Conversation:
         self.terminal = self.bridge = self.pid = self.cancellable = None
         self.epoch = self.turn = 0  # Pi connection and protocol turn only
         self.active = self.displayed = None  # Presentation identities outlive a settled connection
-        self.current = self.pending = None
+        self.current = self.pending = self.visual_request = None
         self.ready = self.stop_requested = self.locked = self.closed = False
         self.show_terminal_placeholder()
         self.empty_answer()
@@ -334,6 +331,8 @@ class Conversation:
     def _answer_view_changed(self, *_):
         if self.stack.get_visible_child_name() != 'answer':
             self.answer_action.invalidate()
+            if self.visual:
+                self.visual.cancel_pending()
 
     @property
     def busy(self):
@@ -355,6 +354,8 @@ class Conversation:
         self.narrow_picture = value
         self.answer_area.set_orientation(Gtk.Orientation.VERTICAL if value else Gtk.Orientation.HORIZONTAL)
         self.narrow_composer = value
+        if self.answer_action is not None:
+            self.question_header.set_orientation(Gtk.Orientation.VERTICAL if value else Gtk.Orientation.HORIZONTAL)
         self._picture_layout()
         if not self.explore:
             self._create_actions()
@@ -363,7 +364,7 @@ class Conversation:
         has_picture = self.picture_area.get_first_child() is not None
         wide = not self.narrow_picture
         self.picture_area.set_size_request(PHOTO_SIZE if wide else -1, -1)
-        self.picture_area.set_visible(has_picture or (wide and self.picture_reserved))
+        self.picture_area.set_visible((has_picture or (wide and self.picture_reserved)) and not (self.visual and self.visual.mode))
 
     def _space_composer(self):
         # Wide: both pages follow the composer. Compact: the composer scrolls
@@ -393,25 +394,24 @@ class Conversation:
             focus.grab_focus()
         self.update()
 
-    def _return_to_choices(self, *_):
-        self.read_position += 1  # supersede any pending automatic answer scroll
-        self.answer_scroll.get_vadjustment().set_value(0)
-        if self.choices.get_visible() and self.choices.get_sensitive():
-            self.choices.get_first_child().get_child().grab_focus()
-        else:
-            self.entry.grab_focus()
-
     def update(self):
         can_edit = not (self.busy or self.locked or self.closed)
         self.entry.set_sensitive(can_edit)
         self.send_button.set_sensitive(can_edit)
         self.choices.set_sensitive(can_edit)
         if self.answer_action is not None:
+            # Both presentations share the same Read aloud control and spoken answer.
             self.answer_action.set_available(can_edit and self.displayed is not None)
+        if self.visual:
+            self.visual.update()
         if self.explore:
             self.send_button.set_label(self.followup if self.displayed else self.initial)
             self.explore_heading.set_label('Explore next' if self.displayed else 'Pick a question')
-            self.explore_shortcut.set_visible(bool(self.compact and self.displayed and self.choice_labels))
+            parent = self.explore_group.get_parent()
+            target = self.reading if self.displayed else self.composer_group
+            if parent is not target:
+                parent.remove(self.explore_group)
+                target.insert_child_after(self.explore_group, self.answer_area if self.displayed else self.composer)
         else:
             self._create_actions()
         self.spinner.set_visible(self.busy)
@@ -454,7 +454,9 @@ class Conversation:
                     self.submit_callback(selected, from_choice=True)
             pill(self.choices, label, choose)
         self.choices.set_visible(bool(self.choice_labels))
-        if not self.explore:
+        if self.explore:
+            self.explore_group.set_visible(self.displayed is None or bool(self.choice_labels))
+        else:
             self.choice_group.set_visible(bool(self.choice_labels))
             self.choice_heading.set_visible(bool(self.choice_labels))
 
@@ -466,6 +468,9 @@ class Conversation:
         if self.busy or self.closed:
             return None
         self.active = Presentation(question, on_failure, from_choice, stop_immediately)
+        if self.visual:
+            self.visual.cancel_pending()
+            self.visual.text_mode()  # keep a completed visual if this follow-up fails
         if self.answer_action is not None:
             self.answer_action.invalidate()
         self.stop_requested = False
@@ -500,7 +505,7 @@ class Conversation:
         return buf
 
     def render(self, turn, answer, *, sources=(), status='', choices=(), on_ready=None, prepare_answer=None,
-               unchecked_note='', picture_job=None):
+               unchecked_note='', picture_job=None, visual_model=None):
         if turn is not self.active:
             return
         self.status.set_label('Putting the answer together…' if self.explore else 'Finishing…')
@@ -533,7 +538,7 @@ class Conversation:
             start_picture = picture_job(''.join(line for line, _ in spans)) if picture_job else None
             self._present(turn, buf, sources=rows, status=status, choices=labels, on_ready=on_ready,
                           note='' if rows else unchecked_note, start_picture=start_picture,
-                          action_text=speech, show_question=bool(turn.question))
+                          action_text=speech, show_question=bool(turn.question), visual_model=visual_model)
 
         background(prepare, display)
 
@@ -543,7 +548,7 @@ class Conversation:
             self._present(turn, self._answer_buffer(None, []), status=status, on_ready=on_ready, start_at=context)
 
     def _present(self, turn, buf, *, sources=(), status='', choices=(), on_ready=None, note='', start_picture=None,
-                 start_at=None, action_text='', show_question=False):
+                 start_at=None, action_text='', show_question=False, visual_model=None):
         self.answer.set_buffer(buf)
         self.answer.remove_css_class('dim-label')
         self.answer_area.set_visible(start_at is None)
@@ -553,6 +558,9 @@ class Conversation:
             self.question.set_buffer(self._answer_buffer(None, header))
             self.question_header.set_visible(show_question)
             self.answer_action.bind(turn, action_text if show_question else '')
+        if self.visual:
+            body = buf.get_text(*buf.get_bounds(), True) if visual_model else ''
+            self.visual.bind(turn, model=visual_model, body=body)
         self.set_choices(choices)
         self.reference_popover.popdown()
         self.clear_picture(reserve=start_picture is not None)
@@ -771,8 +779,28 @@ class Conversation:
             except ProcessLookupError:
                 pass
 
+    def make_visual(self, bridge, target, body, authorize, done):
+        if (not self.ready or self.bridge is not bridge or self.current or self.pending
+                or self.visual_request or not authorize()):
+            return False
+        turn, request = self.turn + 1, uuid4().hex
+        try:
+            bridge.submit_visual(turn, request, target, body, authorize=authorize)
+        except (ValueError, Full):
+            return False
+        self.turn = turn
+        self.visual_request = (turn, request, done)
+        return True
+
+    def stop_visual(self):
+        if self.visual_request and self.bridge:
+            try:
+                self.bridge.stop(*self.visual_request[:2])
+            except Full:
+                self.close_run()
+
     def _dispatch(self):
-        if not self.pending:
+        if not self.pending or self.visual_request:
             return
         prompt, done, tool, authorize, unauthorized, plan_message = self.pending
         self.pending = None
@@ -804,6 +832,21 @@ class Conversation:
             self._dispatch()
         elif kind == 'unavailable':
             self._unavailable(payload)
+        elif self.visual_request and self.visual_request[:2] == (turn, request):
+            if kind != 'busy':
+                _, _, done = self.visual_request
+                self.visual_request = None
+                if kind == 'visual_skipped':
+                    self.turn -= 1  # authorization changed before IPC; Pi never saw this number
+                if kind in ('unknown', 'rejected'):
+                    pending, self.pending = self.pending, None
+                    self.close_run()
+                    self.update()
+                    if pending:
+                        self.fail(self.active, 'unavailable')
+                done(payload if kind == 'visual_completed' else None)
+                if self.ready:
+                    self._dispatch()
         elif self.current and self.current[:2] == (turn, request):
             if kind == 'busy':
                 if not self.stop_requested:
@@ -826,6 +869,7 @@ class Conversation:
         in_flight = self.current or self.pending
         uncertain = self.current is not None
         self.close_run()
+        self.update()
         # A settled answer can still render even if Pi disconnects afterwards.
         if in_flight:
             self.fail(self.active, 'unknown' if uncertain else 'unavailable', message)
@@ -882,9 +926,14 @@ class Conversation:
         self.pid = self.pending = self.current = None
         self.ready = False
         self.turn = 0
+        visual, self.visual_request = self.visual_request, None
+        if visual:
+            visual[2](None)
 
     def _invalidate(self):
         self.active = self.displayed = None
+        if self.visual:
+            self.visual.bind()
         if self.answer_action is not None:
             self.answer_action.bind(None, '')
             self.question.get_buffer().set_text('')
@@ -894,6 +943,8 @@ class Conversation:
     def close(self):
         self.closed = True
         self._invalidate()
+        if self.visual:
+            self.visual.close()
         self.update()
 
     def reset(self, *, focus=True):

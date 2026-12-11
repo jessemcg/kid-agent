@@ -1,5 +1,14 @@
 # Kid Agent acceptance
 
+## Learn — Make a visual
+
+Use a disposable checkout and its paired `project-env`, with temporary HOME/XDG app data. To test against a reviewed package without pointing the tests at a parent profile, set `KID_TEST_OPENUI_PATH` to the installed `npm/node_modules/pi-openui` directory; only the package files are read. Use `KID_TEST_PI=1` for the real Pi loopback cases. No hosted model, parent settings changes or paid requests are needed.
+
+- `python -m unittest -v tests.test_visual`: use real Pi with a loopback provider to verify the visual prompt uses the original question and answer already in context, and advertises only `render_widget`. Exercise the reference, validation, matching tool results, first-draw retention, budgets and cancellation. Test that ordinary questions still use the evidence-only tool set, saved reasoning effort and original history. Test optional install with a fixture Pi and temporary profile.
+- `python -m tests.visual_acceptance`: use a loopback Tutor and the actual offline renderer. Check one visual turn for a double tap, both a chart from measurements and a reveal from ordinary prose, and no provider calls for interaction or resizing. The Tutor PID must stay the same. Check that Read aloud starts and stops in either view, reads the exact original spoken body, and keeps the same playback or preparation when switching views. Exercise cancel, navigation, changed Tutor, failed or replacement follow-up, reset and close, including after the first frame leaves the worker but before GTK publishes it.
+- For native keys and pointer checks, use the private X11/DBus procedure in the guide, with its own temporary `XDG_RUNTIME_DIR`, and set `KID_GTK_KEYS=1`. Confirm visible focus, Escape, wide-diagram pan controls, and usable Answer scrolling at normal, short, narrow and 320 × 405 (Sans 16) sizes. Check both appearances and keep the live document portal mount ID unchanged. Verify the draft, Explore next, Wikipedia note, References and original picture are still available when switching back.
+- Run the unit suite, `tests.conversation_acceptance`, `tests.speech_acceptance`, bootstrap shell syntax and `kid-agent --check` from the built wheel. The packaged check must pass without an installed extension.
+
 ## First save into Play
 
 Use the disposable checkout, paired `project-env` and temporary HOME/XDG

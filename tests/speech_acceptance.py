@@ -254,7 +254,10 @@ def run(*, show=False, dark=False, buffered=False, no_media=False, bad_device=Fa
         wait(lambda: c.answer.get_width() > 0)
         _, button = action.button.compute_bounds(c.card)
         _, question = c.question.compute_bounds(c.card)
-        assert question.get_x() + question.get_width() <= button.get_x()
+        if c.question_header.get_orientation() == Gtk.Orientation.VERTICAL:
+            assert question.get_y() + question.get_height() <= button.get_y()
+        else:
+            assert question.get_x() + question.get_width() <= button.get_x()
         w.set_focus_visible(True)
         assert action.button.grab_focus()
         assert action.button.get_state_flags() & Gtk.StateFlags.FOCUS_VISIBLE

@@ -85,6 +85,10 @@ class PiLive(unittest.TestCase):
                     self.assertIn(article.url, text)
                 self.assertEqual([s['url'] for s in evidence.sources], [PHASE.url, ECLIPSE.url])
                 self.assertEqual(requests[1].get('reasoning_effort'), 'medium')
+                instructions = requests[1]['messages'][0]['content']
+                self.assertIn('Skip decorative emojis in the body, including paragraphs and lists.', instructions)
+                self.assertIn('at most one emoji in the whole answer, beside the words of a relevant section heading', instructions)
+                self.assertIn('contain no emojis, links, commands, formatting', instructions)
                 names = sorted(t['function']['name'] for t in requests[1]['tools'])
                 self.assertEqual(names, sorted(ROLES['learn-tutor']))
                 self.assertEqual(requests[1]['messages'][-1]['content'], [{'type': 'text', 'text': value}])

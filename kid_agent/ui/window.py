@@ -21,6 +21,11 @@ CSS = b'''
 @define-color kid_learn_blue #3584e4;
 .conversation-card { padding: 10px; border-radius: 12px; background-color: @kid_reader_bg; color: @window_fg_color; }
 .conversation-text { font-size: 1.25em; }
+.visual-terminal { padding: 0; background: transparent; }
+button.visual-hit { min-width: 0; min-height: 0; padding: 0; margin: 0; border: 0;
+  background: transparent; box-shadow: none; border-radius: 3px; }
+button.visual-hit:hover { background: alpha(@accent_color, .10); }
+button.visual-hit:focus-visible { outline: 2px solid @window_fg_color; outline-offset: -2px; }
 /* Match the regular Adwaita Entry surface, including in dark mode. */
 .game-prompt { border: 1px solid transparent; border-radius: 9px;
   background-color: alpha(currentColor, .10); }

@@ -34,7 +34,7 @@ class Learn:
         self.read_aloud = ReadAloud(lambda: window.preferences.learn_voice)
         self.conversation = Conversation(window, self.submit, self.reset, initial='Ask', followup='Ask',
                                          reset_label='Start over', page_title=view_title('learn'), explore=True,
-                                         answer_action=self.read_aloud)
+                                         answer_action=self.read_aloud, visuals=True)
         self.widget = self.conversation.widget
         self.widget.connect('map', self._first_showing)
         self.prefs = None
@@ -99,6 +99,7 @@ class Learn:
 
     def preferences_changed(self, old):
         current = self.window.preferences
+        self.conversation.visual.preferences_changed()
         if old.learn_voice != current.learn_voice:
             self.read_aloud.invalidate()
         if self.prefs and current.tutor != self.prefs.tutor:
@@ -124,6 +125,7 @@ class Learn:
 
     def leave(self):
         self.read_aloud.invalidate()
+        self.conversation.visual.cancel_pending()
 
     def close(self):
         self._invalidate_starters()
@@ -208,7 +210,8 @@ class Learn:
 
         def done(turn, answer):
             conv.render(turn, answer, sources=lambda: evidence.sources if read_articles() else (), unchecked_note=UNCHECKED,
-                        picture_job=picture_job, prepare_answer=lambda markdown: split_followups(markdown, question, previous))
+                        picture_job=picture_job, prepare_answer=lambda markdown: split_followups(markdown, question, previous),
+                        visual_model=prefs.tutor)
 
         conv.launch(turn, 'learn-tutor', prefs.tutor, prefs.age, question, evidence.call, done,
                     thinking=prefs.tutor_thinking, authorize=authorized)

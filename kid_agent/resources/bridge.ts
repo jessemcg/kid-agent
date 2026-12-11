@@ -1,12 +1,23 @@
 // Trusted adapter for Pi >= 1.7. Create sessions also accept native interactive input.
 import { createConnection } from "node:net";
+import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Frame = Record<string, any>;
 const MAX = 256 * 1024;
+const VISUAL_COMMAND = 'kid-visual-turn';
+const VISUAL_PROMPT = 'Please show the answer you just gave as one interactive visual using pi-openui (render_widget). Use that answer without looking anything up.';
 
-export default function bridge(pi: ExtensionAPI) {
+export default async function bridge(pi: ExtensionAPI) {
   const role = process.env.KID_AGENT_ROLE!;
+  const visualPath = role === 'learn-tutor' && process.env.KID_AGENT_VISUAL_POLICY;
+  const visualPolicy = visualPath ? await import(pathToFileURL(visualPath).href) : undefined;
+  let referenceStarted = false, draws = 0, rounds = 0, exhausted = false;
+  let checkedVisual: { call: string; source?: string } | undefined;
+  let artifact: { source: string; lang: number } | undefined;
+  let answer: {turn: number; leaf: string} | undefined;
+  let visualSettled = false, visualStopped = false;
+  let settleVisual: (() => void) | undefined;
   const importing = process.env.KID_AGENT_VARIANT === 'import';
   const run = process.env.KID_AGENT_RUN!;
   const token = process.env.KID_AGENT_TOKEN!;
@@ -45,6 +56,118 @@ export default function bridge(pi: ExtensionAPI) {
       async execute(_id, args, signal) {
         return { content: [{ type: "text", text: JSON.stringify(await ask(name, args, signal)) }], details: {} };
       },
+    });
+  }
+  const tutorTools = Object.keys(tools).sort();
+  const visualAvailable = () => {
+    const list = pi.getAllTools();
+    return list.some(t => t.name === 'render_widget' && t.exposure === 'model-only') &&
+      list.every(t => tutorTools.includes(t.name) || t.name === 'render_widget' ||
+        (t.name === 'openui_draw' && t.exposure === 'codemode'));
+  };
+  const visualTurn = () => current?.kind === 'visual_submit';
+  if (visualPolicy) {
+    // Extension commands give us safe tree navigation outside event handlers.
+    // Return to the original branch without a summary or another model call.
+    pi.registerCommand(VISUAL_COMMAND, {handler: async (_args, ctx) => {
+      const ids = current;
+      const target = answer;
+      if (!ids || !visualTurn() || target?.turn !== ids.target) return;
+      const leaf = ctx.sessionManager.getLeafId();
+      if (!leaf) { socket.destroy(); return; }
+      const thinking = pi.getThinkingLevel();
+      try {
+        if (leaf !== target.leaf && (await ctx.navigateTree(target.leaf, {summarize: false})).cancelled)
+          throw Error('Could not select the Tutor answer');
+        if (!visualStopped && !socket.destroyed) {
+          pi.setThinkingLevel('off');
+          pi.setActiveTools(['render_widget']);
+          // pi.sendUserMessage queues async preflight before isIdle changes.
+          // Wait for the actual settled event, not its initial idle state.
+          await new Promise<void>(resolve => {
+            settleVisual = resolve;
+            pi.sendUserMessage(VISUAL_PROMPT, {expandPromptTemplates: false});
+          });
+          await ctx.waitForIdle();
+        }
+      } catch { exhausted = true; }
+      try {
+        if (ctx.sessionManager.getLeafId() !== leaf && (await ctx.navigateTree(leaf, {summarize: false})).cancelled)
+          throw Error('Could not restore Tutor history');
+        pi.setActiveTools(tutorTools);
+        pi.setThinkingLevel(thinking);
+        current = undefined;
+        if (visualStopped) send('aborted', {}, ids);
+        else if (!exhausted && visualSettled && artifact) send('visual_completed', {artifact}, ids);
+        else send('failed', {}, ids);
+      } catch { socket.destroy(); }
+    }});
+    const deny = (reason: string) => ({block: true, reason});
+    const drawError = (reason: string, ctx: {abort(): void}) => {
+      if (draws >= 3 && !artifact) {
+        exhausted = true;
+        ctx.abort();
+      }
+      return deny(reason);
+    };
+    pi.on('before_provider_request', (_event, ctx) => {
+      if (!visualTurn()) return;
+      if (++rounds > 6 || exhausted || visualStopped || socket.destroyed || pi.getActiveTools().join(',') !== 'render_widget' ||
+          `${ctx.model?.provider}/${ctx.model?.id}` !== model) {
+        exhausted = true;
+        ctx.abort(); // provider request shares the turn's signal; no seventh round
+      }
+    });
+    pi.on('tool_call', (event, ctx) => {
+      if (!visualTurn()) {
+        if (!current || !tutorTools.includes(event.toolName)) return deny('This tool is not available for tutoring.');
+        return;
+      }
+      if (!current || exhausted || visualStopped || event.toolName !== 'render_widget')
+        return deny('Only local visual drawing is available.');
+      try {
+        const args = event.input;
+        if (args.reference === true && Object.keys(args).length === 1) {
+          if (referenceStarted) return deny('Use the reference already requested.');
+          referenceStarted = true;
+          checkedVisual = {call: event.toolCallId};
+          return;
+        }
+        if (++draws > 3) {
+          exhausted = true;
+          ctx.abort();
+          return deny('The draw limit was reached.');
+        }
+        if (artifact) return deny('The first visual is already saved. Stop without drawing again.');
+        if (checkedVisual) return drawError('Use one call at a time.', ctx);
+        if (typeof args.source !== 'string' || Object.keys(args).some(k => k !== 'source' && k !== 'reference') ||
+            (args.reference !== undefined && args.reference !== false)) return drawError('Supply only the full OpenUI source.', ctx);
+        visualPolicy.validate(args.source, current.body);
+        checkedVisual = {call: event.toolCallId, source: args.source};
+      } catch (err) {
+        return drawError(String((err as Error).message || 'Invalid visual.').slice(0, 320), ctx);
+      }
+    });
+    pi.on('tool_result', (event, ctx) => {
+      if (!visualTurn() || event.toolName !== 'render_widget' || checkedVisual?.call !== event.toolCallId) return;
+      const match = checkedVisual;
+      checkedVisual = undefined;
+      if (event.isError) {
+        if (match.source !== undefined) drawError('Widget was not drawn.', ctx);
+        return;
+      }
+      const details = event.details as Frame | undefined;
+      if (match.source === undefined && details?.kind === 'reference') {
+        return {content: [{type: 'text' as const, text: visualPolicy.reference()}]};
+      }
+      if (match.source !== undefined && details?.kind === 'widget' && details.lang === visualPolicy.LANG_VERSION && details.source === match.source) {
+        artifact ??= {source: match.source, lang: details.lang};
+      } else {
+        // The reviewed native extension should never return success with a
+        // different kind, source or language for this exact tool call.
+        exhausted = true;
+        ctx.abort();
+      }
     });
   }
   if (importing) {
@@ -146,15 +269,32 @@ export default function bridge(pi: ExtensionAPI) {
       return actual() === model && required.every(n => names.includes(n)) &&
         names.every(n => required.includes(n) || (desktop && n.startsWith('computer_use_linux_')));
     };
+    if (visualPolicy) pi.setActiveTools(tutorTools);
     socket = createConnection({ path: process.env.KID_AGENT_SOCKET! });
     socket.setEncoding("utf8");
     socket.on("error", () => socket.destroy());
     socket.on("close", () => { if (current) ctx.abort(); for (const resolve of pending.values()) resolve({ok:false}); });
-    socket.on("connect", () => send("ready", { model: actual(), tools: active(), all: all(), startup: event.reason }));
+    socket.on("connect", () => send("ready", { model: actual(), tools: active(), all: all(), startup: event.reason,
+      ...(visualPolicy ? {visual_available: visualAvailable()} : {}) }));
     let buffer = "", accepted = 0;
     const receive = (msg: Frame) => {
       if (msg.v !== 1 || msg.role !== role || msg.run !== run || msg.token !== token) throw Error("Unexpected peer");
-      if (msg.kind === "submit") {
+      if (msg.kind === 'visual_submit') {
+        if (!visualPolicy || current || !ctx.isIdle() || !verified() || !visualAvailable() || msg.turn !== accepted + 1 ||
+            !/^[a-f0-9]{32}$/.test(msg.request) || typeof msg.body !== 'string' || !msg.body.trim() ||
+            msg.body.length > 32000 || msg.body.includes('\0')) {
+          send('rejected', {}, msg); return;
+        }
+        accepted = msg.turn;
+        send('busy', {}, msg);
+        if (!answer || msg.target !== answer.turn) { send('failed', {}, msg); return; }
+        current = msg;
+        last = checkedVisual = artifact = undefined;
+        referenceStarted = exhausted = visualSettled = visualStopped = false;
+        draws = rounds = 0;
+        try { pi.sendUserMessage(`/${VISUAL_COMMAND}`, {expandPromptTemplates: true}); }
+        catch { current = undefined; send('failed', {}, msg); }
+      } else if (msg.kind === "submit") {
         const preview = tools.submit_preview?.[1];
         const guided = role === "create-planner" || (role === "create-worker" && preview?.type === "object"
           && preview.additionalProperties === false && preview.required?.length === 0
@@ -173,7 +313,10 @@ export default function bridge(pi: ExtensionAPI) {
         try { pi.sendUserMessage(msg.text, { expandPromptTemplates: false }); }
         catch { current = undefined; send("failed", {}, msg); }
       } else if (current && msg.turn === current.turn && msg.request === current.request) {
-        if (msg.kind === "stop") ctx.abort();
+        if (msg.kind === "stop") {
+          if (visualTurn()) visualStopped = true;
+          ctx.abort();
+        }
         else if (msg.kind === "tool_result") pending.get(msg.call)?.(msg);
         else throw Error("Unexpected command");
       }
@@ -200,13 +343,22 @@ export default function bridge(pi: ExtensionAPI) {
       last = { text: text.length <= 32000 ? text : "", status: m.stopReason };
     }
   });
-  pi.on("agent_settled", (event) => {
+  pi.on("agent_settled", (event, ctx) => {
     const ids = current;
     if (!ids) return;
+    if (visualTurn()) {
+      visualSettled = !event.aborted && last?.status === 'stop';
+      settleVisual?.();
+      settleVisual = undefined;
+      return; // the command restores the conversation before acknowledging settlement
+    }
     current = undefined;
     if (event.aborted) send("aborted", {}, ids);
-    else if (last?.status === "stop" && last.text.trim()) send("completed", { text: last.text }, ids);
-    else send("failed", {}, ids);
+    else if (last?.status === "stop" && last.text.trim()) {
+      const leaf = ctx.sessionManager.getLeafId();
+      if (visualPolicy && leaf) answer = {turn: ids.turn, leaf};
+      send("completed", { text: last.text }, ids);
+    } else send("failed", {}, ids);
   });
   pi.on("session_shutdown", () => socket?.destroy());
 }

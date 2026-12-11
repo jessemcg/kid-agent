@@ -19,20 +19,20 @@ still use the same Pi session. Switching tabs doesn't submit a message or clear 
 draft. If a turn fails, the last complete answer stays available; Kid Agent never
 retries it automatically.
 
-- **Learn**: Under **Pick a question**, tap a starter to ask it immediately,
-  or type your own and press Enter or **Ask**. Tapping a question leaves any draft
-  alone. After each answer, **Explore next** offers follow-up questions above the reader. On narrow or short
-  windows they scroll with the answer; **↑ Explore next** at the end takes you back
-  to the first pill. **Start over**, beside the Answer and Terminal tabs, immediately
-  clears the conversation and draft and gets new starter questions. Larger,
-  emoji-friendly answers keep citations out of the way. Tap **Read aloud** beside
+- **Learn**: Type your question and press Enter or **Ask**, or tap a starter under
+  **Pick a question**, just below the input. Tapping a suggestion leaves any draft
+  alone. **Explore next** offers follow-up questions at the end of the answer,
+  below any picture or interactive visual. **Start over**, beside the Answer and Terminal tabs, immediately
+  clears the conversation and draft and gets new starter questions. Answers use
+  larger text, with an occasional heading emoji and citations tucked away. Tap **Read aloud** beside
   a completed answer to hear it offline. Reading normally starts while the rest
   of the speech is still being prepared. On a slower computer, it may wait a
   little longer at the start or pause briefly to catch up. Tap the same button
   to cancel preparation or stop reading. Once the full recording is ready you
-  can replay it without preparing it again; leaving the answer clears it. Nothing
+  can replay it without preparing it again; leaving the Answer tab or starting another question clears it. Nothing
   is read automatically. Change **Read-aloud voice** in **Settings → General**
   and choose **Save** to use **Zoey (female)** (the default) or **Easton (male)**.
+  If the optional extension is ready, choose the **Make a visual** chart icon beside **Read aloud** to ask the same Tutor to show its finished answer with pi-openui. The Tutor uses the same conversation without searching again. Keep reading the original while it works, or choose **Cancel**. The visual opens inside **Answer**. Tap its tabs or details to explore; use **Explore next** to ask a new Tutor question. The **Show text** lined-card icon (or **Esc**) restores the original; the **Show visual** chart icon reopens the same visual with its details still open, without another model request. The visual is temporary. **Read aloud** is available in both views and always reads the original answer. If you’re already listening, switching views keeps the audio going.
   A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
   The Tutor consults one Wikipedia article for a straightforward
@@ -383,6 +383,18 @@ and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
 When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building, first saves and manual Try for saved-game edits still work. For planning and ordinary builds this is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. GitHub imports use the restricted desktop path described above. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
+## Optional visual answers
+
+Check **Settings → Model settings → Visual answers**. Visuals require Pi 1.9.1 or newer, Node.js 22.18 or newer, and the reviewed extension. If the extension is missing, install it from a normal terminal (no `sudo`):
+
+```sh
+pi install npm:pi-openui@0.5.0
+```
+
+This also makes the extension available in your normal Pi profile. The standalone bootstrap offers this once after installation; the offer defaults to **No**. If you already have an incompatible version, review your Pi packages before changing anything. Kid Agent doesn’t downgrade them. Existing installations need only a normal Kid Agent update and optional parent setup, not a reinstall or new Tutor assignment. Leaving the extension out keeps all other Learn features. Kid Agent’s update, rollback and uninstall don’t manage the extension.
+
+The optional extension is loaded when the Tutor conversation starts. If you installed it after asking a question, choose **Start over** to use it. Creating a visual makes a short follow-up request in the existing session with only the drawing tool enabled. This may incur provider charges; the Tutor’s layout is model-generated, so keep the original answer and references handy.
+
 ## Development and licenses
 
 ```sh
@@ -398,6 +410,8 @@ KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_l
 "$P" run KidAgent python -m tests.shared_library_acceptance
 "$P" run KidAgent python -m tests.import_acceptance
 "$P" run KidAgent python -m tests.conversation_acceptance
+# With the reviewed pi-openui installed, use a disposable project and fixture profile:
+"$P" run KidAgent python -m tests.visual_acceptance
 # Opt-in pinned public GitHub source + manual player check (disposable project):
 "$P" run KidAgent python -m tests.import_1024_probe
 # Also measure the Learn and Create breakpoints without forced window tiling:

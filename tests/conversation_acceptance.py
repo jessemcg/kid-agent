@@ -641,6 +641,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertTrue(c.entry.get_sensitive())
         self.assertTrue(c.finding.get_visible())
         self.assertEqual(c.explore_heading.get_label(), 'Pick a question')
+        self.assertIs(c.composer.get_next_sibling(), c.explore_group)
         self.assertFalse(c.answer_area.get_visible())
         self.assertTrue(c.reset_button.get_mapped())
         self.assertIs(c.reset_button.get_parent(), c.tabs.get_parent())
@@ -672,6 +673,7 @@ class ConversationAcceptance(unittest.TestCase):
         tap_twice()
         self.wait(lambda: c.choice_labels == FOG_1)
         self.assertEqual(c.explore_heading.get_label(), 'Explore next')
+        self.assertIs(c.answer_area.get_next_sibling(), c.explore_group)
         self.assertFalse(c.picture_area.get_visible())
         pid = c.pid
         self.assertTrue(content(c).startswith(STARTERS[0] + '\n\nFog explanation number 1.'))
@@ -716,6 +718,7 @@ class ConversationAcceptance(unittest.TestCase):
         self.wait(lambda: len(c.choice_labels) == 3)
         self.assertFalse(set(STARTERS) & set(c.choice_labels))
         self.assertEqual(c.explore_heading.get_label(), 'Pick a question')
+        self.assertIs(c.composer.get_next_sibling(), c.explore_group)
         self.assert_learn_title()
         self.assertEqual(roles, ['starters', 'answer', 'answer', 'answer', 'starters'])
         self.assertNotIn('Why do lakes form fog?', str(requests[-1]['messages']))
@@ -994,8 +997,10 @@ class ConversationAcceptance(unittest.TestCase):
 
     def test_question_spacing_on_answer_and_pi(self):
         c = self.learn
-        self.assertIsNone(c.composer.get_next_sibling())
+        self.assertIs(c.composer.get_next_sibling(), c.explore_group)
         c.show_local('A short fixture answer.')
+        self.assertIsNone(c.composer.get_next_sibling())
+        self.assertFalse(c.explore_group.get_visible())
         for compact, gap in ((True, 16), (False, 24)):
             c.set_compact(compact)
             for page in ('answer', 'pi'):
@@ -2119,7 +2124,8 @@ class ConversationAcceptance(unittest.TestCase):
                 self.client_size(width, height)
                 c.set_choices(STARTERS if not large else (STARTERS[0], 'Why are tiny water droplets able to stay in the air for so long?', STARTERS[2]))
                 self.wait(lambda: (w.get_width(), w.get_height(), c.compact) == (width, height, compact))
-                self.assertIs(c.explore_group.get_parent(), c.reading if compact else c.box)
+                self.assertIs(c.composer_group.get_parent(), c.reading if compact else c.box)
+                self.assertIs(c.explore_group.get_parent(), c.composer_group)
                 self.assertFalse(c.answer_area.get_visible())
                 self.assert_learn_title(wrapped=large)
                 self.assertIs(c.reset_button.get_parent(), c.tabs.get_parent())
@@ -2146,23 +2152,32 @@ class ConversationAcceptance(unittest.TestCase):
                 ask = c.send_button.compute_bounds(c.composer)[1]
                 self.assertEqual(entry.get_y(), ask.get_y())
                 self.assertGreater(ask.get_x(), entry.get_x())
+
+                def assert_suggestions_below(anchor, heading):
+                    self.assertEqual(c.explore_heading.get_label(), heading)
+                    self.assertIs(anchor.get_next_sibling(), c.explore_group)
+                    parent = anchor.get_parent()
+                    bounds = anchor.compute_bounds(parent)[1]
+                    title = c.explore_heading.compute_bounds(parent)[1]
+                    choices = c.choices.compute_bounds(parent)[1]
+                    self.assertGreaterEqual(title.get_y(), bounds.get_y() + bounds.get_height())
+                    self.assertGreaterEqual(choices.get_y(), title.get_y() + title.get_height())
+
+                assert_suggestions_below(c.composer, 'Pick a question')
                 c.entry.set_text('Keep this draft')
                 c.show_local(LONG_ANSWER, choices=c.choice_labels, from_choice=True)
-                self.wait(lambda: c.answer_scroll.get_vadjustment().get_upper() > 800)
-                self.assertEqual(c.explore_shortcut.get_visible(), compact)
+                adj = c.answer_scroll.get_vadjustment()
+                self.wait(lambda: adj.get_upper() > 800)
+                assert_suggestions_below(c.answer_area, 'Explore next')
                 self.assertGreaterEqual(c.answer_scroll.get_height(), 100)
                 self.assert_learn_title(wrapped=large)
+                self.wait(lambda: abs(adj.get_value() - c.card.compute_bounds(c.reading)[1].get_y()) < 1)
+                adj.set_value(adj.get_upper())
+                self.assertGreater(adj.get_value(), 0)
+                last = c.choices.get_last_child().compute_bounds(c.reading)[1]
+                self.assertGreaterEqual(last.get_y(), adj.get_value() - 1)
+                self.assertLessEqual(last.get_y() + last.get_height(), adj.get_value() + adj.get_page_size() + 1)
                 if compact:
-                    adj = c.answer_scroll.get_vadjustment()
-                    self.wait(lambda: abs(adj.get_value() - c.card.compute_bounds(c.reading)[1].get_y()) < 1)
-                    adj.set_value(adj.get_upper())
-                    self.assertGreater(adj.get_value(), 0)
-                    shortcut = c.explore_shortcut.compute_bounds(c.reading)[1]
-                    self.assertGreaterEqual(shortcut.get_y(), adj.get_value() - 1)
-                    self.assertLessEqual(shortcut.get_y() + shortcut.get_height(), adj.get_value() + adj.get_page_size() + 1)
-                    c.explore_shortcut.emit('clicked')
-                    self.assertEqual(adj.get_value(), 0)
-                    self.assertIs(w.get_focus(), c.choices.get_first_child().get_child())
                     entry_bounds = c.composer.compute_bounds(c.reading)[1]
                     entry_bottom = entry_bounds.get_y() + entry_bounds.get_height()
                     adj.set_value(max(0, entry_bottom - adj.get_page_size()))

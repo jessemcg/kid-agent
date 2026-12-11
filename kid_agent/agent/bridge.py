@@ -13,7 +13,8 @@ from uuid import uuid4
 
 from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
-from .limits import check_submit
+from .limits import VISUAL_BODY_LIMIT, VISUAL_SOURCE_LIMIT, check_submit, visual_text
+from .openui import ENTRY, probe, stage
 from .pi import FLAGS, PERSIST_DESKTOP, agent_env, executable, prepare, trusted_agent
 from .policy import DESKTOP_TOOLS, IMPORT_INTERNAL, IMPORT_VARIANT, ROLES, guided_worker, prompt, worker_tools
 
@@ -25,6 +26,7 @@ class Bridge:
                  variant=None, workspace=None, first_version=None, remember_desktop=False):
         if thinking not in THINKING_LEVELS:
             raise ValueError('Invalid reasoning effort.')
+        self.visual_snapshot = self.visual_node = None
         self.role, self.model, self.tool, self.event = role, model, tool, event
         if variant is not None and (role != 'create-worker' or variant != IMPORT_VARIANT or tools is not None):
             raise ValueError('Invalid role variant.')
@@ -52,6 +54,17 @@ class Bridge:
         try:
             root = Path(self.tmp.name)
             directory, self.cwd = prepare(root, model, source)
+            if role == 'learn-tutor':
+                profile = source or trusted_agent()
+                optional = probe(profile)
+                if optional.ready:
+                    snapshot = root / 'openui'
+                    try:
+                        stage(snapshot, profile)
+                    except (OSError, ValueError, RuntimeError):
+                        pass  # an optional renderer must not prevent ordinary tutoring
+                    else:
+                        self.visual_snapshot, self.visual_node = snapshot, optional.node
             self.workspace = workspace
             if workspace is not None:
                 if variant or role not in ('create-worker', 'create-planner'):
@@ -64,7 +77,8 @@ class Bridge:
             self.listener.listen(1)
             self.listener.settimeout(0.15)
             prompt_file = root / 'policy.txt'
-            atomic(prompt_file, prompt(role, age, variant=variant, first_version=first_version).encode())
+            atomic(prompt_file, prompt(role, age, variant=variant, first_version=first_version,
+                                       tutor_visual=self.visual_snapshot is not None).encode())
             program = executable()
             self.env = agent_env(directory, program)
             if self.desktop and remember_desktop is True:
@@ -73,7 +87,10 @@ class Bridge:
                             KID_AGENT_SOCKET=str(sock_path), KID_AGENT_MODEL=model, KID_AGENT_DESKTOP='1' if self.desktop else '0',
                             KID_AGENT_DOCS_TOOLS=json.dumps(self.docs_tools),
                             KID_AGENT_VARIANT=variant or '', KID_AGENT_TOOLS=json.dumps(self.tools, separators=(',', ':')))
+            if self.visual_snapshot:
+                self.env['KID_AGENT_VISUAL_POLICY'] = str(self.visual_snapshot / 'visual-policy.ts')
             self.argv = [program, *FLAGS,
+                         *(['--extension', str(self.visual_snapshot / ENTRY)] if self.visual_snapshot else []),
                          *(['--extension', str(context7)] if context7 else []),
                          *(['--extension', str(self.desktop)] if self.desktop else []),
                          '--extension', str(RESOURCES / 'bridge.ts'), '--model', model,
@@ -82,17 +99,24 @@ class Bridge:
             # namespace so its loader can activate native tools during Create.
             desktop_allow = (['computer_use_linux_' + tool for tool in ('tools', *DESKTOP_TOOLS)]
                              if variant else ['computer_use_linux_*'])
-            allowed = [*self.tools, *self.docs_tools, *(desktop_allow if self.desktop else [])]
+            allowed = [*self.tools, *self.docs_tools, *(desktop_allow if self.desktop else []),
+                       *(['render_widget'] if self.visual_snapshot else [])]
             self.argv += ['--tools', ','.join(allowed)] if allowed else ['--no-tools']
         except Exception:
             if hasattr(self, 'listener'):
                 self.listener.close()
             self.tmp.cleanup()
             raise
-        Thread(target=self._run, daemon=True, name=f'kid-{role}').start()
+        self.thread = Thread(target=self._run, daemon=True, name=f'kid-{role}')
+        self.thread.start()
 
     def close(self):
         self.dead.set()
+
+    def submit_visual(self, turn, request, target, body, *, authorize):
+        if not self.visual_snapshot or not 0 < target < turn or not visual_text(body, VISUAL_BODY_LIMIT):
+            raise ValueError('Invalid visual answer data.')
+        self.out.put_nowait(('visual_submit', turn, request, (target, body), None, authorize, False))
 
     def submit(self, turn, request, text, tool=None, *, authorize=None, plan_message=False):
         if plan_message and not (self.role == 'create-planner' or self.role == 'create-worker'
@@ -106,8 +130,8 @@ class Bridge:
 
     def _run(self):
         conn = None
-        requested = None
-        ready = ack = False
+        requested = skipped_visual = None
+        ready = ack = visual_turn = False
         tool = None
         jobs = Queue(80)
         results = Queue(80)
@@ -181,22 +205,30 @@ class Bridge:
                     except Empty:
                         pass
                     else:
-                        if command == 'submit' and ready and not requested and turn == last_turn + 1:
+                        if command in ('submit', 'visual_submit') and ready and not requested and turn == last_turn + 1:
                             if authorize is not None and not authorize():
+                                if command == 'visual_submit':
+                                    skipped_visual = (turn, req)
+                                    self.event('visual_skipped', turn, req, None)
+                                    continue
                                 self.event('rejected', turn, req, None)
                                 return
+                            visual_turn = command == 'visual_submit'
                             requested = (turn, req)  # mark uncertain before sending bytes
                             canceled = Event()
                             tool = handler
                             ack = False
                             deadline = now + 12
                             calls.clear()
-                            send(command, turn, req, text=text, **({'plan': True} if plan_message else {}))
+                            if visual_turn:
+                                send(command, turn, req, target=text[0], body=text[1])
+                            else:
+                                send(command, turn, req, text=text, **({'plan': True} if plan_message else {}))
                         elif command == 'stop' and requested == (turn, req):
                             canceled.set()
                             deadline = min(deadline, now + 8)
                             send(command, turn, req)
-                        elif command != 'stop' or turn > last_turn:
+                        elif command != 'stop' or turn > last_turn and (turn, req) != skipped_visual:
                             raise ValueError('Unexpected controller state.')
                     try:
                         while True:
@@ -230,6 +262,11 @@ class Bridge:
                             valid = (isinstance(registered, list) and set(names) <= set(registered)
                                      and all(n in names or self.desktop and n.startswith('computer_use_linux_')
                                              for n in registered))
+                            if self.role == 'learn-tutor' and self.visual_snapshot:
+                                # render_widget is registered but inactive during normal tutoring.
+                                valid = (registered in (sorted([*names, 'render_widget']),
+                                                        sorted([*names, 'openui_draw', 'render_widget']))
+                                         and msg.get('visual_available') is True)
                             if (msg.get('model') != self.model or msg.get('tools') != names or not valid
                                     or msg.get('startup') != 'startup'):
                                 raise ValueError('Pi model or tool set did not match this role.')
@@ -242,9 +279,19 @@ class Bridge:
                             # Accepted Create turns run until settlement, Stop, or disconnect.
                             if not canceled.is_set():
                                 deadline = (float('inf') if self.role in ('create-planner', 'create-worker')
-                                            else time.monotonic() + 120)
+                                            else time.monotonic() + (75 if visual_turn else 120))
                             self.event('busy', *requested, None)
-                        elif kind == 'tool' and ack:
+                        elif kind == 'visual_completed' and visual_turn and ack:
+                            artifact = msg.get('artifact')
+                            if (not isinstance(artifact, dict) or artifact.keys() != {'source', 'lang'}
+                                    or type(artifact['lang']) is not int or artifact['lang'] != 1
+                                    or not visual_text(artifact['source'], VISUAL_SOURCE_LIMIT)):
+                                raise ValueError('Invalid Pi visual result.')
+                            last_turn, req = requested
+                            requested = None
+                            self.event('aborted' if canceled.is_set() else kind, last_turn, req,
+                                       None if canceled.is_set() else artifact)
+                        elif kind == 'tool' and ack and not visual_turn:
                             name, args, call = msg.get('name'), msg.get('args'), msg.get('call')
                             internal = IMPORT_INTERNAL if self.variant and self.desktop else {}
                             if not isinstance(name, str) or not isinstance(args, dict):
@@ -258,7 +305,8 @@ class Bridge:
                                 jobs.put_nowait((requested, name, args, schema, call, tool, canceled))
                         elif kind in ('completed', 'aborted', 'failed', 'rejected') and (ack or kind == 'rejected'):
                             text = msg.get('text')
-                            if kind == 'completed' and (not isinstance(text, str) or not text.strip() or len(text) > 32000 or '\0' in text):
+                            if kind == 'completed' and (visual_turn or not isinstance(text, str)
+                                                        or not text.strip() or len(text) > 32000 or '\0' in text):
                                 kind, text = 'failed', None
                             last_turn, req = requested
                             requested = None

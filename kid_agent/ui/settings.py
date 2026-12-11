@@ -3,6 +3,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
+from ..agent.openui import COMMAND as VISUAL_INSTALL, VERSION as VISUAL_VERSION, probe as visual_probe
 from ..agent.pi import PiError, models
 from ..games.catalog import GameCatalog
 from ..learn.speech import VOICES
@@ -142,6 +143,24 @@ class Settings:
             drop.connect('notify::selected', self.changed_model, field)
             effort.connect('notify::selected', self.changed)
 
+        visual = Adw.ActionRow(title='Visual answers', subtitle='Checking the optional Pi extension…', use_markup=False)
+        self.model_section.add_row(visual)
+
+        def visual_status(result, error):
+            if self.closed:
+                return
+            if not error and result.ready:
+                content = f'Available · pi-openui {VISUAL_VERSION}'
+            else:
+                state = result.state if result else ''
+                content = {'no-pi': 'Install Pi first.', 'old-pi': 'Requires Pi 1.9.1 or newer.',
+                           'no-node': 'Requires Node.js 22.18 or newer.',
+                           'incompatible': 'Incompatible pi-openui. Review your existing Pi package before changing it.'
+                           }.get(state, 'Optional extension not installed.')
+                content += f'\nParent setup: {VISUAL_INSTALL}'
+            visual.set_subtitle(content)
+
+        background(visual_probe, visual_status)
         self.fill_models({}, None, loading=True)
         self.changed()
         background(models, self.fill_models)

@@ -23,6 +23,7 @@ def main(argv=None):
             from .games.files import validate
             from .games.history import HistoryError, check_git
             from .games.three import bundled_files
+            from .agent.openui import check_bundle as check_visual_bundle
             from .agent.policy import IMPORT_VARIANT, ROLES, prompt, worker_tools
             from .learn.speech import check_bundle
             from .learn.starter_catalog import CardDeck
@@ -40,6 +41,8 @@ def main(argv=None):
             prompt('create-worker', 10, variant=IMPORT_VARIANT)
             worker_tools(variant=IMPORT_VARIANT)
             print('GitHub import: packaged builder skill available')
+            check_visual_bundle()
+            print('Visual answers: packaged policy and viewer available (optional Pi extension not required)')
             if len(CardDeck().cards()) != 3:
                 raise ValueError('Missing bundled Learn starter cards.')
             try:
