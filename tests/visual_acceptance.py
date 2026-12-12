@@ -292,7 +292,15 @@ class VisualAcceptance(ConversationAcceptance):
         self.assertEqual(content(c), original)
         self.assertEqual(c.pid, pid)
         self.assertIsNone(v.frame)
+        self.assertEqual(v.feedback.get_label(), 'Could not make this visual.')
         self.fail_visual = False
+        with patch('kid_agent.learn.visual.Viewer', side_effect=FileNotFoundError('fixture')), self.assertLogs(
+                'kid_agent.learn.visual', level='WARNING') as logs:
+            self.actionable(v.action).emit('clicked')
+            self.wait(lambda: v.running is None and 'local viewer' in v.feedback.get_label())
+        self.assertEqual(content(c), original)
+        self.assertIn('FileNotFoundError', logs.output[0])
+        self.assertNotIn('fixture', logs.output[0])
         self.render_visual()
         self.assertEqual(c.pid, pid)
 

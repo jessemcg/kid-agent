@@ -7,6 +7,8 @@ import pty
 from queue import Queue
 import select
 import subprocess
+import sys
+import venv
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
@@ -119,6 +121,32 @@ class OptionalSetup(unittest.TestCase):
         self.assertEqual(probe().state, 'ready')
         self.assertIn('already installed', self.offer('yes\n'))
         self.assertFalse(self.calls.exists())
+
+
+class ReleaseWorker(unittest.TestCase):
+    def test_worker_starts_without_kid_agent_in_site_packages(self):
+        with TemporaryDirectory() as name:
+            root = Path(name)
+            venv.EnvBuilder(with_pip=False).create(root / 'runtime')
+            python = str(root / 'runtime/bin/python')
+            snapshot = root / 'visual snapshot'
+            snapshot.mkdir()
+            # The release installer uses --no-install-project. Prove the old
+            # module lookup fails before exercising the actual worker launch.
+            check = subprocess.run([python, '-I', '-c',
+                                    'import importlib.util,sys; sys.exit(importlib.util.find_spec("kid_agent") is not None)'],
+                                   cwd=snapshot)
+            self.assertEqual(check.returncode, 0)
+            renderer = root / 'fixture-node'
+            renderer.write_text('#!/bin/sh\nread -r request\n'
+                                'echo \'{"v":1,"id":1,"width":30,"rows":[[["","Ready"]]],"hits":[]}\'\n')
+            renderer.chmod(0o700)
+            with patch.object(sys, 'executable', python):
+                viewer = Viewer(snapshot, str(renderer), lambda: True)
+            try:
+                self.assertEqual(frame_text(viewer.request('load')), 'Ready')
+            finally:
+                viewer.close()
 
 
 class FramePolicy(unittest.TestCase):

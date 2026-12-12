@@ -206,7 +206,7 @@ class VisualAnswer:
         Thread(target=run, name='kid-visual').start()
 
     def _post(self, job, frame):
-        GLib.idle_add(self._result, job, frame)
+        GLib.idle_add(self._result, job, frame, True)
 
     def _reaped(self, job):
         if self.running is job:
@@ -217,7 +217,7 @@ class VisualAnswer:
             self.cancel_focus = False
         return False
 
-    def _result(self, job, frame):
+    def _result(self, job, frame, from_viewer=False):
         if job is not self.job or job.cancel.is_set() or not self.eligible(self.answer):
             return False
         first = self.frame is None
@@ -227,7 +227,8 @@ class VisualAnswer:
             self.invalidate()
             self.retry = True
             self.cancel_focus = focus
-            self._message('Could not make this visual.' if first else 'The visual stopped.')
+            self._message(('Could not open this visual in the local viewer.' if from_viewer else
+                           'Could not make this visual.') if first else 'The visual stopped.')
             self.update()
         elif first and (not self._answer_visible() or self.conv.busy or self.conv.locked):
             self.cancel_pending()

@@ -1,6 +1,7 @@
 """Bounded offline rendering of a settled Tutor widget. No GTK in this module."""
 from dataclasses import dataclass
 import json
+import logging
 import os
 from pathlib import Path
 from queue import Empty, Queue
@@ -87,7 +88,8 @@ class Viewer:
         self.allowed = allowed
         self.serial = 0
         self.process = subprocess.Popen(
-            [sys.executable, '-I', '-m', 'kid_agent.learn.visual_worker', node, str(root / 'visual-viewer.ts')],
+            [sys.executable, '-ISB', str(Path(__file__).resolve().with_name('visual_worker.py')),
+             node, str(root / 'visual-viewer.ts')],
             env={'HOME': str(root), 'PATH': os.defpath, 'LANG': 'C.UTF-8', 'UV_THREADPOOL_SIZE': '2'},
             cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             start_new_session=True, bufsize=0)
@@ -153,8 +155,10 @@ class VisualJob:
                     copytree(self.snapshot, snapshot, dirs_exist_ok=True)
                     if self.allowed():
                         self._view(artifact, snapshot)
-        except Exception:  # no subprocess output or model text in an error message
+        except Exception as exc:
             if self.allowed():
+                # Do not log exception text, child output, or answer contents.
+                logging.getLogger(__name__).warning('Offline visual failed (%s)', type(exc).__name__)
                 self.publish(self, None)
 
     def _view(self, artifact, snapshot):
