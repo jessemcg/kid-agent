@@ -108,15 +108,15 @@ def stage(root, source):
         shutil.copyfile(RESOURCES / name, root / name)
 
 
-def offer_install(terminal):
+def offer_install(terminal, output):
     state = probe()
     if state.ready:
-        print('Visual answers: using the compatible pi-openui already installed for Pi.', file=terminal)
+        print('Visual answers: using the compatible pi-openui already installed for Pi.', file=output)
     elif state.state == 'incompatible':
-        print(f'Visual answers need the reviewed pi-openui {VERSION}. Your existing Pi package was left alone.', file=terminal)
+        print(f'Visual answers need the reviewed pi-openui {VERSION}. Your existing Pi package was left alone.', file=output)
     elif state.state == 'absent':
-        print('This optional extension will also be available in your normal Pi profile.', file=terminal)
-        print('Install pi-openui for visual answers? [y/N] ', end='', flush=True, file=terminal)
+        print('This optional extension will also be available in your normal Pi profile.', file=output)
+        print('Install pi-openui for visual answers? [y/N] ', end='', flush=True, file=output)
         if terminal.readline().strip().lower() not in ('y', 'yes'):
             return
         env = os.environ.copy()  # normal Pi profile, unlike Kid Agent model runs
@@ -126,9 +126,15 @@ def offer_install(terminal):
                 return
         except OSError:
             pass
-        print(f'Optional pi-openui installation failed. Kid Agent is installed; try {COMMAND} later.', file=terminal)
+        print(f'Optional pi-openui installation failed. Kid Agent is installed; try {COMMAND} later.', file=output)
+
+
+def terminal_offer(path='/dev/tty'):
+    # The bootstrap may be piped into bash. A tty is not seekable, so use
+    # separate text streams rather than Python's buffered update mode (r+).
+    with open(path, 'r') as terminal, open(path, 'w', buffering=1) as output:
+        offer_install(terminal, output)
 
 
 if __name__ == '__main__':
-    with open('/dev/tty', 'r+', buffering=1) as tty:
-        offer_install(tty)
+    terminal_offer()

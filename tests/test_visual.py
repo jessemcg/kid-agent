@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import patch
 
 from kid_agent.agent.bridge import Bridge
-from kid_agent.agent.openui import PACKAGE_DIR, offer_install, package_files, probe, stage
+from kid_agent.agent.openui import PACKAGE_DIR, offer_install, package_files, probe, stage, terminal_offer
 from kid_agent.agent.pi import trusted_agent
 from kid_agent.agent.policy import ROLES
 from kid_agent.learn.visual import Viewer, decode_frame
@@ -86,8 +86,20 @@ class OptionalSetup(unittest.TestCase):
             def flush(self): pass
 
         tty = Tty()
-        offer_install(tty)
+        offer_install(tty, tty)
         return tty.value
+
+    def test_installer_offer_uses_a_nonseekable_terminal(self):
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b'yes\n')
+            terminal_offer(os.ttyname(slave))
+            self.assertIn(b'Install pi-openui', os.read(master, 4096))
+            self.assertEqual(self.calls.read_text().splitlines(),
+                             [str(self.profile), 'install', 'npm:pi-openui@0.5.0'])
+        finally:
+            os.close(slave)
+            os.close(master)
 
     def test_absent_decline_yes_and_failed(self):
         self.assertEqual(probe().state, 'absent')
