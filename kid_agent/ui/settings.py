@@ -3,7 +3,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from ..agent.openui import COMMAND as VISUAL_INSTALL, VERSION as VISUAL_VERSION, probe as visual_probe
+from ..agent.openui import VERSION as VISUAL_VERSION, probe as visual_probe
 from ..agent.pi import PiError, models
 from ..games.catalog import GameCatalog
 from ..learn.speech import VOICES
@@ -143,7 +143,7 @@ class Settings:
             drop.connect('notify::selected', self.changed_model, field)
             effort.connect('notify::selected', self.changed)
 
-        visual = Adw.ActionRow(title='Visual answers', subtitle='Checking the optional Pi extension…', use_markup=False)
+        visual = Adw.ActionRow(title='Visual answers', subtitle='Checking the bundled viewer…', use_markup=False)
         self.model_section.add_row(visual)
 
         def visual_status(result, error):
@@ -156,10 +156,8 @@ class Settings:
                 content = {'no-pi': 'Install Pi first.', 'old-pi': 'Requires Pi 1.9.1 or newer.',
                            'no-node': 'Requires Node.js 22.18 or newer.',
                            'viewer-failed': 'The local viewer could not draw its test visual.',
-                           'incompatible': 'Incompatible pi-openui. Review your existing Pi package before changing it.'
-                           }.get(state, 'Optional extension not installed.')
-                if state == 'absent':
-                    content += f'\nParent setup: {VISUAL_INSTALL}'
+                           'bundle-failed': 'The bundled visual files are missing or damaged.'
+                           }.get(state, 'Visual answers are unavailable.')
             visual.set_subtitle(content)
 
         background(visual_probe, visual_status)

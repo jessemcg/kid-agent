@@ -32,7 +32,7 @@ retries it automatically.
   can replay it without preparing it again; leaving the Answer tab or starting another question clears it. Nothing
   is read automatically. Change **Read-aloud voice** in **Settings → General**
   and choose **Save** to use **Zoey (female)** (the default) or **Easton (male)**.
-  If the optional extension is ready, choose the **Make a visual** chart icon beside **Read aloud** to ask the same Tutor to show its finished answer with pi-openui. The Tutor uses the same conversation without searching again. Keep reading the original while it works, or choose **Cancel**. The visual opens inside **Answer**. Tap its tabs or details to explore; use **Explore next** to ask a new Tutor question. The **Show text** lined-card icon (or **Esc**) restores the original; the **Show visual** chart icon reopens the same visual with its details still open, without another model request. The visual is temporary. **Read aloud** is available in both views and always reads the original answer. If you’re already listening, switching views keeps the audio going.
+  Choose the **Make a visual** chart icon beside **Read aloud** to ask the same Tutor to show its finished answer with pi-openui. The Tutor uses the same conversation without searching again. Keep reading the original while it works, or choose **Cancel**. The visual opens inside **Answer**. Tap its tabs or details to explore; use **Explore next** to ask a new Tutor question. The **Show text** lined-card icon (or **Esc**) restores the original; the **Show visual** chart icon reopens the same visual with its details still open, without another model request. The visual is temporary. **Read aloud** is available in both views and always reads the original answer. If you’re already listening, switching views keeps the audio going.
   A small **References**
   button after the answer opens the source titles and URLs, plus credits for any displayed picture.
   The Tutor consults one Wikipedia article for a straightforward
@@ -257,6 +257,8 @@ same desktop ID and neither is supposed to adopt the other's files.
 
 Choose **☰ → Settings → App updates → Update** to check GitHub while Kid Agent stays open. If a new version is available, finish any game, preview or draft and choose **Update and restart**. Kid Agent installs the latest official version and reopens when it’s ready. If the update fails, you can reopen and retry. There are no automatic update checks.
 
+To uninstall, close Kid Agent, run `~/.local/bin/kid-agent-update --uninstall`, then press **Enter** to confirm or **Ctrl+C** to cancel. This removes the installed releases and runtimes but keeps your settings, saved games, artwork, and Pi.
+
 Source-only releases reuse
 the same dependency runtime; changed locks are built and checked in a separate
 runtime before activation. The launcher, installed driver, selected and retained
@@ -383,17 +385,13 @@ and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
 When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building, first saves and manual Try for saved-game edits still work. For planning and ordinary builds this is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. GitHub imports use the restricted desktop path described above. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
-## Optional visual answers
+## Visual answers
 
-Check **Settings → Model settings → Visual answers**. Visuals require Pi 1.9.1 or newer, Node.js 22.18 or newer, and the reviewed extension. Kid Agent ships the offline viewer as JavaScript; Node does not need a TypeScript loader. Before offering visuals, the app draws a small test frame locally without contacting the Tutor. If the extension is missing, install it from a normal terminal (no `sudo`):
+Kid Agent includes the drawing extension and offline viewer. A normal app update is enough. Kid Agent uses its own copy of pi-openui for Tutor sessions and leaves any version in your Pi profile alone.
 
-```sh
-pi install npm:pi-openui@0.5.0
-```
+Check **Settings → Model settings → Visual answers**. Visuals require Pi 1.9.1 or newer and Node.js 22.18 or newer. Before offering visuals, the app draws a small test frame locally without contacting the Tutor.
 
-This also makes the extension available in your normal Pi profile. The standalone bootstrap offers this once after installation; the offer defaults to **No**. If you already have an incompatible version, review your Pi packages before changing anything. Kid Agent doesn’t downgrade them. Existing installations need only a normal Kid Agent update and optional parent setup, not a reinstall or new Tutor assignment. Leaving the extension out keeps all other Learn features. Kid Agent’s update, rollback and uninstall don’t manage the extension.
-
-The optional extension is loaded when the Tutor conversation starts. If you installed it after asking a question, choose **Start over** to use it. Creating a visual makes a short follow-up request in the existing session with only the drawing tool enabled. This may incur provider charges; the Tutor’s layout is model-generated, so keep the original answer and references handy.
+Creating a visual makes a short follow-up request in the existing session with only the drawing tool enabled. This may incur provider charges; the Tutor’s layout is model-generated, so keep the original answer and references handy.
 
 ## Development and licenses
 
@@ -410,7 +408,7 @@ KID_TEST_WIKIMEDIA=1 "$P" run KidAgent python -m unittest -v tests.test_search_l
 "$P" run KidAgent python -m tests.shared_library_acceptance
 "$P" run KidAgent python -m tests.import_acceptance
 "$P" run KidAgent python -m tests.conversation_acceptance
-# With the reviewed pi-openui installed, use a disposable project and fixture profile:
+# Use a disposable project and fixture profile:
 "$P" run KidAgent python -m tests.visual_acceptance
 # Opt-in pinned public GitHub source + manual player check (disposable project):
 "$P" run KidAgent python -m tests.import_1024_probe
@@ -441,7 +439,7 @@ game template are also dedicated CC0-1.0. Existing projects, including those
 previously made from Basic Pong or Basic Snake, keep their own files and credit.
 They aren't bulk-migrated.
 Independent child creations do not receive this application's license. Bundled
-The bundled JavaScript visual viewer includes [MIT-licensed pi-openui 0.5.0 code](../kid_agent/resources/vendor/pi-openui-0.5.0/LICENSE). To reproduce it, see `scripts/build_visual_viewer.py` (maintainers only).
+The bundled Tutor extension and JavaScript viewer include [MIT-licensed pi-openui 0.5.0 code](../kid_agent/resources/vendor/pi-openui-0.5.0/LICENSE). To reproduce it, see `scripts/build_visual_viewer.py` (maintainers only).
 
 Three.js r187 is MIT-licensed; see its [license](../kid_agent/resources/vendor/three-r187/LICENSE)
 and [provenance and hashes](../kid_agent/resources/vendor/three-r187/UPSTREAM.txt).

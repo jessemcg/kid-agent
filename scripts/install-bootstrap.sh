@@ -36,8 +36,6 @@ _kid_agent_bootstrap() (
     cd "$tmp/source"
     env -u PYTHONPATH -u PYTHONHOME PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m kid_agent.maintenance.cli --install
     printf '\nOffline Play is installed. Pi itself is installed separately. Wikipedia articles and pictures for Learn need no key.\n'
-    printf 'Review the provider terms and optional setup instructions in the Kid Agent README before enabling them.\n'
-    env -u PYTHONPATH -u PYTHONHOME PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m kid_agent.agent.openui ||
-        printf 'Optional visual setup was not completed. Kid Agent is installed.\n' >&2
+    printf 'Review your provider’s terms before using Learn or Create.\n'
 )
 _kid_agent_bootstrap "$@"

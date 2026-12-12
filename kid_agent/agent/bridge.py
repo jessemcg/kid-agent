@@ -54,16 +54,15 @@ class Bridge:
             root = Path(self.tmp.name)
             directory, self.cwd = prepare(root, model, source)
             if role == 'learn-tutor':
-                profile = source or trusted_agent()
-                optional = probe(profile)
-                if optional.ready:
+                visual = probe(source)
+                if visual.ready:
                     snapshot = root / 'openui'
                     try:
-                        stage(snapshot, profile)
+                        stage(snapshot)
                     except (OSError, ValueError, RuntimeError):
                         pass  # an optional renderer must not prevent ordinary tutoring
                     else:
-                        self.visual_snapshot, self.visual_node = snapshot, optional.node
+                        self.visual_snapshot, self.visual_node = snapshot, visual.node
             self.workspace = workspace
             if workspace is not None:
                 if variant or role not in ('create-worker', 'create-planner'):

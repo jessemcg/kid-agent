@@ -1,4 +1,4 @@
-"""Visual frame, opt-in installer, reviewed renderer and real Pi loopback checks."""
+"""Visual frame, bundled extension, reviewed renderer and real Pi loopback checks."""
 from contextlib import contextmanager
 import json
 import os
@@ -19,8 +19,7 @@ import unittest
 from unittest.mock import patch
 
 from kid_agent.agent.bridge import Bridge
-from kid_agent.agent.openui import PACKAGE_DIR, offer_install, package_files, probe, stage, terminal_offer
-from kid_agent.agent.pi import trusted_agent
+from kid_agent.agent.openui import ENTRY, PACKAGE_DIR, check_bundle, package_files, probe, stage
 from kid_agent.agent.policy import ROLES
 from kid_agent.learn.visual import Viewer, decode_frame, viewer_ready
 from tests.local_provider import MODEL, provider
@@ -49,100 +48,46 @@ def frame_words(frame):
     return ' '.join(frame_text(frame).replace('│', ' ').split())
 
 
-def installed(case):
-    package = Path(os.environ.get('KID_TEST_OPENUI_PATH', trusted_agent() / PACKAGE_DIR))
-    source = package.parents[2] if package.name == 'pi-openui' and package.parent.name == 'node_modules' else None
-    if not source or not probe(source).ready:
-        case.skipTest('requires the reviewed pi-openui 0.5.0 in a Pi profile; optionally set KID_TEST_OPENUI_PATH')
-    return package
-
-
-def add_package(source, package):
-    (source / PACKAGE_DIR).parent.mkdir(parents=True, exist_ok=True)
-    (source / PACKAGE_DIR).symlink_to(package)
-
-
-class OptionalSetup(unittest.TestCase):
+class BundledSetup(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.profile = self.root / 'normal-pi'
         self.bin = self.root / 'bin'
         self.bin.mkdir()
-        self.real_node = shutil.which('node')
-        self.calls = self.root / 'calls'
         self.pi = self.bin / 'pi'
-        self.pi.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo 1.9.1; exit; fi\n'
-                           'printf "%s\\n" "$PI_CODING_AGENT_DIR" "$@" >> "$KA_INSTALL_CALLS"\nexit "${KA_INSTALL_STATUS:-0}"\n')
+        self.pi.write_text('#!/bin/sh\n[ "$1" = --version ] || exit 1\necho 1.9.1\n')
         self.pi.chmod(0o700)
         node = self.bin / 'node'
         node.write_text('#!/bin/sh\necho v22.23.1\n')
         node.chmod(0o700)
         self.enterContext(patch.dict(os.environ, HOME=str(self.root), PATH=str(self.bin),
-                                     PI_CODING_AGENT_DIR=str(self.profile), KA_INSTALL_CALLS=str(self.calls)))
+                                     PI_CODING_AGENT_DIR=str(self.profile)))
 
-    def offer(self, answer):
-        class Tty:
-            value = ''
-
-            def readline(self): return answer
-            def write(self, value): self.value += value
-            def flush(self): pass
-
-        tty = Tty()
-        offer_install(tty, tty)
-        return tty.value
-
-    def test_installer_offer_uses_a_nonseekable_terminal(self):
-        master, slave = pty.openpty()
-        try:
-            os.write(master, b'yes\n')
-            terminal_offer(os.ttyname(slave))
-            self.assertIn(b'Install pi-openui', os.read(master, 4096))
-            self.assertEqual(self.calls.read_text().splitlines(),
-                             [str(self.profile), 'install', 'npm:pi-openui@0.5.0'])
-        finally:
-            os.close(slave)
-            os.close(master)
-
-    def test_absent_decline_yes_and_failed(self):
-        self.assertEqual(probe().state, 'absent')
-        self.assertIn('Install pi-openui for visual answers? [y/N]', self.offer('\n'))
-        self.assertIn('normal Pi profile', self.offer('No\n'))
-        self.assertFalse(self.calls.exists())
-        self.offer('YES\n')
-        args = [str(self.profile), 'install', 'npm:pi-openui@0.5.0']
-        self.assertEqual(self.calls.read_text().splitlines(), args)
-        with patch.dict(os.environ, KA_INSTALL_STATUS='42'):
-            self.assertIn('Kid Agent is installed', self.offer('y\n'))
-        self.assertEqual(self.calls.read_text().splitlines(), args * 2)
-
-    def test_incompatible_and_missing_pi_never_install(self):
-        directory = self.profile / PACKAGE_DIR
-        directory.mkdir(parents=True)
-        (directory / 'package.json').write_text('{"version":"0.6.0"}')
-        self.assertEqual(probe().state, 'incompatible')
-        self.assertIn('left alone', self.offer('y\n'))
+    @patch('kid_agent.learn.visual.viewer_ready', return_value=True)
+    def test_missing_or_conflicting_profile_package_is_ignored(self, viewer):
+        self.assertTrue(probe().ready)
+        self.assertFalse(self.profile.exists())
+        other = self.profile / 'npm/node_modules/pi-openui' / ENTRY
+        other.parent.mkdir(parents=True)
+        other.write_text('unrelated extension')
+        self.assertTrue(probe().ready)
+        snapshot = self.root / 'snapshot'
+        stage(snapshot)
+        self.assertEqual((snapshot / ENTRY).read_bytes(), (PACKAGE_DIR / ENTRY).read_bytes())
+        self.assertEqual(other.read_text(), 'unrelated extension')
+        viewer.return_value = False
+        self.assertEqual(probe().state, 'viewer-failed')
         self.pi.unlink()
         self.assertEqual(probe().state, 'no-pi')
-        self.assertNotIn('Install', self.offer('y\n'))
-        self.assertFalse(self.calls.exists())
 
-    def test_present_reuses_reviewed_package(self):
-        # The fixture executable stands in for Pi even for the installed option.
-        package = Path(os.environ.get('KID_TEST_OPENUI_PATH', self.profile / PACKAGE_DIR))
-        if not package.is_dir():
-            self.skipTest('set KID_TEST_OPENUI_PATH to use the installed reviewed package')
-        add_package(self.profile, package)
-        # A current-looking --version with no working viewer must not pass.
-        self.assertEqual(probe().state, 'viewer-failed')
-        self.assertIn('could not draw', self.offer('yes\n'))
-        if not self.real_node:
-            self.skipTest('requires Node to verify the working viewer')
-        (self.bin / 'node').unlink()
-        (self.bin / 'node').symlink_to(self.real_node)
-        self.assertEqual(probe().state, 'ready')
-        self.assertIn('already installed', self.offer('yes\n'))
-        self.assertFalse(self.calls.exists())
+    def test_changed_bundle_fails_verification_and_staging(self):
+        check_bundle()
+        copy = shutil.copytree(PACKAGE_DIR, self.root / 'copy')
+        (copy / ENTRY).write_text('changed')
+        with patch('kid_agent.agent.openui.PACKAGE_DIR', copy):
+            self.assertEqual(probe().state, 'bundle-failed')
+            with self.assertRaises(ValueError):
+                stage(self.root / 'snapshot')
 
 
 class ReleaseWorker(unittest.TestCase):
@@ -193,15 +138,12 @@ class FramePolicy(unittest.TestCase):
             decode_frame(json.dumps({**doc, 'rows': [[['\x1b[4m', 'Run']]]}), 1)
 
 
+@unittest.skipUnless(shutil.which('node'), 'requires Node')
 class OfflineVisual(unittest.TestCase):
     def setUp(self):
-        self.package = installed(self)
-        self.root = Path(self.enterContext(TemporaryDirectory()))
-        self.source = self.root / 'fixture'
-        add_package(self.source, self.package)
-        self.node = probe(self.source).node
-        self.snapshot = self.root / 'staged'
-        stage(self.snapshot, self.source)
+        self.node = shutil.which('node')
+        self.snapshot = Path(self.enterContext(TemporaryDirectory())) / 'staged'
+        stage(self.snapshot)
 
     @contextmanager
     def viewer(self):
@@ -258,18 +200,14 @@ class OfflineVisual(unittest.TestCase):
                 view.request('load', body=MOON_BODY, source=source, lang=1, width=30)
 
     def test_artifact_snapshot_has_only_manifest_files_and_adapters(self):
-        expected = {name for name, _ in package_files(self.source)} | {'visual-policy.ts'}
+        expected = {name for name, _ in package_files()} | {'visual-policy.ts'}
         self.assertEqual({str(p.relative_to(self.snapshot)) for p in self.snapshot.rglob('*') if p.is_file()}, expected)
 
 
 @unittest.skipUnless(os.environ.get('KID_TEST_PI') == '1', 'set KID_TEST_PI=1 for real Pi loopback')
 class VisualPi(unittest.TestCase):
-    def setUp(self):
-        self.package = installed(self)
-
     @contextmanager
     def tutor(self, source, tool=None):
-        add_package(source, self.package)
         events = Queue()
         bridge = Bridge('learn-tutor', MODEL, 11, tool, lambda *item: events.put(item), source=source, thinking='medium')
 

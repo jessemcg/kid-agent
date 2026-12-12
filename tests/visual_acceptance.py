@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.conversation_acceptance import ConversationAcceptance, content, native_keys, picture_fixture
-from tests.test_visual import BODY, CHART_VIEW, add_package, frame_text, frame_words, installed
+from tests.test_visual import BODY, CHART_VIEW, frame_text, frame_words
 from kid_agent.agent.policy import ROLES
 from kid_agent.learn.visual import Frame
 from kid_agent.settings import Preferences
@@ -27,7 +27,6 @@ MARKDOWN = ('## Seedling height\n\nThe heights on days 1, 2 and 3 were **2, 4 an
 
 class VisualAcceptance(ConversationAcceptance):
     def prepare_visual(self):
-        package = installed(self)
         self.fail_followup = self.fail_visual = False
         self.hold_visual = None
 
@@ -47,19 +46,7 @@ class VisualAcceptance(ConversationAcceptance):
                 return (MARKDOWN if QUESTION in str(tail) else '' if self.fail_followup else FOLLOW_BODY), []
             return '["Why does fog form?", "How does ice melt?", "Why are shadows long?"]', []
 
-        def fixture_provider(*args, **kwargs):
-            from contextlib import contextmanager
-            from tests.local_provider import provider
-
-            @contextmanager
-            def wrapped():
-                with provider(*args, **kwargs) as (source, requests):
-                    add_package(source, package)
-                    yield source, requests
-            return wrapped()
-
-        with patch('tests.conversation_acceptance.provider', fixture_provider):
-            self.requests = self.fixture(reply, reasoning=True)
+        self.requests = self.fixture(reply, reasoning=True)
         self.window.set_title('Kid Agent — visual fixture')
         self.send(QUESTION)
         c = self.learn
