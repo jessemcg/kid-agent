@@ -7,15 +7,14 @@ from pathlib import Path
 from queue import Empty, Queue
 import re
 import select
-from shutil import copytree
 import subprocess
 import sys
 from threading import Event
 from time import monotonic
 from unicodedata import category
 
-from ..agent.bridge import LIMIT
-from ..paths import run_dir
+from ..agent.limits import FRAME_LIMIT as LIMIT
+from ..paths import RESOURCES, run_dir
 
 FRAME_TIMEOUT = 5
 STYLE = re.compile(r'[agmwrBIUS0-7J-Q]{0,6}')
@@ -89,7 +88,7 @@ class Viewer:
         self.serial = 0
         self.process = subprocess.Popen(
             [sys.executable, '-ISB', str(Path(__file__).resolve().with_name('visual_worker.py')),
-             node, str(root / 'visual-viewer.ts')],
+             node, str(RESOURCES / 'visual-viewer.mjs')],
             env={'HOME': str(root), 'PATH': os.defpath, 'LANG': 'C.UTF-8', 'UV_THREADPOOL_SIZE': '2'},
             cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             start_new_session=True, bufsize=0)
@@ -134,12 +133,24 @@ class Viewer:
         raise TimeoutError('The visual renderer did not finish.')
 
 
+def viewer_ready(node):
+    """Exercise the actual sandbox, executable, bundle and frame protocol without Pi."""
+    with run_dir('visual-check') as folder:
+        viewer = Viewer(Path(folder), node, lambda: True)
+        try:
+            frame = viewer.request('load', width=40, lang=1, body='A local check.',
+                                   source='root = Faq([FaqItem("Viewer check","A local check.")],false)')
+            return any(hit.kind == 'faq' and hit.label == 'Viewer check' for hit in frame.hits)
+        finally:
+            viewer.close()
+
+
 class VisualJob:
     """One offline viewer with in-memory state, independent of the Tutor once open."""
-    def __init__(self, body, width, authorize, publish, snapshot, node):
+    def __init__(self, body, width, authorize, publish, node):
         self.body = body
         self.width, self.authorize, self.publish = width, authorize, publish
-        self.snapshot, self.node = snapshot, node
+        self.node = node
         self.cancel = Event()
         self.commands = Queue(1)
 
@@ -150,11 +161,8 @@ class VisualJob:
         try:
             if self.allowed():
                 with run_dir('openui') as name:
-                    snapshot = Path(name)
-                    # The bridge has already verified and staged these files.
-                    copytree(self.snapshot, snapshot, dirs_exist_ok=True)
                     if self.allowed():
-                        self._view(artifact, snapshot)
+                        self._view(artifact, Path(name))
         except Exception as exc:
             if self.allowed():
                 # Do not log exception text, child output, or answer contents.

@@ -6,6 +6,8 @@ from pathlib import Path
 import pty
 from queue import Queue
 import select
+from shlex import quote
+import shutil
 import subprocess
 import sys
 import venv
@@ -20,7 +22,7 @@ from kid_agent.agent.bridge import Bridge
 from kid_agent.agent.openui import PACKAGE_DIR, offer_install, package_files, probe, stage, terminal_offer
 from kid_agent.agent.pi import trusted_agent
 from kid_agent.agent.policy import ROLES
-from kid_agent.learn.visual import Viewer, decode_frame
+from kid_agent.learn.visual import Viewer, decode_frame, viewer_ready
 from tests.local_provider import MODEL, provider
 
 QUESTION = '!Do the seedlings always grow this fast? @draft'
@@ -66,6 +68,7 @@ class OptionalSetup(unittest.TestCase):
         self.profile = self.root / 'normal-pi'
         self.bin = self.root / 'bin'
         self.bin.mkdir()
+        self.real_node = shutil.which('node')
         self.calls = self.root / 'calls'
         self.pi = self.bin / 'pi'
         self.pi.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo 1.9.1; exit; fi\n'
@@ -130,12 +133,28 @@ class OptionalSetup(unittest.TestCase):
         if not package.is_dir():
             self.skipTest('set KID_TEST_OPENUI_PATH to use the installed reviewed package')
         add_package(self.profile, package)
+        # A current-looking --version with no working viewer must not pass.
+        self.assertEqual(probe().state, 'viewer-failed')
+        self.assertIn('could not draw', self.offer('yes\n'))
+        if not self.real_node:
+            self.skipTest('requires Node to verify the working viewer')
+        (self.bin / 'node').unlink()
+        (self.bin / 'node').symlink_to(self.real_node)
         self.assertEqual(probe().state, 'ready')
         self.assertIn('already installed', self.offer('yes\n'))
         self.assertFalse(self.calls.exists())
 
 
 class ReleaseWorker(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'requires Node')
+    def test_packaged_viewer_draws_without_a_typescript_entry_or_pi_profile(self):
+        with TemporaryDirectory() as folder:
+            node = Path(folder) / 'js-only-node'
+            node.write_text('#!/bin/sh\nfor last do :; done\ncase "$last" in *.mjs) ;; *) exit 1;; esac\n'
+                            'exec ' + quote(shutil.which('node')) + ' "$@"\n')
+            node.chmod(0o700)
+            self.assertTrue(viewer_ready(str(node)))
+
     def test_worker_starts_without_kid_agent_in_site_packages(self):
         with TemporaryDirectory() as name:
             root = Path(name)
@@ -239,7 +258,7 @@ class OfflineVisual(unittest.TestCase):
                 view.request('load', body=MOON_BODY, source=source, lang=1, width=30)
 
     def test_artifact_snapshot_has_only_manifest_files_and_adapters(self):
-        expected = {name for name, _ in package_files(self.source)} | {'visual-policy.ts', 'visual-viewer.ts'}
+        expected = {name for name, _ in package_files(self.source)} | {'visual-policy.ts'}
         self.assertEqual({str(p.relative_to(self.snapshot)) for p in self.snapshot.rglob('*') if p.is_file()}, expected)
 
 

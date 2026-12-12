@@ -183,7 +183,7 @@ class VisualAnswer:
             answer = self.answer
             self._message('Making your visual…')
             job = self.job = self.running = VisualJob(answer.body, self._width(), lambda: self.eligible(answer),
-                                                        self._post, answer.bridge.visual_snapshot, answer.bridge.visual_node)
+                                                        self._post, answer.bridge.visual_node)
             self.update()
             self.cancel.grab_focus()
             if not self.conv.make_visual(answer.bridge, answer.tutor_turn, answer.body, job.allowed,

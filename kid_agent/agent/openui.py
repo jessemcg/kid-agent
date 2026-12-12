@@ -17,7 +17,7 @@ PACKAGE = f'npm:pi-openui@{VERSION}'
 COMMAND = f'pi install {PACKAGE}'
 PACKAGE_DIR = Path('npm/node_modules/pi-openui')
 ENTRY = 'src/pi/extension.ts'
-ADAPTERS = ('visual-policy.ts', 'visual-viewer.ts')
+ADAPTERS = ('visual-policy.ts',)
 
 
 def manifest():
@@ -33,7 +33,7 @@ def manifest():
 
 def check_bundle():
     manifest()
-    for name in ADAPTERS:
+    for name in (*ADAPTERS, 'visual-viewer.mjs'):
         if not (RESOURCES / name).is_file():
             raise ValueError('Missing visual adapter.')
 
@@ -96,7 +96,14 @@ def probe(source=None):
         return Availability('no-node', program)
     if version(program) < (1, 9, 1):
         return Availability('old-pi', program)
-    return Availability('ready', program, os.path.abspath(node))
+    from ..learn.visual import viewer_ready
+    node = os.path.abspath(node)
+    try:
+        if viewer_ready(node):
+            return Availability('ready', program, node)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return Availability('viewer-failed', program)
 
 
 def stage(root, source):
@@ -112,6 +119,8 @@ def offer_install(terminal, output):
     state = probe()
     if state.ready:
         print('Visual answers: using the compatible pi-openui already installed for Pi.', file=output)
+    elif state.state == 'viewer-failed':
+        print('The local visual viewer could not draw its test frame. Kid Agent is installed.', file=output)
     elif state.state == 'incompatible':
         print(f'Visual answers need the reviewed pi-openui {VERSION}. Your existing Pi package was left alone.', file=output)
     elif state.state == 'absent':

@@ -1,4 +1,5 @@
 """Submit limits mirror the trusted TypeScript adapter (JavaScript string units)."""
+FRAME_LIMIT = 256 * 1024
 SUBMIT_LIMIT = 12_000
 PLAN_SUBMIT_LIMIT = 32_768
 VISUAL_BODY_LIMIT = 32_000

@@ -155,9 +155,11 @@ class Settings:
                 state = result.state if result else ''
                 content = {'no-pi': 'Install Pi first.', 'old-pi': 'Requires Pi 1.9.1 or newer.',
                            'no-node': 'Requires Node.js 22.18 or newer.',
+                           'viewer-failed': 'The local viewer could not draw its test visual.',
                            'incompatible': 'Incompatible pi-openui. Review your existing Pi package before changing it.'
                            }.get(state, 'Optional extension not installed.')
-                content += f'\nParent setup: {VISUAL_INSTALL}'
+                if state == 'absent':
+                    content += f'\nParent setup: {VISUAL_INSTALL}'
             visual.set_subtitle(content)
 
         background(visual_probe, visual_status)

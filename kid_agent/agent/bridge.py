@@ -13,12 +13,11 @@ from uuid import uuid4
 
 from ..paths import RESOURCES, atomic, run_dir
 from ..settings import THINKING_LEVELS
-from .limits import VISUAL_BODY_LIMIT, VISUAL_SOURCE_LIMIT, check_submit, visual_text
+from .limits import FRAME_LIMIT as LIMIT, VISUAL_BODY_LIMIT, VISUAL_SOURCE_LIMIT, check_submit, visual_text
 from .openui import ENTRY, probe, stage
 from .pi import FLAGS, PERSIST_DESKTOP, agent_env, executable, prepare, trusted_agent
 from .policy import DESKTOP_TOOLS, IMPORT_INTERNAL, IMPORT_VARIANT, ROLES, guided_worker, prompt, worker_tools
 
-LIMIT = 256 * 1024
 
 
 class Bridge:

@@ -385,7 +385,7 @@ When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/
 
 ## Optional visual answers
 
-Check **Settings → Model settings → Visual answers**. Visuals require Pi 1.9.1 or newer, Node.js 22.18 or newer, and the reviewed extension. If the extension is missing, install it from a normal terminal (no `sudo`):
+Check **Settings → Model settings → Visual answers**. Visuals require Pi 1.9.1 or newer, Node.js 22.18 or newer, and the reviewed extension. Kid Agent ships the offline viewer as JavaScript; Node does not need a TypeScript loader. Before offering visuals, the app draws a small test frame locally without contacting the Tutor. If the extension is missing, install it from a normal terminal (no `sudo`):
 
 ```sh
 pi install npm:pi-openui@0.5.0
@@ -441,6 +441,8 @@ game template are also dedicated CC0-1.0. Existing projects, including those
 previously made from Basic Pong or Basic Snake, keep their own files and credit.
 They aren't bulk-migrated.
 Independent child creations do not receive this application's license. Bundled
+The bundled JavaScript visual viewer includes [MIT-licensed pi-openui 0.5.0 code](../kid_agent/resources/vendor/pi-openui-0.5.0/LICENSE). To reproduce it, see `scripts/build_visual_viewer.py` (maintainers only).
+
 Three.js r187 is MIT-licensed; see its [license](../kid_agent/resources/vendor/three-r187/LICENSE)
 and [provenance and hashes](../kid_agent/resources/vendor/three-r187/UPSTREAM.txt).
 Bundled [Phonon 40M English](../kid_agent/resources/vendor/phonon-40m-en/UPSTREAM.txt)
