@@ -114,6 +114,36 @@ class ConversationAcceptance(unittest.TestCase):
         self.app.register()
         self.open_window()
 
+    def test_native_answer_tables(self):
+        c = self.learn
+        turn = c.start('How do foxes stay warm?')
+        c.render(turn, 'A comparison:\n\n| Animal | Winter coat |\n| --- | --- |\n'
+                 '| **Arctic fox** | A thick coat that keeps the fox warm in the snow. |\n\n'
+                 '┌───────┬─────────┐\n│ Place │ Weather │\n├───────┼─────────┤\n'
+                 '│ North │ Cold    │\n│ Pole  │         │\n└───────┴─────────┘\n\nAfter the tables.')
+        self.wait(lambda: c.displayed is turn)
+        grids = [w for w in descendants(c.answer) if w.has_css_class('answer-table')]
+        self.assertEqual(len(grids), 2)
+        def cell_text(grid, r):
+            buf = grid.get_child_at(0, r).get_child().get_buffer()
+            return buf.get_text(*buf.get_bounds(), False)
+        grids.sort(key=lambda g: cell_text(g, 0))
+        self.assertEqual([cell_text(g, 1) for g in grids], ['Arctic fox', 'North Pole'])
+        buf = grids[0].get_child_at(0, 1).get_child().get_buffer()
+        self.assertTrue(buf.get_start_iter().has_tag(buf.get_tag_table().lookup('strong')))
+        self.wait(lambda: all(0 < g.get_width() <= c.answer.get_width() for g in grids))
+        self.assertIn('After the tables.', content(c))
+        self.assertNotIn('Arctic fox', content(c))  # no duplicate visible source text
+        width = grids[0].get_width()
+        self.window.set_default_size(self.window.get_width() + 130, self.window.get_height())
+        self.wait(lambda: width < grids[0].get_width() <= c.answer.get_width())
+        turn = c.start('Show a big table')
+        c.render(turn, '| Name | Number |\n| --- | --- |\n' + '| Fox | 42 |\n' * 256)
+        self.wait(lambda: c.displayed is turn)
+        self.assertTrue(all(g.get_parent() is None for g in grids))
+        self.assertFalse(any(w.has_css_class('answer-table') for w in descendants(c.answer)))
+        self.assertIn('Fox\t42', content(c))
+
     def open_window(self):
         self.app.activate()
         self.window = self.app.get_active_window()

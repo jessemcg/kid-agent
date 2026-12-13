@@ -9,6 +9,7 @@ from uuid import uuid4
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Vte
 
 from ..agent.bridge import Bridge
+from .answer_table_view import install_tables
 from .common import background, button, clear, conversation_layout, pill, pill_flow, scrolled, text, vbox
 from .game_prompt import GamePrompt, PromptBox
 from .markdown import append, parts, tag_buffer
@@ -512,16 +513,24 @@ class Conversation:
 
         def prepare():
             markdown, labels = prepare_answer(answer) if prepare_answer else (answer, choices)
-            spans = parts(markdown)
+            tables = []
+            spans = parts(markdown, tables=tables)
             if not any(line.strip() for line, _ in spans):
                 raise ValueError('No readable answer')
             # Avoid blank paragraphs below the last readable line.
-            while spans and not spans[-1][0].strip():
+            # Never trim a tab or empty cell belonging to the final table.
+            end = sum(len(line) for line, _ in spans)
+            floor = tables[-1][1] if tables else 0
+            while spans and end > floor:
+                line, tags = spans[-1]
+                keep = max(len(line.rstrip()), floor - (end - len(line)))
+                if keep:
+                    spans[-1] = (line[:keep], tags)
+                    break
+                end -= len(line)
                 spans.pop()
-            line, tags = spans[-1]
-            spans[-1] = (line.rstrip(), tags)
             speech = self.answer_action.text_from_spans(spans) if self.answer_action is not None else ''
-            return spans, labels, speech
+            return spans, labels, speech, tables
 
         def display(result, error):
             if turn is not self.active:
@@ -529,8 +538,9 @@ class Conversation:
             try:
                 if error:
                     raise error
-                spans, labels, speech = result
-                buf = self._answer_buffer(turn.question if self.answer_action is None else None, spans)
+                spans, labels, speech, tables = result
+                question = turn.question if self.answer_action is None else None
+                buf = self._answer_buffer(question, spans)
             except Exception:
                 self.fail(turn, 'render')
                 return
@@ -538,7 +548,8 @@ class Conversation:
             start_picture = picture_job(''.join(line for line, _ in spans)) if picture_job else None
             self._present(turn, buf, sources=rows, status=status, choices=labels, on_ready=on_ready,
                           note='' if rows else unchecked_note, start_picture=start_picture,
-                          action_text=speech, show_question=bool(turn.question), visual_model=visual_model)
+                          action_text=speech, show_question=bool(turn.question), visual_model=visual_model,
+                          tables=tables, prefix=len(question) + 2 if question else 0)
 
         background(prepare, display)
 
@@ -548,8 +559,9 @@ class Conversation:
             self._present(turn, self._answer_buffer(None, []), status=status, on_ready=on_ready, start_at=context)
 
     def _present(self, turn, buf, *, sources=(), status='', choices=(), on_ready=None, note='', start_picture=None,
-                 start_at=None, action_text='', show_question=False, visual_model=None):
+                 start_at=None, action_text='', show_question=False, visual_model=None, tables=(), prefix=0):
         self.answer.set_buffer(buf)
+        install_tables(self.answer, tables, prefix)
         self.answer.remove_css_class('dim-label')
         self.answer_area.set_visible(start_at is None)
         self.displayed, self.active = turn, None

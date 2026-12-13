@@ -2,15 +2,22 @@
 import re
 from markdown_it import MarkdownIt
 
-PARSER = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'typographer': False})
+from .answer_tables import box_table
+
+PARSER = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'typographer': False}).enable('table')
+PARSER.block.ruler.before('table', 'box_table', box_table, {'alt': ['paragraph']})
 CITATION = re.compile(r'[ \t]*\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\]')
 URL = re.compile(r'\b(?:https?://|www\.)[^\s<>]+', re.I)
 
 
-def parts(markdown):
+def parts(markdown, *, tables=None):
+    """Return readable spans and optionally collect table cell character ranges."""
     out, tags, lists = [], [], []
+    offset = 0
     def add(value, *extra):
+        nonlocal offset
         if value:
+            offset += len(value)
             out.append((value, tuple(dict.fromkeys([*tags, *extra]))))
     def apply(tok):
         t = tok.type
@@ -51,8 +58,40 @@ def parts(markdown):
                 tags.remove(tag)
         elif t == 'hr':
             add('―――\n\n')
-    for token in PARSER.parse(markdown):
-        apply(token)
+    def table(rows):
+        start = offset
+        ranges = []
+        for i, row in enumerate(rows):
+            if i:
+                add('\n')
+            cells = []
+            for j, inline in enumerate(row):
+                if j:
+                    add('\t')
+                a = offset
+                apply(inline)
+                cells.append((a, offset))
+            ranges.append(cells)
+        if tables is not None:
+            tables.append((start, offset, ranges))
+        add('\n\n')
+
+    tokens = iter(PARSER.parse(markdown))
+    for token in tokens:
+        if token.type == 'table_open':
+            rows = []
+            for child in tokens:
+                if child.type == 'table_close':
+                    break
+                if child.type == 'tr_open':
+                    rows.append([])
+                elif child.type == 'inline':
+                    rows[-1].append(child)
+            table(rows)
+        elif token.type == 'box_table':
+            table([[PARSER.parseInline(cell)[0] for cell in row] for row in token.meta['rows']])
+        else:
+            apply(token)
     return out
 
 

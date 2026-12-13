@@ -24,7 +24,7 @@ retries it automatically.
   alone. **Explore next** offers follow-up questions at the end of the answer,
   below any picture or interactive visual. **Start over**, beside the Answer and Terminal tabs, immediately
   clears the conversation and draft and gets new starter questions. Answers use
-  larger text, with an occasional heading emoji and citations tucked away. Tap **Read aloud** beside
+  larger text, with an occasional heading emoji and citations tucked away. Tables in Learn and Create answers have selectable cells that wrap to fit the window. Very large tables stay as plain text. Tap **Read aloud** beside
   a completed answer to hear it offline. Reading normally starts while the rest
   of the speech is still being prepared. On a slower computer, it may wait a
   little longer at the start or pause briefly to catch up. Tap the same button

@@ -205,6 +205,20 @@ class GameTests(unittest.TestCase):
 
 
 class LearnTests(unittest.TestCase):
+    def test_tables_keep_readable_cell_ranges_and_ignore_literal_examples(self):
+        source = ('A | B alone\n\n```text\n| No | Table |\n| --- | --- |\n```\n\n'
+                  '| Name | Note | Empty |\n| :--- | ---: | --- |\n'
+                  r'| **🦊** | [A\|B](https://wrong.test/) [1] | |')
+        layouts = []
+        spans = parts(source, tables=layouts)
+        text = ''.join(value for value, _ in spans)
+        (_, _, rows), = layouts
+        self.assertEqual([[text[a:b] for a, b in row] for row in rows],
+                         [['Name', 'Note', 'Empty'], ['🦊', 'A|B', '']])
+        self.assertIn('| No | Table |', text)
+        self.assertNotIn('wrong.test', text)
+        self.assertNotIn('[1]', text)
+
     def test_renderer_never_loads_links_or_numeric_cites(self):
         spans = parts('# Hi\n\n**Sun** and *moon* [1] [9]\n\n![remote](https://wrong.test/anything)\n\n[Some label](https://wrong.test/)\n\n`is code`\n\n> a quote\n\n1. house')
         result = ''.join(value for value, _ in spans)
