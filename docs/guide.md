@@ -120,6 +120,22 @@ retries it automatically.
   desktop Trash after confirmation. No permanent-delete fallback; deleting
   Snake does not make it reappear. Play uses the library selected in Settings.
 
+### Play with a gamepad
+
+Plug in one USB gamepad. For a Logitech F310, put the switch on the back on **X** before connecting. Open **Play → Blind Fear** as usual. You don’t have to import it again or save a new version.
+
+| Gamepad | Blind Fear | Also works like |
+|---|---|---|
+| Start | Start, advance or replay | Enter |
+| Left stick or D-pad | Steer, including diagonally | Arrow keys |
+| A or right trigger (RT) | Hold for the main action; release to stop | Space |
+
+Try the stick or D-pad in **Snake** too. Keyboard and mouse still work. The defaults won’t drive a mouse-only game or one that uses different keys. Choose **Modify** and describe the buttons you want.
+
+Open the gamepad icon at the top to check buttons, both sticks and trigger pressure. **✓ Gamepad ready** means the player can read it. For **– No gamepad found** or **! Can’t read gamepad**, check USB and the X switch, then reconnect. Input goes only to the checker while it’s open; the game clock can keep running. Choose **Done** or press Escape, then release the controls before playing. Escape during play goes back to your games.
+
+For a new game, ask Create for keyboard and controller controls together. For example, “Let me steer gently with the left stick and aim with the right stick.” Games with their own controls use one `<meta name="kidagent-gamepad" content="standard">` in `index.html` instead of automatic key presses. They can poll `navigator.getGamepads?.()?.[0]` every animation frame. The slot stays empty until you use the pad and clears on disconnect or focus loss. Axes are left X/Y then right X/Y (−1 to 1); buttons are A/B/X/Y, LB/RB, LT/RT, Back/Start, stick clicks, up/down/left/right and center. Button pressure goes from 0 to 1. This supports one similar Linux gamepad, not every older layout, rumble or multiplayer.
+
 ### Games you can import
 
 Use a small, self-contained HTML/CSS/JavaScript game at the root or in a checked-in

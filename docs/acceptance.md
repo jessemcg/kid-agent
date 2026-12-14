@@ -1,5 +1,15 @@
 # Kid Agent acceptance
 
+## Offline gamepad
+
+Use the paired disposable Python 3.13 environment, temporary HOME/XDG data and the existing desktop bus. Keep the player in front. Run `python -m unittest tests.test_gamepad tests.test_player`, `python -m tests.player_probe` and `python -m tests.gamepad_probe`. The controller probe substitutes a pipe-backed pad in test processes only; it uses the real window, GLib watch, network restriction, WebKit document script and evaluator. It runs keyboard and standard fixtures and bundled Snake without a download. To opt in to a public gameplay check, obtain `.website/game.zip` from `js13kGames/blind-fear` at `e402937e6e500a7b27db389cc7ea1362420540b7` separately and pass `--blind-fear /absolute/path/to/game.zip`. The probe checks the ZIP hash and supplies temporary import metadata. Watch for the ship to start, move, fire and stop firing; the process exit alone does not prove gameplay.
+
+### Home results — 2026-12-13
+
+- **Real device:** the player detected the USB F310 in XInput mode using xpad, read neutral state, four signed stick ranges, two 0–255 trigger ranges and the hat. The checker said **Gamepad ready** at 320×405 with Sans 16. Escape dismissed it and focus returned to play. **Pending hands-on:** press each button, move both sticks, squeeze both triggers and check the display. In Blind Fear try Start, diagonals and A/RT separately and together. Switch windows while held, unplug during play, reconnect, release to neutral and play again. No physical press, cable cycle or second model was verified.
+- **Simulated:** exact key edges including quick taps and overlapping sources, legacy key codes, no keys in standard mode, proportional axes and triggers, idle activation check, editable focus, checker, focus loss, reload, denied/missing pad, disconnect, neutral rearming, reconnect and teardown passed. Over 30,000 motion reports, at most one motion waited and player descriptor samples settled at 121 after starting at 115. Snake turned up. In the pinned public release we saw the ship start, change position and fire. No live library was used.
+- **Regression:** `kid-agent --check`, packaged wheel script inspection, all three skill checks, unit discovery (170 cases, 18 opt-in skips), five desktop builder tests, two Create conversation cases, `tests.gui_acceptance` and `tests.import_acceptance` (7 passed, 3 skipped) passed. Forcing the two opt-in import geometry tests on this tiled desktop failed on both the patched and baseline checkouts; an untiled import layout run remains outstanding. The separate compact checker used a fixed-size test window. `tests.player_probe` showed Canvas, WebGL2, audio and Wasm working, blocked external fetch and navigation, zero HTTP requests and a clean native Escape exit. The live document portal mount ID stayed 710.
+
 ## Learn — Make a visual
 
 Use a disposable checkout and its paired `project-env`, with temporary HOME/XDG app data. Use the bundled extension and viewer, without installing anything in a Pi profile. Use `KID_TEST_PI=1` for the real Pi loopback cases. No hosted model, parent settings changes or paid requests are needed.

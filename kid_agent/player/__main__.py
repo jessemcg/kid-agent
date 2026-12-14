@@ -35,6 +35,9 @@ def main():
         gi.require_version(module, version)
     from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Soup, WebKit
 
+    from .controller import Controller
+    from .gamepad import standard_mode
+    standard = standard_mode(files['index.html'])
     host = uuid4().hex
     origin = f'kidgame://{host}'
     csp = (f"default-src 'none'; script-src {origin} 'unsafe-inline' 'wasm-unsafe-eval'; "
@@ -64,7 +67,7 @@ def main():
         headers.append('Content-Type', content_type)
         headers.append('Content-Security-Policy', csp)
         headers.append('X-Content-Type-Options', 'nosniff')
-        headers.append('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), display-capture=(), clipboard-read=(), clipboard-write=()')
+        headers.append('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), display-capture=(), clipboard-read=(), clipboard-write=(), gamepad=()')
         response.set_http_headers(headers)
         request.finish_with_response(response)
 
@@ -82,6 +85,9 @@ def main():
         session.connect('download-started', lambda _, download: download.cancel())
         session.set_proxy_settings(WebKit.NetworkProxyMode.NO_PROXY, None)
         view = WebKit.WebView(web_context=context, network_session=session)
+        script = Path(__file__).with_name('gamepad.js').read_text().replace('STANDARD_MODE', 'true' if standard else 'false')
+        view.get_user_content_manager().add_script(WebKit.UserScript.new(
+            script, WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START, None, None))
         if IMPORT_CREDITS in files:
             view.get_user_content_manager().add_script(WebKit.UserScript.new(
                 IMPORT_STORAGE, WebKit.UserContentInjectedFrames.TOP_FRAME,
@@ -89,7 +95,7 @@ def main():
         settings = view.get_settings()
         for key in ('enable-developer-extras', 'enable-html5-database', 'enable-html5-local-storage',
                     'javascript-can-access-clipboard', 'javascript-can-open-windows-automatically',
-                    'enable-media-stream', 'enable-webrtc', 'enable-media-capabilities', 'enable-dns-prefetching',
+                    'enable-gamepad', 'enable-media-stream', 'enable-webrtc', 'enable-media-capabilities', 'enable-dns-prefetching',
                     'allow-file-access-from-file-urls', 'allow-universal-access-from-file-urls'):
             if settings.find_property(key):
                 settings.set_property(key, False)
@@ -122,23 +128,44 @@ def main():
         win = Adw.ApplicationWindow(application=app, title=f'Kid Agent · {title}')
         toolbar = Adw.ToolbarView()
         bar = Adw.HeaderBar()
-        bar.set_title_widget(Adw.WindowTitle(title=title, subtitle='Offline game · Esc to go back'))
-        back = Gtk.Button(label='Back to games', tooltip_text='Escape')
+        heading = Adw.WindowTitle(title=title, subtitle='Offline game · Esc to go back')
+        bar.set_title_widget(heading)
+        back = Gtk.Button(tooltip_text='Back to games (Escape)')
+        back.update_property([Gtk.AccessibleProperty.LABEL], ['Back to games'])
+        back_label = Gtk.Label(label='Back to games')
+        back_icon = Gtk.Image.new_from_icon_name('go-previous-symbolic')
+        back_icon.set_visible(False)
+        back_content = Gtk.Box()
+        back_content.append(back_icon)
+        back_content.append(back_label)
+        back.set_child(back_content)
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 500sp'))
+        narrow.add_setter(back_label, 'visible', False)
+        narrow.add_setter(back_icon, 'visible', True)
+        narrow.add_setter(heading, 'visible', False)
+        win.set_size_request(320, 405)
+        win.add_breakpoint(narrow)
         back.connect('clicked', lambda *_: win.close())
         bar.pack_start(back)
+        controller = Controller(win, view, bar, standard)
+        app.connect('shutdown', controller.close)
         toolbar.add_top_bar(bar)
         toolbar.set_content(pixel_stage(view) if pixel_art(files) else view)
         win.set_content(toolbar)
 
         def error(*_):
+            controller.close()
             app.failed_game = True
             notice = Adw.StatusPage(title='This game could not run', description='Go back and try again. The player supports offline HTML games with local assets.')
             toolbar.set_content(notice)
             back.grab_focus()
 
         def loaded(_, ev):
+            if ev == WebKit.LoadEvent.STARTED:
+                controller.load(False)
             if ev == WebKit.LoadEvent.FINISHED and not getattr(app, 'failed_game', False):
                 app.loaded_game = True
+                controller.load(True)
 
         view.connect('web-process-terminated', error)
         view.connect('load-failed', lambda *_: (error(), True)[1])
@@ -146,7 +173,10 @@ def main():
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         def key(_, code, _hardware, modifiers):
             if code == Gdk.KEY_Escape:
-                win.close()
+                if controller.popover.get_visible():
+                    controller.popover.popdown()
+                else:
+                    win.close()
                 return True
             if modifiers & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
                 if Gdk.keyval_to_lower(code) in (Gdk.KEY_c, Gdk.KEY_x, Gdk.KEY_v, Gdk.KEY_Insert):
