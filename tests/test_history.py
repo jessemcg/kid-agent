@@ -94,6 +94,54 @@ class GitHistory(unittest.TestCase):
         self.assertEqual(self.git('show', '-s', '--format=%an <%ae>', 'v1'), b'Kid Agent <kid-agent@localhost>\n')
         self.assertEqual(self.git('fsck', '--strict'), b'')
 
+    def test_two_preview_changes_make_only_one_version(self):
+        saved = self.keep(self.draft, FIRST)
+        approval = self.approval(saved, catalog.DirectChange('Make it blue'))
+        candidate = Candidate(SECOND, {'title': 'Jump'})
+        for instruction, proposal in [('Try a red frog', {'controls': 'Press W'}),
+                                      ('Restore the title', {'title': saved.title})]:
+            request = catalog.PreviewChange.follow(approval, candidate, instruction)
+            approval = self.approval(saved, request)
+            self.assertEqual(self.catalog.base(approval), FIRST)
+            worker = FileBroker(THIRD, card=request.preview_card)
+            worker.call('submit_preview', proposal)
+            candidate = request.result(worker.candidate, approval.base_card)
+            self.assertEqual(self.git('tag', '--list'), b'v1\n')
+        final = self.catalog.keep(approval, candidate.files, message=NOTE, proposed=candidate.card_changes)
+        self.assertEqual(snapshot(saved.files), FIRST)
+        self.assertEqual(snapshot(final.files), THIRD)
+        self.assertEqual((final.title, final.controls), (saved.title, 'Press W'))
+        self.assertEqual(self.git('tag', '--list'), b'v1\nv2\n')
+        self.assertEqual(self.versions(final).entries[0].message, NOTE)
+        self.assertIn(approval.digest, self.manifest.read_text())
+        self.assertNotIn('Restore the title', self.manifest.read_text())
+
+    def test_followup_of_saved_import_keeps_original_credits(self):
+        from tests.test_import import build, Fixture, CARD, REPORT
+        from kid_agent.games.files import IMPORT_CREDITS
+        from uuid import uuid4
+
+        job = build(Fixture())
+        job.call('open_playtest', {})
+        job.call('submit_preview', CARD | REPORT)
+        saved = self.catalog.save_import(uuid4().hex, self.catalog.import_destination(), job.preview,
+                                         model='test/builder', thinking='medium').game
+        first = snapshot(saved.files)
+        prior = self.approval(saved, catalog.DirectChange('Double the score'))
+        worker = FileBroker(first, card=prior.card)
+        worker.call('replace_text', dict(path='garden.js', old_text='score++', new_text='score += 2'))
+        worker.call('submit_preview', {})
+        request = catalog.PreviewChange.follow(prior, worker.candidate, 'Also change the goal')
+        approval = self.approval(saved, request)
+        updated = FileBroker(worker.candidate.files, card=request.preview_card)
+        updated.call('submit_preview', {'goal': 'Reach thirty points'})
+        candidate = request.result(updated.candidate, approval.base_card)
+        final = self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes, message='Doubled the score')
+        self.assertEqual(snapshot(final.files)[IMPORT_CREDITS], first[IMPORT_CREDITS])
+        self.assertIn(b'score += 2', snapshot(final.files)['garden.js'])
+        self.assertEqual(snapshot(saved.files), first)
+        self.assertEqual([v.number for v in self.versions(final).entries], [2, 1])
+
     def test_first_save_rejects_cover_only_and_stale_base(self):
         approval = self.approval(self.draft)
         blank = Candidate(catalog.BLANK | {'assets/cover.png': FIRST['assets/cover.png']}, {})

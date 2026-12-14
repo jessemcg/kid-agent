@@ -1,6 +1,7 @@
 """Project owners, immutable publication, and explicit revision selection."""
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
+from types import MappingProxyType
 import fcntl
 from hashlib import sha256
 import os
@@ -12,7 +13,7 @@ import tempfile
 import unicodedata
 from uuid import uuid4
 
-from ..agent.limits import check_submit, utf16_units
+from ..agent.limits import SUBMIT_LIMIT, check_submit, utf16_units
 from ..paths import (
     MANIFEST_LIMIT, RESOURCES, atomic, atomic_new, data, encode, existing_private_dir, games_folder,
     manifest, private_dir, rename_new as _rename_new, rename_path_new, same_entry, sync_dir,
@@ -182,12 +183,66 @@ class DirectChange:
 
 
 @dataclass(frozen=True)
+class PreviewChange:
+    """One link, not a chain of retained workspaces or conversations."""
+    original: Plan | DirectChange
+    predecessor: str
+    preview_digest: str
+    preview_card: tuple[tuple[str, str], ...]
+    previous: str
+    instruction: str
+
+    @classmethod
+    def follow(cls, approval, candidate, instruction):
+        request = approval.request
+        original = request.original if isinstance(request, cls) else request
+        previous = request.instruction if isinstance(request, cls) else ''
+        card = (dict(approval.base_card) | candidate.card_changes if approval.card else
+                {key: getattr(request, key) for key in CARD_LIMITS})
+        return cls(original, approval.digest, fingerprint(candidate.files), tuple(card.items()), previous, instruction)
+
+    def __post_init__(self):
+        object.__setattr__(self, 'instruction', DirectChange(self.instruction).instruction)
+
+    def worker_text(self):
+        original = (self.original.summary_text() if isinstance(self.original, Plan) else self.original.instruction)
+        card = '\n'.join(f'{key}: {value}' for key, value in self.preview_card)
+        intro = ('Inspect the staged preview, not the saved game. Preserve unrelated changes. '
+                 'For a reported failure, try a different approach and test the reported steps when possible.\n'
+                 f'Current Play card:\n{card}\nOriginal request or plan: ')
+        middle = '\nPrevious feedback: '
+        latest = f'\nLatest feedback (act on this):\n{self.instruction}'
+        room = SUBMIT_LIMIT - utf16_units(intro + middle + latest)
+        previous = self.previous or '(none)'
+        marker = '… [excerpt]'
+
+        def excerpt(value, budget):
+            if utf16_units(value) <= budget:
+                return value
+            if budget <= utf16_units(marker):
+                raise ValueError('Please shorten your change so it fits with the preview details.')
+            raw = value.encode('utf-16-le')[:2 * (budget - utf16_units(marker))]
+            return raw.decode('utf-16-le', errors='ignore') + marker
+
+        first = excerpt(original, max(room // 2, room - utf16_units(previous)))
+        return intro + first + middle + excerpt(previous, room - utf16_units(first)) + latest
+
+    def result(self, candidate, base_card):
+        current = dict(self.preview_card)
+        final = current | candidate.card_changes
+        if final == current and fingerprint(candidate.files) == self.preview_digest:
+            raise NothingChanged('The builder returned the same preview.')
+        changes = card_changes(final, dict(base_card))
+        return replace(candidate, card_changes=MappingProxyType(changes))
+
+
+@dataclass(frozen=True)
 class Approval:
     project: str
     revision: str
     base_digest: str
     model: str
-    request: Plan | DirectChange
+    request: Plan | DirectChange | PreviewChange
     digest: str
     card: tuple[tuple[str, str], ...] = ()
     base_card: tuple[tuple[str, str], ...] = ()
@@ -206,11 +261,13 @@ class Approval:
         if game.library:
             fields.append(game.library)
         card = ()
-        if isinstance(request, DirectChange):
+        if isinstance(request, (DirectChange, PreviewChange)):
             if not game.kept:
                 raise ValueError('Save the game before making a direct change.')
             card = base_card
             fields.append('direct-change')
+            if isinstance(request, PreviewChange):
+                fields.extend(['preview-change', asdict(request)])
         return cls(game.id, game.revision, base, model, request, sha256(encode(fields)).hexdigest(), card, base_card)
 
 

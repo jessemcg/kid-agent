@@ -1803,6 +1803,158 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertEqual(manifest.read_bytes(), before)
         self.assertEqual(snapshot(snake.files), original)
 
+    def feedback(self):
+        create = self.window.create
+        self.actionable(create.ask_button).emit('clicked')
+        dialog = create.feedback_dialog
+        entry = next(x for x in descendants(dialog) if isinstance(x, GamePrompt))
+        self.wait(lambda: entry.has_focus() and entry.get_width() > 0)
+        def button(label):
+            return next(x for x in descendants(dialog) if isinstance(x, Gtk.Button) and x.get_label() == label)
+        return entry, button('Send'), button('Cancel')
+
+    def test_builder_only_feedback_rounds(self):
+        from tests.gui_acceptance import BLUE, BLUE_HTML, text_content
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        prompts = []
+
+        def reply(body, _):
+            user, = [text_content(m['content']) for m in body['messages'] if m['role'] == 'user']
+            if body['messages'][-1]['role'] == 'tool':
+                return f'Attempt {len(prompts)}', []
+            prompts.append(user)
+            if user == BLUE:
+                return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML}),
+                            ('submit_preview', {'title': 'Blue garden'})]
+            if len(prompts) == 2:
+                return '', [('write_file', {'path': 'first.js', 'text': '// first'}),
+                            ('submit_preview', {'controls': 'Press W'})]
+            return '', [('replace_text', {'path': 'first.js', 'old_text': 'first', 'new_text': 'second'}),
+                        ('submit_preview', {'title': snake.title})]
+
+        source, requests = self.scope.enter_context(provider(reply))
+        self.scope.enter_context(patch.dict(os.environ, PI_CODING_AGENT_DIR=str(source)))
+        w.set_preferences(Preferences(builder=MODEL))
+        create.select(snake)
+        self.wait(c.direct_button.get_mapped)
+        c.entry.set_text(BLUE)
+        c.direct_button.emit('clicked')
+        self.wait(lambda: create.candidate and not c.busy)
+        self.assertFalse(c.composer.get_visible() or create.prompt.get_visible())
+        create.note_entry.set_text('X' * 73)
+        entry, send, cancel = self.feedback()
+        self.assertFalse(send.get_sensitive())
+        entry.set_text('🐸' * 6000)
+        send.emit('clicked')
+        self.assertEqual(entry.get_text(), '🐸' * 6000)
+        self.assertTrue(any(isinstance(x, Gtk.Label) and 'shorten' in x.get_label() for x in descendants(create.feedback_dialog)))
+        cancel.emit('clicked')
+        self.wait(lambda: create.feedback_dialog is None and create.ask_button.has_focus())
+        send.emit('clicked')
+        self.assertEqual(prompts, [BLUE])
+        for number, change in enumerate(('Use W', 'Keep W after restart'), 2):
+            old = create.ask_button
+            entry, send, _ = self.feedback()
+            entry.set_text(change)
+            send.emit('clicked')
+            send.emit('clicked')
+            self.assertTrue(create.building and not old.is_sensitive())
+            self.wait(lambda: not c.busy and not create.feedback_dialog)
+            self.assertEqual(content(c), f'Attempt {number}', c.status.get_label())
+            self.assertEqual(len(requests), 2 * number)
+            self.assertTrue(prompts[-1].endswith(change))
+            self.assertIn('Blue garden', prompts[-1])
+            self.assertNotIn('X' * 73, repr(requests))
+            self.assertEqual(create.note_text, 'X' * 73)
+            self.assertFalse(create.tried or create.save_button.get_sensitive())
+            old.emit('clicked')
+            self.assertIsNone(create.feedback_dialog)
+            if number == 2:
+                with patch.object(w, 'launch_player', side_effect=lambda files, title, focus, done: (done(0), True)[1]):
+                    create.try_button.emit('clicked')
+                self.assertTrue(create.tried)
+        self.assertIn('Previous feedback: Use W', prompts[-1])
+        self.assertEqual(create.candidate.files['first.js'], b'// second')
+        self.assertEqual(create.candidate.files['index.html'], BLUE_HTML.encode())
+        self.assertEqual(create.candidate.card_changes, {'controls': 'Press W'})
+        create.note_entry.set_text('Kept the blue apples')
+        self.assertFalse(create.save_button.get_sensitive())
+        create.revise()
+        dialog = w.get_visible_dialog()
+        next(b for b in descendants(dialog) if isinstance(b, Gtk.Button) and b.get_label() == 'Discard changes').emit('clicked')
+        self.wait(lambda: c.composer.get_mapped() and not create.candidate)
+        self.assertEqual(c.entry.get_text(), BLUE)
+
+    def test_feedback_stop_invalid_unchanged_render_and_stale(self):
+        from kid_agent.games.catalog import Approval, DirectChange
+        from kid_agent.games.files import FileBroker
+        w, create = self.window, self.window.create
+        c = create.conversation
+        snake, = w.catalog.projects(kept_only=True)[0]
+        create.select(snake)
+        self.wait(c.direct_button.get_mapped)
+        approval = create.approval = Approval.bind(snake, create.base_files, MODEL, DirectChange('Blue'))
+        broker = FileBroker(create.base_files, card=approval.card)
+        broker.call('submit_preview', {'title': 'Blue'})
+        preview = create.candidate = broker.candidate
+        c.locked = create.tried = True
+        create.preview_controls()
+        create.note_entry.set_text('My local note')
+        answer = c.answer.get_buffer()
+        entry, send, _ = self.feedback()
+        entry.set_text('Make it green')
+        send.emit('clicked')
+        self.wait(lambda: not create.feedback_dialog)
+        self.assertIn('Game builder', c.status.get_label())
+        w.set_preferences(Preferences(builder=MODEL))
+        for kind in ('stop', 'unknown', 'rejected', 'invalid', 'unchanged', 'empty', 'render', 'stale'):
+            with self.subTest(kind=kind), patch.object(c, 'launch') as launch, TemporaryDirectory() as tmp:
+                entry, send, _ = self.feedback()
+                self.assertEqual(entry.get_text(), 'Make it green')
+                if kind == 'stale':
+                    (snake.files / 'index.html').write_text('<main>external</main>')
+                send.emit('clicked')
+                self.wait(lambda: not create.feedback_dialog and not create.staging)
+                if kind == 'stale':
+                    launch.assert_not_called()
+                    self.assertTrue(create.reload_required)
+                    self.assertFalse(create.save_button.get_sensitive() or create.ask_button.get_sensitive())
+                    self.assertFalse(w.game_busy(snake.id))
+                    self.assertEqual(create.plan_area.get_first_child().get_label(), 'Reload game files')
+                    break
+                launch.assert_called_once()
+                turn, _, _, _, _, tool, done = launch.call_args.args
+                launch.call_args.kwargs['workspace'].start(Path(tmp) / 'builder')
+                if kind == 'stop':
+                    c.stop()
+                    done(turn, 'Late')
+                elif kind in ('unknown', 'rejected'):
+                    c.fail(turn, kind)
+                elif kind == 'invalid':
+                    with self.assertRaises(ValueError):
+                        tool('submit_preview', {'title': ''})
+                    done(turn, 'Oops')
+                elif kind == 'unchanged':
+                    tool('submit_preview', {})
+                    done(turn, 'Same')
+                elif kind == 'empty':
+                    tool('submit_preview', {'title': 'Green'})
+                    done(turn, '')
+                    self.wait(lambda: not c.busy)
+                else:
+                    tool('submit_preview', {'title': 'Green'})
+                    with patch.object(ui, 'parts', side_effect=ValueError):
+                        done(turn, 'New')
+                        self.wait(lambda: not c.busy)
+                self.assertIs(create.candidate, preview)
+                self.assertIs(create.approval, approval)
+                self.assertIs(c.answer.get_buffer(), answer)
+                self.assertEqual(create.note_text, 'My local note')
+                self.assertTrue(create.save_button.is_sensitive())
+                self.assertFalse(w.game_busy(snake.id))
+
     def test_direct_try_failure_and_stale_save_require_fresh_build(self):
         from kid_agent.games.catalog import Approval, DirectChange
         from kid_agent.games.files import FileBroker, snapshot
@@ -1846,6 +1998,11 @@ class ConversationAcceptance(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('KID_GTK_GEOMETRY') == '1', 'requires an untiled 320 × 405 window')
     def test_time_machine_geometry_keyboard_and_theme(self):
+        for size in ((320, 405), (875, 690)):
+            with self.subTest(size=size):
+                self.review_geometry(size)
+
+    def review_geometry(self, size):
         from kid_agent.games.catalog import Approval, DirectChange
         from kid_agent.games.files import FileBroker, snapshot
         from tests.gui_acceptance import BLUE, BLUE_HTML
@@ -1861,20 +2018,20 @@ class ConversationAcceptance(unittest.TestCase):
 
         def configure(w, app):
             original(w, app)
-            w.set_default_size(320, 405)
+            w.set_default_size(*size)
 
         with patch.object(Window, '__init__', configure):
             self.open_window()
         w, create = self.window, self.window.create
-        self.client_size(320, 405)
+        self.client_size(*size)
         snake, = w.catalog.projects(kept_only=True)[0]
         approval = Approval.bind(snake, snapshot(snake.files), MODEL, DirectChange(BLUE))
         files = {**snapshot(snake.files), 'index.html': BLUE_HTML.encode()}
         long_note = 'I made the bright blue apples easier to see in the dark garden. Yay!'
-        saved = w.catalog.keep(approval, files, message=long_note)
+        saved = snake if snapshot(snake.files) == files else w.catalog.keep(approval, files, message=long_note)
         create.select(saved)
         self.wait(lambda: create.game == saved and create.history_button.get_width() > 0)
-        self.assertEqual((w.get_width(), w.get_height()), (320, 405))
+        self.assertEqual((w.get_width(), w.get_height()), size)
         for theme in (Adw.ColorScheme.FORCE_LIGHT, Adw.ColorScheme.FORCE_DARK):
             style.set_color_scheme(theme)
             self.assertTrue(create.history_button.grab_focus())
@@ -1920,15 +2077,44 @@ class ConversationAcceptance(unittest.TestCase):
         self.assertTrue(create.note_entry.has_focus() or w.get_focus().is_ancestor(create.note_entry))
         create.tried = True
         create.update_preview_buttons()
-        for action in (create.save_button, discard):
+        for action in (create.save_button, create.ask_button, discard):
             self.assertTrue(action.has_css_class('question-pill'))
             bounds = action.compute_bounds(create.plan_area)[1]
             self.assertLessEqual(bounds.get_x() + bounds.get_width(), create.plan_area.get_width())
         self.assertTrue(create.plan_area.child_focus(Gtk.DirectionType.TAB_FORWARD))
         self.assertIs(w.get_focus(), create.save_button)
         self.assertTrue(create.plan_area.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertIs(w.get_focus(), create.ask_button)
+        self.assertTrue(create.plan_area.child_focus(Gtk.DirectionType.TAB_FORWARD))
         self.assertIs(w.get_focus(), discard)
-        self.assertEqual((w.get_width(), w.get_height()), (320, 405))
+        self.assertEqual((w.get_width(), w.get_height()), size)
+        if size[0] == 320:
+            self.assertGreater(discard.compute_bounds(w)[1].get_y(), create.save_button.compute_bounds(w)[1].get_y())
+        entry, send, cancel = self.feedback()
+        entry.set_text('Please change the controls.\n' * 100)
+        adjust = entry.scroller.get_vadjustment()
+        self.wait(lambda: adjust.get_upper() > adjust.get_page_size() > 0)
+        self.assertLessEqual(entry.get_width(), size[0])
+        self.assertTrue(send.is_sensitive() and cancel.get_mapped())
+        cancel.emit('clicked')
+        self.wait(lambda: create.feedback_dialog is None and create.ask_button.has_focus())
+        if os.environ.get('KID_GTK_KEYS') == '1':
+            press = native_keys(self)
+            with patch.object(create, '_build') as build:
+                entry, _, _ = self.feedback()
+                press('a')
+                press('Return')
+                press('b')
+                self.wait(lambda: entry.get_text() == 'a\nb')
+                press('Escape')
+                self.wait(lambda: create.feedback_dialog is None and create.ask_button.has_focus())
+                build.assert_not_called()
+                entry, _, _ = self.feedback()
+                entry.set_text('Keep the blue apples')
+                press('Control_L', 'Return')
+                self.wait(lambda: create.feedback_dialog is None)
+                build.assert_called_once()
+                self.assertIs(build.call_args.kwargs['preview'], create.candidate)
 
     def test_time_machine_guided_review_copy_retry_cancel_and_restore(self):
         from kid_agent.games.catalog import GameCatalog
@@ -1952,8 +2138,13 @@ class ConversationAcceptance(unittest.TestCase):
             if 'offer_plan' in names:
                 return '', [('offer_plan', plan)]
             submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
+            prompt = text_content(body['messages'][-1]['content'])
+            if prompt.endswith('Add a garden title'):
+                self.assertIn('Use a blue fill', prompt)
+                self.assertNotIn(edited, prompt)
+                return '', [('submit_preview', {'title': 'Garden'})]
             self.assertEqual(set(submit['properties']), {'commit_note'})
-            self.assertIn('Use a blue fill', text_content(body['messages'][-1]['content']))
+            self.assertIn('Use a blue fill', prompt)
             return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML}),
                         ('submit_preview', {'commit_note': 'Made the apples blue'})]
 
@@ -1988,6 +2179,13 @@ class ConversationAcceptance(unittest.TestCase):
         response('cancel')
         self.assertEqual(create.note_entry.get_text(), edited)
         preview = create.candidate
+        entry, send, _ = self.feedback()
+        entry.set_text('Add a garden title')
+        send.emit('clicked')
+        self.wait(lambda: not c.busy and not create.feedback_dialog)
+        self.assertIsNot(create.candidate, preview)
+        self.assertEqual(create.candidate.card_changes, {'title': 'Garden'})
+        self.assertEqual(create.note_text, edited)
         create.revise()
         response('yes')
         self.assertIsNone(create.candidate)
@@ -2033,7 +2231,7 @@ class ConversationAcceptance(unittest.TestCase):
             self.assertEqual(snapshot(playable.files)['index.html'], BLUE_HTML.encode())
         self.assertEqual(len(w.catalog.versions(blue.id, blue.revision).entries), 2)
         self.assertEqual(w.catalog.versions(blue.id, blue.revision).entries[0].message, edited)
-        self.assertEqual(len(requests), 6)
+        self.assertEqual(len(requests), 8)
         self.assertNotIn(edited, repr(requests))
 
         w.quit()
@@ -2077,7 +2275,7 @@ class ConversationAcceptance(unittest.TestCase):
         time_machine = w.catalog.versions(blue.id, create.game.revision)
         self.assertEqual([entry.message for entry in time_machine.entries],
                          ['Brought back version 1', edited, 'First playable version'])
-        self.assertEqual(len(requests), 6)
+        self.assertEqual(len(requests), 8)
 
     def test_create_cancel_during_materialization_cannot_dispatch_a_worker(self):
         from kid_agent.games.catalog import GameCatalog, Plan

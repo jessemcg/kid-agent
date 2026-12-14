@@ -24,6 +24,25 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(ws.candidate.files['code/main.js'], b'// test')
             self.assertEqual(base['index.html'], b'<main>original</main>')
 
+    def test_revision_reopens_only_frozen_files_and_protects_credits(self):
+        files = {'index.html': b'<main>v1</main>', 'import-credits.json': b'{}', 'art.png': b'art'}
+        with tempfile.TemporaryDirectory() as temp:
+            first = GameWorkspace(files)
+            old = first.start(Path(temp) / 'old')
+            first.call('write_file', {'path': 'index.html', 'text': '<main>blue</main>'})
+            first.call('submit_preview', {})
+            (old / 'index.html').write_text('late edit')
+            second = GameWorkspace(first.candidate.files)
+            root = second.start(Path(temp) / 'new')
+            self.assertEqual(second.inspect()['index.html'], b'<main>blue</main>')
+            with self.assertRaises(ValueError):
+                second.call('delete_file', {'path': 'import-credits.json'})
+            second.call('replace_text', {'path': 'index.html', 'old_text': 'blue', 'new_text': 'blue frog'})
+            second.call('submit_preview', {})
+            self.assertEqual(second.candidate.files, files | {'index.html': b'<main>blue frog</main>'})
+            self.assertEqual(first.candidate.files['index.html'], b'<main>blue</main>')
+            self.assertNotEqual(root, old)
+
     def test_planner_allowance_is_per_turn_and_reconnect_gets_a_fresh_copy(self):
         base = {'index.html': b'<main>original</main>'}
         args = {'path': 'index.html'}

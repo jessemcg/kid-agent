@@ -232,6 +232,25 @@ for this change.
   WebGL2, Web Audio and Wasm on Home and recorded no HTTP requests. The live
   document portal mount remained unchanged.
 
+## Regression procedure: revise a saved-game preview
+
+In the paired disposable environment below, run `tests.conversation_acceptance.ConversationAcceptance`
+with `test_builder_only_feedback_rounds`, `test_feedback_stop_invalid_unchanged_render_and_stale`,
+`test_time_machine_guided_review_copy_retry_cancel_and_restore` and (untiled,
+`KID_GTK_GEOMETRY=1`) `test_time_machine_geometry_keyboard_and_theme`. Check
+Commit → Ask for changes → Discard keyboard order, dialog focus, wrapping and
+scrolling at 320×405 and 875×690 with Sans 16. Cancel/Escape must return focus
+without dispatch. Send twice in one dialog must start only one worker, no plan.
+Stop, bad output and identical previews retain the tried attempt and draft;
+a stale disk base offers Reload instead.
+
+Run `python -m tests.gui_acceptance` with the real isolated player. After the W
+edit, try Garden and then Snake after the second feedback round restores the
+name. Verify W and the blue apple survive, each replacement needs a new Try,
+and only the final edit enters history. Also check ordinary Modify after import,
+protected credits, and automatic first saves. Scripted loopback replies test the
+workflow, not model quality.
+
 ## Regression procedure: planner choices and direct saved-game edits
 
 Use a disposable checkout and its paired `project-env` environment. Keep

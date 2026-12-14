@@ -11,7 +11,7 @@ from unittest.mock import patch
 from kid_agent.agent.bridge import Bridge
 from kid_agent.agent.limits import check_submit, utf16_units
 from kid_agent.agent.policy import ROLES, worker_tools
-from kid_agent.games.catalog import Approval, DirectChange, GameCatalog
+from kid_agent.games.catalog import Approval, DirectChange, GameCatalog, NothingChanged, PreviewChange, StaleBase
 from kid_agent.games.history import card_fields
 from kid_agent.games.files import COUNT, TOTAL, FileBroker, snapshot
 from kid_agent.games.ideas import from_manifest, screen, split_reply
@@ -169,6 +169,53 @@ class IdeasAndApprovals(unittest.TestCase):
         self.manifest = self.snake.files.parents[1] / 'project.json'
         self.before = self.manifest.read_bytes()
         self.files = snapshot(self.snake.files)
+
+    def test_preview_receipt_binds_attempt_but_checks_original_disk_base(self):
+        def bind(request, model='test/builder'):
+            return Approval.bind(self.snake, self.files, model, request)
+
+        original = bind(replace(PLAN, build_brief='Private handoff'))
+        worker = FileBroker(self.files)
+        worker.call('submit_preview', {'commit_note': 'Changed the colors'})
+        request = PreviewChange.follow(original, worker.candidate, 'Keep the colors')
+        self.assertEqual(dict(request.preview_card)['controls'], PLAN.controls)
+        self.assertNotIn('Private handoff', request.worker_text())
+        self.assertNotIn('Changed the colors', request.worker_text())
+        approval = bind(request)
+        self.assertEqual(self.catalog.base(approval), self.files)
+        self.assertNotEqual(approval.digest, bind(request, 'test/other').digest)
+        for key in ('predecessor', 'preview_digest', 'previous', 'instruction'):
+            self.assertNotEqual(approval.digest, bind(replace(request, **{key: 'different'})).digest)
+        with self.assertRaises(NothingChanged):
+            request.result(worker.candidate, approval.base_card)
+        second = FileBroker(self.files, card=request.preview_card)
+        second.call('submit_preview', {'controls': self.snake.controls, 'title': 'Red frog'})
+        candidate = request.result(second.candidate, approval.base_card)
+        self.assertEqual(candidate.card_changes, {'title': 'Red frog', 'goal': PLAN.goal})
+        next_request = PreviewChange.follow(approval, candidate, 'Move slower')
+        self.assertEqual(next_request.previous, 'Keep the colors')
+        self.assertIs(next_request.original, original.request)
+        self.assertEqual(dict(next_request.preview_card)['controls'], self.snake.controls)
+        (self.snake.files / 'index.html').write_bytes(b'<main>External edit</main>')
+        with self.assertRaises(StaleBase):
+            self.catalog.base(bind(next_request))
+        with self.assertRaises(StaleBase):
+            self.catalog.keep(approval, candidate.files, proposed=candidate.card_changes)
+
+    def test_feedback_excerpts_only_old_context(self):
+        original = DirectChange('🌟' * 6000)
+        approval = Approval.bind(self.snake, self.files, 'test/builder', original)
+        broker = FileBroker(self.files, card=approval.card)
+        broker.call('submit_preview', {})
+        latest = '🐸' * 5000 + '\nKeep this ending'
+        request = replace(PreviewChange.follow(approval, broker.candidate, latest), previous='A' * 6000)
+        self.assertLessEqual(utf16_units(request.worker_text()), 12000)
+        self.assertEqual(request.worker_text().count('[excerpt]'), 2)
+        self.assertTrue(request.worker_text().endswith(latest))
+        with self.assertRaisesRegex(ValueError, 'shorten'):
+            replace(request, instruction='🐸' * 6000).worker_text()
+        with self.assertRaises(ValueError):
+            replace(request, instruction='bad\ttext')
 
     def test_preview_card_and_plan_reject_invalid_lines_before_freezing(self):
         card = {key: getattr(self.snake, key) for key in ('title', 'goal', 'controls')}

@@ -7,7 +7,7 @@ from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
 from ..agent.limits import check_submit
 from ..agent.policy import IMPORT_VARIANT, saved_planner_tools, worker_tools
-from ..games.catalog import Approval, BLANK, DirectChange, FirstSave, NothingChanged, Plan, StaleBase
+from ..games.catalog import Approval, BLANK, DirectChange, FirstSave, NothingChanged, Plan, PreviewChange, StaleBase
 from ..games.files import fingerprint, snapshot, suggested_note
 from ..games.workspace import GameWorkspace
 from ..games.github import LINK_LIKE, parse_link
@@ -45,8 +45,8 @@ class Create:
         self.idea_key = self.first_idea = None
         self.tried = self.building = self.staging = self.opening = self.publishing = self.reload_required = False
         self.build_project = self.build_playtest = self.plan_prototype = None
-        self.note_preview = self.note_entry = self.note_hint = None
-        self.note_text = ''
+        self.feedback_dialog = None
+        self.clear_note()
         self.history_request = self.restore_confirmation = None
         self.generation = 0
 
@@ -121,6 +121,8 @@ class Create:
         fresh = not (self.game or self.planner_prefs or self.import_job or self.first_save)
         question = ('What would you like to change?' if self.game else IMPORT_LABEL if fresh else 'What’s your game idea?')
         self.prompt.set_label(question)
+        self.prompt.set_visible(self.candidate is None)
+        self.conversation.composer.set_visible(self.candidate is None)
         self.conversation.entry.update_property([Gtk.AccessibleProperty.LABEL], [question])
         self.conversation.set_saved_edit(saved=saved, guided=self.planner_prefs is not None, fresh=fresh)
         game = self.game
@@ -301,6 +303,9 @@ class Create:
     def reset_work(self, *, focus=True):
         self.generation += 1
         self.close_history()
+        if self.feedback_dialog:
+            self.feedback_dialog.force_close()
+            self.feedback_dialog = None
         self.clear_note()
         self.conversation.reset(focus=focus)
         self.plan = self.approval = self.candidate = self.planner_prefs = self.first_save = None
@@ -588,9 +593,96 @@ class Create:
             return
         self._build(change)
 
-    def _build(self, request):
+    def ask_changes(self, control):
+        current = self.preview_guard()
+        if (not current() or self.feedback_dialog or self.window.get_visible_dialog() or self.staging
+                or control is not self.ask_button or not control.get_mapped() or not control.is_sensitive()):
+            return
+        candidate, approval = self.candidate, self.approval
+        dialog = self.feedback_dialog = Adw.Dialog(title='Ask for changes', content_width=490, content_height=320)
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
+        toolbar.add_top_bar(header)
+        body = vbox(8)
+        body.set_margin_top(10)
+        body.set_margin_bottom(12)
+        body.set_margin_start(14)
+        body.set_margin_end(14)
+        question = 'What didn’t work, or what should change?'
+        body.append(text(question, 'heading'))
+        entry = GamePrompt(question, 'Send', lambda: submit())
+        entry.set_text(self.feedback_text)
+        error = text('', 'error')
+        body.append(error)
+        body.append(entry.scroller)
+        body.append(text('This changes the preview, not your saved game.', 'dim-label'))
+        scroll = scrolled(body)
+        toolbar.set_content(scroll)
+        dialog.set_child(toolbar)
+        dialog.set_focus(entry)
+        sent = False
+
+        def submit():
+            nonlocal sent
+            if (sent or dialog is not self.feedback_dialog or dialog is not self.window.get_visible_dialog()
+                    or not current() or not send.is_sensitive() or not send.get_mapped()):
+                return
+            try:
+                request = PreviewChange.follow(approval, candidate, entry.get_text())
+                check_submit(request.worker_text())
+            except ValueError as exc:
+                error.set_label(str(exc))
+                error.set_visible(True)
+                entry.grab_focus()
+                scroll.get_vadjustment().set_value(0)
+                return
+            sent = True
+            self.feedback_text = entry.get_text()
+            dialog.force_close()
+            self._build(request, preview=candidate)
+
+        def changed(*_):
+            error.set_visible(False)
+            send.set_sensitive(bool(entry.get_text().strip()))
+
+        def closed(*_):
+            if self.feedback_dialog is dialog:
+                self.feedback_dialog = None
+                if not sent and current() and control.get_mapped():
+                    control.grab_focus()
+
+        header.pack_start(button('Cancel', lambda _: dialog.close()))
+        send = button('Send', lambda _: submit(), suggest=True)
+        header.pack_end(send)
+        entry.get_buffer().connect('changed', changed)
+        changed()
+        dialog.connect('closed', closed)
+        dialog.present(self.window)
+
+    def preview_guard(self):
+        game, catalog, generation = self.game, self.catalog, self.generation
+        library = self.window.library_generation
+        candidate, approval = self.candidate, self.approval
+
+        def current():
+            return (candidate is not None and candidate is self.candidate and approval is self.approval
+                    and game is self.game and self.conversation.locked and not self.conversation.busy
+                    and generation == self.generation and self.window.current_library(catalog, library)
+                    and not self.reload_required and not self.building and not self.opening
+                    and not self.window.player and not self.window.launching)
+        return current
+
+    def _build(self, request, *, preview=None):
         conv = self.conversation
-        if (self.building or self.staging or self.candidate or self.first_save or conv.busy or conv.locked or conv.closed or self.opening
+        follow = isinstance(request, PreviewChange)
+        prior = self.approval
+        if follow:
+            if (preview is None or preview is not self.candidate or not conv.locked or not prior
+                    or request.predecessor != prior.digest):
+                return
+        elif self.candidate or conv.locked or preview is not None:
+            return
+        if (self.building or self.staging or self.first_save or conv.busy or conv.closed or self.opening
                 or self.window.player or self.window.launching or self.window.closing):
             return
         if self.reload_required:
@@ -602,7 +694,8 @@ class Create:
             return
         selected = self.game
         catalog = self.catalog
-        direct = isinstance(request, DirectChange)
+        library = self.window.library_generation
+        direct = follow or isinstance(request, DirectChange)
         if direct and (not selected or not selected.kept):
             return
         try:
@@ -624,7 +717,10 @@ class Create:
         self.update_editor()
         generation = self.generation
         view_epoch, player_epoch = self.window.view_epoch, self.window.launch_generation
-        clear(self.plan_area)
+        if follow:
+            self.plan_area.set_sensitive(False)
+        else:
+            clear(self.plan_area)
         if not direct:
             self.plan_area.append(self.summary(request))
         conv.close_run()
@@ -636,6 +732,17 @@ class Create:
         def failed(kind):
             conv.close_run()
             self.building = False
+            if follow:
+                self.release_build()
+                self.plan_area.set_sensitive(True)
+                if self.reload_required:
+                    self.reload_control()
+                else:
+                    detail = (broker.preview_error if broker and broker.preview_error and kind == 'failed'
+                              else conv.status.get_label())
+                    conv.status.set_label(f'{detail} Your previous preview is still here.')
+                    self.update_preview_buttons()
+                return
             self.approval = None
             conv.locked = False
             self.release_build()
@@ -650,20 +757,30 @@ class Create:
                 conv.status.set_label(f'{broker.preview_error} Nothing was changed.')
 
         turn = conv.start(on_failure=failed, status='Checking files…')
-        if direct:
+        if direct and not follow:
             conv.entry.set_text('')
 
         def prepare():
             game = selected or catalog.create(request.title)
             approval = Approval.bind(game, base, prefs.builder, request)
             try:
-                return game, approval, catalog.base(approval), None
+                files = catalog.base(approval)
+                if follow:
+                    if (Approval.bind(game, base, prior.model, prior.request) != prior or
+                            PreviewChange.follow(prior, preview, request.instruction) != request):
+                        raise StaleBase('The preview no longer matches. Reload the game files.')
+                    files = preview.files
+                return game, approval, files, None
             except (ValueError, OSError) as exc:
                 return game, approval, None, exc
 
+        def matches():
+            return (generation == self.generation and self.window.current_library(catalog, library)
+                    and (not follow or (selected is self.game and prior is self.approval and preview is self.candidate)))
+
         def authorized():
             current = self.window.preferences
-            return (not self.window.closing and current.builder == prefs.builder
+            return (matches() and current.builder == prefs.builder
                     and current.builder_thinking == prefs.builder_thinking)
 
         def staged(value, error):
@@ -674,7 +791,7 @@ class Create:
             if value and not selected and generation == self.generation and not self.window.closing:
                 self.game, self.base_files = value[0], dict(BLANK)
                 self.update_project()
-            if turn is not conv.active or generation != self.generation or self.window.closing:
+            if turn is not conv.active or not matches():
                 self.release_build()
                 return
             game, approval, files, failure = value if value else (None, None, None, error)
@@ -691,14 +808,16 @@ class Create:
                     conv.fail(turn, 'unavailable', 'This game is busy. Try again when it is ready.')
                     return
                 self.build_project = game.id
-            self.approval = approval
+            if not follow:
+                self.approval = approval
             self.build_playtest = BuildPlaytest(f'Builder playtest · {game.title} · {game.id[:8]}')
-            broker = GameWorkspace(files, card=dict(approval.card) if direct else None,
-                                first_build=not game.kept, playtest=self.build_playtest.open,
-                                note_exclude=(approval.worker_text, self.idea_origin))
+            starting_card = request.preview_card if follow else approval.card
+            broker = GameWorkspace(files, card=dict(starting_card) if direct else None,
+                                   first_build=not game.kept, playtest=self.build_playtest.open,
+                                   note_exclude=(approval.worker_text, self.idea_origin))
 
-            def done(turn, answer):
-                if turn is not conv.active or self.window.closing:
+            def done(presentation, answer):
+                if presentation is not turn or turn is not conv.active or not matches() or conv.stop_requested:
                     return
                 conv.close_run()
                 if not broker.candidate:
@@ -719,16 +838,30 @@ class Create:
                     return
 
                 offered = {}
+                candidate = broker.candidate
+                if follow:
+                    try:
+                        candidate = request.result(candidate, approval.base_card)
+                    except NothingChanged as exc:
+                        conv.fail(turn, 'failed', str(exc))
+                        return
 
                 def split(markdown):
                     nonlocal offered
                     manual, offered = split_reply(markdown)
+                    if follow and not manual.strip():
+                        raise ValueError('The revision needs a readable explanation.')
                     return manual or 'Open Try it to play the preview.', ()
 
                 def ready():
+                    if not matches() or conv.displayed is not turn:
+                        return
                     self.building = False
                     self.release_build()
-                    self.candidate = broker.candidate
+                    self.approval, self.candidate = approval, candidate
+                    self.tried = False
+                    self.feedback_text = ''
+                    self.plan_area.set_sensitive(True)
                     self.preview_ideas = offered
                     self.preview_controls()
 
@@ -888,19 +1021,26 @@ class Create:
     def reload_control(self):
         if self.game:
             self.reload_required = True
+            if self.candidate:
+                self.save_button.set_sensitive(False)
+                self.ask_button.set_sensitive(False)
             self.update_editor()
             clear(self.plan_area)
-            self.plan_area.append(button('Reload game files', lambda _: self.select(self.game, reload=True)))
+            game = self.game
+            self.plan_area.append(button('Reload game files', lambda b: self.select(game, reload=True)
+                                         if game is self.game and b.is_ancestor(self.plan_area) else None))
 
     def clear_note(self):
         self.note_preview = self.note_entry = self.note_hint = None
-        self.note_text = ''
+        self.note_text = self.feedback_text = ''
+        self.note_edited = False
 
     def preview_controls(self):
+        self.update_editor()
         clear(self.plan_area)
         request = self.approval.request
         candidate = self.candidate
-        direct = isinstance(request, DirectChange)
+        direct = not isinstance(request, Plan)
         panel = vbox(7)
         panel.add_css_class('conversation-card')
         self.plan_area.append(panel)
@@ -916,9 +1056,11 @@ class Create:
         else:
             panel.append(self.summary(request))
 
+        current = self.preview_guard()
+
         def for_preview(action):
             def activate(control):
-                if (candidate is self.candidate and control.get_mapped() and control.is_sensitive()
+                if (current() and not self.feedback_dialog and control.get_mapped() and control.is_sensitive()
                         and control.is_ancestor(self.plan_area)):
                     action(control)
             return activate
@@ -930,8 +1072,9 @@ class Create:
         panel.append(text('Commit message', 'heading'))
         if candidate is not self.note_preview:
             guided_controls = not direct and request.controls != dict(self.approval.base_card).get('controls')
-            self.note_text = ('Changed the controls' if guided_controls and not candidate.commit_note
-                              else suggested_note(candidate, self.base_files))
+            if not self.note_edited:
+                self.note_text = ('Changed the controls' if guided_controls and not candidate.commit_note
+                                  else suggested_note(candidate, self.base_files))
             self.note_preview = candidate
         entry = self.note_entry = Gtk.Entry(text=self.note_text, width_chars=1, max_width_chars=26)
         entry.update_property([Gtk.AccessibleProperty.LABEL], ['Commit message'])
@@ -940,11 +1083,13 @@ class Create:
         panel.append(self.note_hint)
         actions = pill_flow()
         self.save_button = pill(actions, 'Commit changes', for_preview(self.keep))
+        self.ask_button = pill(actions, 'Ask for changes', for_preview(self.ask_changes))
         pill(actions, 'Discard changes', for_preview(self.revise))
         panel.append(actions)
 
         def note_changed(control):
-            if candidate is self.candidate and control is self.note_entry:
+            if current() and control is self.note_entry:
+                self.note_edited = True
                 self.note_text = control.get_text()
                 self.update_preview_buttons()
 
@@ -959,7 +1104,7 @@ class Create:
             except ValueError:
                 valid = False
             self.note_hint.set_visible(not valid)
-        self.save_button.set_sensitive(self.tried and valid)
+        self.save_button.set_sensitive(self.tried and valid and not self.reload_required)
         if self.tried:
             self.try_button.remove_css_class('suggested-action')
         else:
@@ -977,14 +1122,16 @@ class Create:
         self.tried = False
         self.save_button.set_sensitive(False)
 
+        current = self.preview_guard()
+
         def finished(code):
             self.window.end_game(key)
-            if candidate is self.candidate and not self.window.closing:
+            if current():
                 self.tried = code == 0
                 self.update_preview_buttons()
                 self.try_button.grab_focus()
-                self.conversation.status.set_label('Manual try complete. Commit your changes if you like them.'
-                                                   if self.tried else 'The preview did not finish. Nothing was saved.')
+                self.conversation.status.set_label('Commit changes or ask for changes.'
+                                                   if self.tried else 'The preview did not finish. Try again or ask for changes.')
 
         title = (receipt.request.title if isinstance(receipt.request, Plan)
                  else candidate.card_changes.get('title', dict(receipt.card)['title']))
@@ -994,21 +1141,23 @@ class Create:
     def revise(self, *_):
         if not self.candidate or self.building or self.window.player or self.window.launching or self.window.closing:
             return
-        candidate = self.candidate
+        current = self.preview_guard()
         request = self.approval.request
 
         def proceed():
-            if candidate is not self.candidate or self.building or self.window.player or self.window.launching or self.window.closing:
+            if not current():
                 return
             self.discard_preview(request)
             self.conversation.status.set_label('Changes discarded. Your saved game stayed the same.')
             self.conversation.entry.grab_focus()
 
-        ask(self.window, 'Discard changes?', 'The current preview will be cleared. Your saved game stays safe.',
+        ask(self.window, 'Discard changes?', 'All unsaved attempts will be cleared. Your saved game stays safe.',
             'Discard changes', proceed,
             cancel_label='Keep preview')
 
     def discard_preview(self, request):
+        if isinstance(request, PreviewChange):
+            request = request.original
         self.clear_note()
         self.preview_ideas = {}
         if isinstance(request, DirectChange):
@@ -1018,15 +1167,17 @@ class Create:
             self.candidate = self.approval = None
             self.tried = False
             self.conversation.locked = False
-            self.conversation.update()
+            self.conversation.answer_area.set_visible(False)
+            self.update_editor()
             self.review()
 
     def keep(self, *_):
         approval, candidate = self.approval, self.candidate
-        if (not candidate or not approval or not self.game or not self.game.kept or not self.tried
+        if (not candidate or not approval or not self.game or not self.game.kept or not self.tried or self.reload_required
                 or self.building or self.window.player or self.window.launching or self.window.closing):
             return
         catalog = self.catalog
+        library = self.window.library_generation
         generation = self.generation
         try:
             message = commit_message(self.note_text)
@@ -1043,7 +1194,8 @@ class Create:
         def kept(game, error):
             self.window.end_game(approval.project)
             self.building = self.publishing = False
-            if self.window.closing or generation != self.generation or candidate is not self.candidate:
+            if (not self.window.current_library(catalog, library) or generation != self.generation
+                    or candidate is not self.candidate or approval is not self.approval):
                 return
             self.details.set_sensitive(True)
             if error:

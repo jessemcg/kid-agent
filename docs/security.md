@@ -143,7 +143,18 @@ It is not a sandbox against another program running as the same Linux user.
   the exact plan or direct instruction, project, base revision, file fingerprint,
   and selected builder, including the original Play card for both build paths.
   A build requires explicit **Make this game**, **Modify this game**, or
-  **Make this change**, as applicable. Create sends submitted ideas,
+  **Make this change**, or **Send** in a saved edit’s **Ask for changes** dialog.
+  Each feedback submission starts one fresh ordinary builder turn. It checks the
+  original saved base again, but stages the frozen preview files. The receipt
+  also binds the previous digest, preview fingerprint and effective card,
+  original request, last successful feedback and new instruction. Only the
+  digest goes into approval history. The direct prompt (12,000 UTF-16 units)
+  includes the current card, original instruction or plan summary, previous
+  feedback and full new request. Only older context may be excerpted. It does
+  not include the editable note, drafts, terminal transcript or planner chat.
+  The desktop access warning above still applies. A replacement invalidates
+  manual Try; failed or unchanged attempts neither publish nor replace the preview.
+  Create sends submitted ideas,
   plan changes and direct edit instructions without a local sensitive-text or personal-details check. Builder selection and effort are
   rechecked before dispatch. A fresh worker receives only the accepted prompt,
   not the planner conversation. The guided receipt binds both the short summary

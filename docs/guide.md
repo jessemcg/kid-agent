@@ -72,11 +72,19 @@ retries it automatically.
   or losing the connection before it finishes does not save a playable version.
   If **Retry saving** appears, it uses the same finished game without contacting
   the model again. If version history is pending, the game is already playable.
-  For edits to a saved game, **Try it** opens the isolated preview. Then choose
-  **Commit changes** and edit the **Commit message** (1–72 printable characters
-  on one line). A commit is a save point with a note. **Discard changes** keeps
-  the saved game as-is and returns to the instruction or plan. A builder playtest
-  does not count as your Try or authorize a save.
+  When editing a saved game (including a saved import), choose **Ask for changes**
+  before or after **Try it**. Say what went wrong or what to keep, for example:
+  “W stops working after I restart. Keep the new colors.” Enter adds a line.
+  **Send** or **Ctrl+Enter** asks the Game builder to revise this preview without
+  a new plan. **Cancel** or Escape sends nothing. You can ask again as often as
+  you like. If a revision fails or you stop it, reopen **Ask for changes** to
+  edit your request. Your previous preview is still there.
+
+  **Try it** opens the isolated player. Try each new preview yourself; a builder
+  playtest doesn’t count. Review the **Commit message** (1–72 printable characters
+  on one line). Your own edits to the note stay with you. **Commit changes** saves
+  just the final version. **Discard changes** clears all attempts and returns to
+  the original instruction or plan, leaving the saved game alone.
   From **Play → Modify**, open **Time machine** beside **Files** to see every
   saved version. Choose a row, then use **Bring back version …** to confirm.
   This makes a new version with the older contents, without Pi or another Try.

@@ -51,6 +51,7 @@ def run():
     from gi.repository import Adw, Gio, GLib, Gtk
     from tests.conversation_acceptance import content, descendants, picture_fixture
     from kid_agent.ui.window import App
+    from kid_agent.ui.game_prompt import GamePrompt
     from kid_agent.learn import wikimedia as web
     from kid_agent.learn.turn import UNCHECKED
     from tests.wiki_fixtures import PHASE, pages, wiki
@@ -87,7 +88,8 @@ def run():
             counts['builder'] += 1
             assert names == {'list_files', 'read_file', 'write_file', 'replace_text', 'delete_file', 'set_cover', 'submit_preview'}
             user, = [text_content(m['content']) for m in messages if m['role'] == 'user']  # Fresh worker; no planner history.
-            direct = user in (BLUE, UP)
+            follow = 'Latest feedback (act on this):' in user
+            direct = user in (BLUE, UP) or follow
             submit = next(t['function']['parameters'] for t in body['tools'] if t['function']['name'] == 'submit_preview')
             assert set(submit['properties']) == ({'title', 'goal', 'controls', 'commit_note'} if direct else {'commit_note'})
             if tail['role'] == 'tool':
@@ -100,6 +102,13 @@ def run():
             approved.append(user)
             if direct:
                 assert body.get('reasoning_effort') == 'medium'
+                if follow:
+                    assert CONTROLS in user and UP in user
+                    if user.endswith('Call it Garden'):
+                        return '', [('submit_preview', {'title': 'Garden'})]
+                    assert user.endswith('Use the old name') and 'Previous feedback: Call it Garden' in user
+                    assert 'title: Garden' in user
+                    return '', [('submit_preview', {'title': starter.title})]
                 return '', [('write_file', {'path': 'index.html', 'text': BLUE_HTML if user == BLUE else W_HTML}),
                             ('submit_preview', {'commit_note': 'Made the apples blue'} if user == BLUE else {'controls': CONTROLS})]
             return '', [('write_file', {'path':path,'text':contents}) for path,contents in (
@@ -149,10 +158,10 @@ def run():
             return None
         scope.enter_context(patch.object(learn_ui, 'find_picture', fixture_picture))
         parse = conversation_ui.parts
-        def reject_worker_markdown(answer):
+        def reject_worker_markdown(answer, **kwargs):
             if answer == 'The copy is ready for your manual try.':
                 raise ValueError('First-save fixture: prose rendering unavailable')
-            return parse(answer)
+            return parse(answer, **kwargs)
         scope.enter_context(patch.object(conversation_ui, 'parts', reject_worker_markdown))
         Preferences(age=10, tutor=MODEL, planner=MODEL, builder=MODEL).save()
         app = App()
@@ -166,6 +175,14 @@ def run():
         def action(widget, label, occurrence=0):
             return [b for b in descendants(widget) if isinstance(b, Gtk.Button) and b.get_label() == label
                     and b.get_mapped()][occurrence]
+
+        def feedback(create, change):
+            dialog = create.feedback_dialog
+            next(x for x in descendants(dialog) if isinstance(x, GamePrompt)).set_text(change)
+            send = action(dialog, 'Send')
+            send.emit('clicked')
+            send.emit('clicked')
+            assert create.building
 
         def answer_dialog(id):
             dialog = app.get_active_window().get_visible_dialog()
@@ -192,7 +209,7 @@ def run():
                 return True
             learn = w.learn.conversation
             create = w.create
-            if monotonic() - timing > (140 if stage in (9, 10.12, 13, 13.6) else 29):
+            if monotonic() - timing > (140 if stage in (9, 10.12, 13, 13.6, 13.8) else 29):
                 raise AssertionError((stage, learn.status.get_label(), create.conversation.status.get_label()))
             if stage == 0 and len(learn.choice_labels) == 3:
                 assert counts['starters'] == 1
@@ -428,10 +445,29 @@ def run():
             elif stage == 13.5 and create.candidate:
                 assert dict(create.candidate.card_changes) == {'controls': CONTROLS}
                 assert not create.save_button.get_sensitive()
+                action(create.plan_area, 'Ask for changes').emit('clicked')
+                jump(13.52)
+            elif stage == 13.52 and create.feedback_dialog.get_mapped():
+                feedback(create, 'Call it Garden')
+                jump(13.55)
+            elif stage == 13.55 and not create.building and not create.feedback_dialog:
+                assert dict(create.candidate.card_changes) == {'controls': CONTROLS, 'title': 'Garden'}
                 create.try_button.emit('clicked')
-                print('Try W to turn up in Snake, then return.', flush=True)
+                print('Try W to turn up in Garden, then return.', flush=True)
                 jump(13.6)
             elif stage == 13.6 and create.tried:
+                action(create.plan_area, 'Ask for changes').emit('clicked')
+                jump(13.65)
+            elif stage == 13.65 and create.feedback_dialog.get_mapped():
+                feedback(create, 'Use the old name')
+                jump(13.7)
+            elif stage == 13.7 and not create.building and not create.feedback_dialog:
+                assert not create.tried and not create.save_button.get_sensitive()
+                assert dict(create.candidate.card_changes) == {'controls': CONTROLS}
+                create.try_button.emit('clicked')
+                print('Try W again in Snake, then return.', flush=True)
+                jump(13.8)
+            elif stage == 13.8 and create.tried:
                 assert w.catalog.read(starter.id)[0] == blue_game
                 create.save_button.emit('clicked')
                 jump(14)
@@ -442,7 +478,7 @@ def run():
                 assert snapshot(starter.files) == snapshot(RESOURCES / 'starters/snake/files') == original
                 assert snapshot(blue_game.files)['index.html'] == BLUE_HTML.encode()
                 assert snapshot(saved_snake.files)['index.html'] == W_HTML.encode()
-                assert approved[1:] == [BLUE, UP, UP] and len(w.catalog.projects()[0]) == 2
+                assert approved[1:4] == [BLUE, UP, UP] and len(approved) == 6 and len(w.catalog.projects()[0]) == 2
                 data = w.catalog.read(starter.id)[1]
                 revisions = data['revisions']
                 assert revisions[blue_game.revision]['parent'] == starter.revision
@@ -523,7 +559,7 @@ def run():
                     return True  # Library refresh is asynchronous.
                 assert not w.catalog.projects()[0]
                 assert create.conversation.entry.get_text() == 'This other idea must stay'
-                assert counts['planner'] == 4 and counts['builder'] == 8
+                assert counts['planner'] == 4 and counts['builder'] == 12
                 assert len(uris) == 1
                 jump(23)
                 completion = True
