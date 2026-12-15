@@ -55,11 +55,13 @@ class Preferences:
 
     def save(self):
         path = private_dir(config()) / 'settings.json'
-        try:
-            manifest(path)  # An unknown schema may also have appeared after opening the dialog.
-        except FileNotFoundError:
-            pass
-        values = asdict(self)
-        if not self.games_folder:
-            del values['games_folder'], values['games_identity']
-        atomic(path, encode({'schema': 1, **values}))
+        from ._model_store import Store
+        with Store(path) as store, store.lock():
+            try:
+                manifest(path)  # An unknown schema may also have appeared after opening the dialog.
+            except FileNotFoundError:
+                pass
+            values = asdict(self)
+            if not self.games_folder:
+                del values['games_folder'], values['games_identity']
+            atomic(path, encode({'schema': 1, **values}))

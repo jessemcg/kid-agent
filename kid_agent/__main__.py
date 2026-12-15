@@ -13,6 +13,9 @@ def modules():
 
 
 def main(argv=None):
+    if (sys.argv[1:] if argv is None else argv) == ['model-settings', '--stdin']:
+        from .model_settings import main as settings_endpoint
+        return settings_endpoint(['model-settings', '--stdin'])
     parser = argparse.ArgumentParser(prog='kid-agent')
     parser.add_argument('--check', action='store_true', help='Check packages and bundled resources without opening a window or initializing the game library')
     args = parser.parse_args(argv)
