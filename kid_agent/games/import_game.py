@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 from ..learn.search import unsuitable
 from .cover import PATH as COVER
-from .files import Candidate, FileBroker, IMPORT_CREDITS, fingerprint, validate
+from .files import Candidate, FileBroker, IMPORT_CREDITS, file_page, fingerprint, validate
 from .github import Credits, GitHubSource
 from .metadata import CARD_LIMITS, plain
 
@@ -102,11 +102,11 @@ class ImportBuild:
         if name == 'stage_web_release':
             self.overlay.files = self.source.stage_release(self.overlay.files, args['path'])
             self._edited()
-            return sorted(self.overlay.files)
+            return file_page(self.overlay.files)
         if name == 'stage_source_files':
             self.overlay.files = self.source.stage(self.overlay.files, args['files'])
             self._edited()
-            return sorted(self.overlay.files)
+            return file_page(self.overlay.files)
         if name == 'open_playtest':
             self._check_player()
             assembled = self._assembly()

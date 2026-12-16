@@ -6,10 +6,17 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 from zlib import error as ZlibError
 
 from . import cover
-from .files import COUNT, FILE, IMPORT_CREDITS, TOTAL, path_parts, validate
+from .files import COUNT, FILE, IMPORT_CREDITS, MIB, TOTAL, path_parts, size_error, validate
 
 
 def unpack(raw, check, notice_pattern, notice_limit):
+    # ZipFile constructs all member objects before infolist() can check COUNT.
+    # Bound the directory up front; these small releases need no ZIP64 footer.
+    end = raw.rfind(b'PK\x05\x06', max(0, len(raw) - 65557))
+    if (len(raw) > FILE or end < 0 or end + 22 > len(raw)
+            or end >= 20 and raw[end-20:end-16] == b'PK\x06\x07'
+            or int.from_bytes(raw[end+12:end+16], 'little') > MIB):
+        raise ValueError('Invalid or oversized web release ZIP directory.')
     files, notices, names, seen = {}, {}, {}, set()
     total = notice_bytes = 0
     try:
@@ -46,7 +53,9 @@ def unpack(raw, check, notice_pattern, notice_limit):
                 if path.casefold() in (cover.PATH, IMPORT_CREDITS) or PurePosixPath(path).suffix == '.wasm':
                     raise ValueError('Unsupported or reserved ZIP member.')
                 total += item.file_size
-                if item.file_size > FILE or total > TOTAL:
+                if item.file_size > FILE:
+                    raise ValueError(size_error(path, item.file_size))
+                if total > TOTAL:
                     raise ValueError('The unpacked release is too large.')
                 if directory:
                     continue

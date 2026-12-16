@@ -1,4 +1,5 @@
 """Bounded public, commit-pinned GitHub source. Never a checkout or a general fetcher."""
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha1
@@ -14,7 +15,7 @@ from time import monotonic, time
 from urllib.parse import quote
 
 from . import cover, web_release
-from .files import COUNT, FILE, TOTAL, IMPORT_CREDITS, TEXT, path_parts, validate, validate_bytes
+from .files import COUNT, FILE, MIB, MIME, TOTAL, IMPORT_CREDITS, TEXT, path_parts, size_error, validate, validate_bytes
 from ..paths import encode
 
 API = 'api.github.com'
@@ -23,6 +24,7 @@ LINK = re.compile(r'https://github\.com/([a-z0-9][a-z0-9-]{0,38})/([a-z0-9_.-]{1
 LINK_LIKE = re.compile(r'(?:https?://(?:[^/@\s]+@)?)?(?:www\.)?github\.com(?::[^/\s]+)?/\S+', re.I | re.ASCII)
 OID = re.compile(r'[0-9a-f]{40}')
 TREE_LIMIT = 2000
+MEDIA = MIME.keys() - TEXT - {'.wasm'}
 PAGE = 50
 NOTICE_LIMIT = 192 * 1024
 NOTICE = re.compile(r'(licen[cs]es?|copying|notices?|copyright|credits|authors|attribution|readme)(?:[._-].*)?', re.I)
@@ -217,6 +219,10 @@ class Entry:
     size: int
 
     @property
+    def oversize(self):
+        return size_error(self.path, self.size) if self.size > FILE else None
+
+    @property
     def regular(self):
         return self.mode in ('100644', '100755')
 
@@ -253,7 +259,7 @@ class GitHubSource:
         self.transport = transport
         self.date = datetime.now(UTC).date().isoformat()
         self.canceled = Event()
-        self.seconds = 90.
+        self.seconds = 600.
         self.commit = self.entries = self.license = self.failure = None
         self.cache = {}
         self.unavailable_notices = set()
@@ -274,7 +280,7 @@ class GitHubSource:
         self.check()
         start = monotonic()
         try:
-            deadline = start + min(self.seconds, 10.)
+            deadline = start + min(self.seconds, 120. if cap > 10 * MIB else 10.)
             _left(deadline, self.canceled)
             raw = self.transport(host, path, cap, deadline, self.canceled)
             _left(deadline, self.canceled)
@@ -337,6 +343,7 @@ class GitHubSource:
             label = metadata.get('spdx_id') if isinstance(metadata, dict) else None
             self.license = (label if isinstance(label, str) and re.fullmatch(r'[\w.+-]{1,80}', label, re.ASCII)
                             and label != 'NOASSERTION' else 'Not identified')
+            self.path_counts = Counter(name.casefold() for name in entries)
             self.commit, self.entries = commit, entries
         except (KeyError, TypeError, UnicodeError, ValueError) as exc:
             self.failure = str(exc) if isinstance(exc, ValueError) else 'GitHub source information is incomplete.'
@@ -344,10 +351,13 @@ class GitHubSource:
             raise ValueError(self.failure) from exc
 
     def _entry(self, path, *, release=False):
-        if (not (_release_path(path) if release else _safe(path)) or (entry := self.entries.get(path)) is None or not entry.regular or entry.size > FILE
-                or any(sum(other.casefold() == name.rstrip('/').casefold() for other in self.entries) != 1
+        if (not (_release_path(path) if release else _safe(path))
+                or (entry := self.entries.get(path)) is None or not entry.regular
+                or any(self.path_counts[name.rstrip('/').casefold()] != 1
                        for name in (*tuple(_ancestors(path))[1:], path))):
-            raise ValueError('That source is missing, linked, ambiguous, too large, or has an unsafe path.')
+            raise ValueError('That source is missing, linked, ambiguous, or has an unsafe path.')
+        if entry.oversize:
+            raise ValueError(entry.oversize)
         return entry
 
     def _blob(self, entry, *, optional=False):
@@ -357,7 +367,9 @@ class GitHubSource:
                 raise ValueError('Too much GitHub source was requested.')
             raw = self._request(RAW, f'/{self.link.owner}/{self.link.name}/{self.commit}/{quote(entry.path)}', entry.size,
                                 optional=optional)
-            if (len(raw) != entry.size or sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest() != entry.oid):
+            digest = sha1(f'blob {len(raw)}\0'.encode())
+            digest.update(raw)
+            if len(raw) != entry.size or digest.hexdigest() != entry.oid:
                 self.failure = 'Downloaded bytes did not match the pinned GitHub tree.'
                 raise ValueError(self.failure)
             if raw.lstrip().startswith(b'version https://git-lfs.github.com/spec/'):
@@ -416,8 +428,11 @@ class GitHubSource:
         if type(offset) is not int or not 0 <= offset <= TREE_LIMIT:
             raise ValueError('Invalid inventory offset.')
         files = [dict(path=e.path, size=e.size) for e in self.entries.values()
-                 if (_safe(e.path) or _release_path(e.path)) and e.regular and e.size <= FILE]
-        files.sort(key=lambda row: (not _release_path(row['path']), row['path']))
+                 if (_safe(e.path) or _release_path(e.path)) and e.regular]
+        files.sort(key=lambda row: (not _release_path(row['path']), row['path'].count('/'), row['path']))
+        for row in files[offset:offset+PAGE]:
+            if reason := self.entries[row['path']].oversize:
+                row['blocked'] = reason
         return dict(source=self.link.url, commit=self.commit, license=self.license, adaptation_date=self.date,
                     files=files[offset:offset+PAGE],
                     next=offset+PAGE if len(files) > offset+PAGE else None)
@@ -433,15 +448,33 @@ class GitHubSource:
         text = self._text(entry)
         return dict(text=text[offset:offset+18000], next=offset+18000 if len(text) > offset+18000 else None)
 
+    def _expand(self, selections):
+        for row in selections:
+            if not isinstance(row, dict) or row.keys() != {'source', 'path'}:
+                raise ValueError('Each selected file needs a source and destination path.')
+            source, dest = row['source'], row['path']
+            if not isinstance(source, str) or not source.endswith('/'):
+                yield source, dest
+                continue
+            path_parts(source[:-1], directory=True)
+            if source != dest:
+                raise ValueError('Use the same source and destination for a media folder.')
+            found = False
+            for name in self.entries:
+                if name.startswith(source) and PurePosixPath(name).suffix in MEDIA:
+                    found = True
+                    yield name, name
+            if not found:
+                raise ValueError('No supported binary media in that folder.')
+
     def stage(self, files, selections):
         self.resolve()
         if not isinstance(selections, list) or not 1 <= len(selections) <= COUNT:
             raise ValueError('Choose a nonempty bounded batch of source files.')
         plan, sources = {}, set(self.selection.values())
-        for row in selections:
-            if not isinstance(row, dict) or row.keys() != {'source', 'path'}:
-                raise ValueError('Each selected file needs a source and destination path.')
-            source, dest = row['source'], row['path']
+        for source, dest in self._expand(selections):
+            if len(files) + len(plan) + 2 + (cover.PATH not in files) > COUNT:
+                raise ValueError(f'The imported game is too large: at most {COUNT:,} files including credits and cover.')
             path_parts(dest)
             path_parts(source)  # the original must also be an allowed, non-metadata type
             entry = self._entry(source)
@@ -457,8 +490,8 @@ class GitHubSource:
                 key = p.rstrip('/').casefold()
                 if folders.setdefault(key, p) != p:
                     raise ValueError('File or folder names collide.')
-        if (len(files) + len(plan) + 1 > COUNT or sum(map(len, files.values())) + sum(e.size for e in plan.values()) > TOTAL):
-            raise ValueError('The imported game is too large.')
+        if sum(map(len, files.values())) + sum(e.size for e in plan.values()) > TOTAL:
+            raise ValueError(f'The imported game is too large: the total limit is {TOTAL // MIB} MiB.')
         trial = dict(files)
         for dest, entry in plan.items():
             raw = self._blob(entry)
@@ -493,7 +526,20 @@ class GitHubSource:
                 continue
             if original != files[dest]:
                 changed.append(dest)
-            lines = [line for line in original.decode().splitlines() if INLINE_NOTICE.search(line)]
+            # Don't allocate a list of every line in a large script or copy
+            # an entire minified bundle into the notice accumulator.
+            text = original.decode()
+            lines = []
+            remaining = NOTICE_LIMIT
+            for match in re.finditer(r'[^\r\n]+', text):
+                if match.end() - match.start() > remaining:
+                    continue
+                if INLINE_NOTICE.search(text, match.start(), match.end()):
+                    line = match.group()
+                    if len(line.encode()) > remaining:
+                        continue
+                    lines.append(line)
+                    remaining -= len(line.encode()) + 1
             if lines:
                 inline.append((f'{name} (inline notices)', '\n'.join(lines)))
         notices = self._notices({name.partition('!/')[0] for name in self.selection.values()}, inline)

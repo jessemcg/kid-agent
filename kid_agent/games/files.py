@@ -19,7 +19,9 @@ MIME = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mj
         '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.wav': 'audio/wav',
         '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wasm': 'application/wasm', '.woff2': 'font/woff2'}
 TEXT = {'.html', '.css', '.js', '.mjs', '.json', '.svg'}
-COUNT, FILE, TOTAL = 96, 2 * 1024 * 1024, 12 * 1024 * 1024
+MIB = 1024 * 1024
+COUNT, FILE, TOTAL = 1000, 100 * MIB, 250 * MIB
+MAX_PARTS = 12
 PART = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\Z')
 RESERVED = {'project.json', 'pack.json', 'settings.json', 'package.json', 'license', 'notice', 'copying', 'upstream'}
 IMPORT_CREDITS = 'import-credits.json'  # Valid playable data, never a worker write target.
@@ -28,16 +30,31 @@ DIR = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC
 
 def path_parts(name, *, directory=False):
     parts = name.split('/') if isinstance(name, str) else []
-    if not parts or len(parts) > 5 or any(not PART.fullmatch(p) or p.lower().split('.')[0] in RESERVED or p.lower() in RESERVED for p in parts):
+    if not parts or len(parts) > MAX_PARTS or len(name) > 400 or any(not PART.fullmatch(p) or p.lower().split('.')[0] in RESERVED or p.lower() in RESERVED for p in parts):
         raise ValueError('That path is not allowed in a game.')
     if not directory and PurePosixPath(name).suffix not in MIME:
         raise ValueError('That file type is not allowed in a game.')
     return parts
 
 
+def size_error(name, size):
+    return f'{name} is too large: {size:,} bytes (limit: {FILE // MIB} MiB).'
+
+
+def file_page(files, offset=0):
+    # Keep even maximum-length paths well below the bridge frame limit.
+    if type(offset) is not int or not 0 <= offset <= COUNT:
+        raise ValueError('Invalid file offset.')
+    names = sorted(files)
+    if len(names) <= 100 and not offset:
+        return names
+    end = offset + 100
+    return dict(files=names[offset:end], total=len(names), next=end if end < len(names) else None)
+
+
 def validate_bytes(name, raw):
     if len(raw) > FILE:
-        raise ValueError('A game file is too large.')
+        raise ValueError(size_error(name, len(raw)))
     if PurePosixPath(name).suffix in TEXT:
         text = raw.decode('utf-8')
         if '\0' in text:
@@ -65,7 +82,7 @@ JS_TOKENS = re.compile(rf'''(?x)
     {JS_COMMENT}
     | (?<![\w$.])(?P<kind>import|export)\b{JS_GAP}(?:{JS_FROM})?
       (?P<quote>['"])(?P<ref>[^'"\\\r\n]+)(?P=quote)
-    | "(?:[^"\\]|\\[\s\S])*" | '(?:[^'\\]|\\[\s\S])*' | `(?:[^`\\]|\\[\s\S])*`
+    | "(?:[^"\\]++|\\[\s\S])*+" | '(?:[^'\\]++|\\[\s\S])*+' | `(?:[^`\\]++|\\[\s\S])*+`
 ''')
 
 
@@ -155,7 +172,7 @@ def _walk(root, *, stamp=False):
         with os.scandir(fd) as scan:
             for child in scan:
                 nodes += 1
-                if nodes > COUNT * 3:
+                if nodes > COUNT * MAX_PARTS:
                     raise ValueError('Too many game files or folders.')
                 name = prefix + child.name
                 if child.is_dir(follow_symlinks=False):
@@ -265,7 +282,7 @@ class FileBroker:
         if self.submitted:
             raise ValueError('The build has already been submitted.')
         if name == 'list_files':
-            return sorted(self.files)
+            return file_page(self.files, args.get('offset', 0))
         if name == 'open_playtest' and self.playtest:
             files = three.attach(self.files, self.owns_three, static_references)
             validate(files)

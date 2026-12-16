@@ -15,7 +15,7 @@ import tempfile
 from time import monotonic, time
 
 from ..paths import atomic, encode, existing_private_dir, games_folder, manifest, rename_path_new, same_entry, sync_dir
-from .files import COUNT, FILE, TOTAL, path_parts, snapshot, validate
+from .files import COUNT, FILE, MAX_PARTS, TOTAL, path_parts, snapshot, validate
 from .metadata import CARD_LIMITS, FIRST_COMMIT, commit_message, single_line
 
 OID = re.compile(r'[0-9a-f]{40}\Z')
@@ -347,7 +347,7 @@ class Repository:
                 if row is None or row[2] in seen:
                     raise damaged()
                 nodes += 1
-                if nodes > COUNT * 5 + 2:
+                if nodes > COUNT * MAX_PARTS + 2:
                     raise damaged()
                 seen.add(row[2])
                 yield row[1] == b'40000', row[2].decode('ascii'), raw[end+1:end+21].hex()
@@ -364,7 +364,7 @@ class Repository:
                 path = prefix + name
                 parts = path_parts(path, directory=is_tree)
                 if is_tree:
-                    if len(parts) >= 5:
+                    if len(parts) >= MAX_PARTS:
                         raise damaged()
                     walk(child, path + '/')
                 else:

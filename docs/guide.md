@@ -142,8 +142,10 @@ Use a small, self-contained HTML/CSS/JavaScript game at the root or in a checked
 web folder, or a small checked-in web release ZIP (including `.website/game.zip`) with
 `index.html` at its root. Edits to an imported release start from its bundled files.
 No servers, native engines, dependency installs, other archives, submodules,
-CDNs or Wasm builds. The final game fits the ordinary 96-file, 2 MiB per file and
-12 MiB total limits, including cover and credits. A license file or recognized license is not required. Missing, custom, or mixed
+CDNs or Wasm builds. The final game fits the ordinary 1,000-file, 100 MiB per file and
+250 MiB total limits, including cover and credits. Kid Agent can copy large scripts
+directly and copy a folder of images, sounds and fonts in one step. Web release
+ZIPs can be up to 100 MiB compressed. A license file or recognized license is not required. Missing, custom, or mixed
 terms do not block import. The repository link, exact commit, available notices,
 and adaptation credit travel with Files and Git copies. Importing does not grant
 reuse or redistribution rights; check the original terms before sharing a copy.

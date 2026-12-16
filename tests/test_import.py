@@ -17,7 +17,7 @@ from kid_agent.agent.policy import ROLES, prompt, worker_tools
 from kid_agent.games import github
 from kid_agent.games.catalog import Approval, DirectChange, GameCatalog, LibraryError, _rename_new
 from kid_agent.games.cover import PATH as COVER
-from kid_agent.games.files import FILE, IMPORT_CREDITS, FileBroker, snapshot
+from kid_agent.games.files import COUNT, FILE, TOTAL, IMPORT_CREDITS, FileBroker, snapshot
 from kid_agent.games.github import API, RAW, GitHubSource, parse_link
 from kid_agent.games.import_game import ImportBuild, MANUAL
 
@@ -62,7 +62,7 @@ class Fixture:
         return GitHubSource(link or parse_link(LINK), transport=self)
 
     def __call__(self, host, path, cap, deadline, canceled):
-        assert not canceled.is_set() and 0 < deadline - monotonic() <= 10
+        assert not canceled.is_set() and 0 < deadline - monotonic() <= (120 if cap > 10 * 1024**2 else 10)
         self.calls.append((host, path))
         if host == RAW:
             prefix = '/fixtures/space-garden/' + COMMIT + '/'
@@ -157,6 +157,88 @@ class SourceTests(unittest.TestCase):
         adapted = source.credits(files | {'garden.js': b'/* rewritten */'})
         self.assertIn(b'Editable game source', adapted.data())
 
+    def test_large_bundle_direct_stage_and_save(self):
+        f = Fixture()
+        padding = b'//' + b'x' * 5_436_799 + b'\n'
+        f.files['web/garden.js'] = padding + SCRIPT
+        job = ImportBuild(parse_link(LINK), Disposable(), make_source=f.source)
+        listing = job.call('list_source_files', {})['files']
+        self.assertIn(dict(path='web/garden.js', size=len(padding + SCRIPT)), listing)
+        self.assertEqual(job.call('stage_source_files', {'files': BATCH}), sorted(r['path'] for r in BATCH))
+        for tool, path in [('read_source_text', 'web/garden.js'), ('read_file', 'garden.js')]:
+            schema = worker_tools(variant='import')[tool][1]
+            self.assertEqual(schema['properties']['offset']['maximum'], FILE)
+            self.assertEqual(job.call(tool, dict(path=path, offset=len(padding)))['text'], SCRIPT.decode()[:18000])
+        job.call('replace_text', REPAIR)
+        job.call('set_cover', {'svg': SVG})
+        job.call('submit_preview', CARD | REPORT)
+        with TemporaryDirectory() as tmp:
+            catalog = GameCatalog(Path(tmp) / 'games')
+            saved = catalog.save_import(uuid4().hex, catalog.import_destination(), job.preview,
+                                        model='test/builder', thinking='medium')
+            self.assertFalse(saved.history_pending)
+            self.assertEqual(snapshot(saved.game.files)['garden.js'], padding + SCRIPT.replace(b"'broken';", b"'seed';", 1))
+
+    def test_oversized_sources_listed_but_not_downloaded(self):
+        f = Fixture()
+        f.extra = [blob('huge.js', b'', size=FILE + 1), blob('release.zip', b'', size=FILE + 1)]
+        source = f.source()
+        rows = {r['path']: r for r in source.inventory(0)['files']}
+        for name in ('huge.js', 'release.zip'):
+            reason = rows[name]['blocked']
+            for detail in (name, '104,857,601', '100 MiB'):
+                self.assertIn(detail, reason)
+            with self.assertRaises(ValueError) as error:
+                if name.endswith('.zip'):
+                    source.stage_release({}, name)
+                else:
+                    source.stage({}, [dict(source=name, path=name)])
+            self.assertEqual(str(error.exception), reason)
+        self.assertFalse(any(host == RAW for host, _ in f.calls))
+
+    def test_media_directory_and_deep_history(self):
+        f = Fixture()
+        folder = 'web/media/'
+        prefix = folder + 'images/actors/blue/run/'
+        f.extra = [dict(path='/'.join(prefix.split('/')[:n]), type='tree', mode='040000', sha=TREE)
+                   for n in range(2, 7)]
+        media = {f'{prefix}{i}.png': PNG for i in range(418)}
+        media.update({'web/media/theme.ogg': b'audio', 'web/media/font.woff2': b'font'})
+        f.files.update(media | {'web/media/skip.js': b'', 'web/media/skip.html': b'', 'web/media/skip.wasm': b''})
+        job = build(f)
+        page = job.call('stage_source_files', {'files': [dict(source=folder, path=folder)]})
+        staged = list(page['files'])
+        while page['next'] is not None:
+            page = job.call('list_files', {'offset': page['next']})
+            staged.extend(page['files'])
+        self.assertEqual(staged, sorted(job.overlay.files))
+        self.assertEqual({k: v for k, v in job.overlay.files.items() if k.startswith(folder)}, media)
+        job.call('submit_preview', CARD | REPORT)
+        with TemporaryDirectory() as tmp:
+            catalog = GameCatalog(Path(tmp) / 'games')
+            project = uuid4().hex
+            saved = catalog.save_import(project, catalog.import_destination(), job.preview,
+                                        model='test/builder', thinking='medium').game
+            original = snapshot(saved.files)
+            self.assertEqual(original[prefix + '417.png'], PNG)
+            approval = Approval.bind(saved, original, 'test/builder', DirectChange('Make larger seeds.'))
+            changed = catalog.keep(approval, original | {'garden.js': SCRIPT}, message='Changed seed size')
+            view = catalog.versions(project, changed.revision)
+            _, restored = catalog.restore(project, changed.revision, 1, receipt=view.receipt)
+            self.assertEqual(restored, original)
+
+    def test_folder_checks_before_download(self):
+        self.assertEqual((COUNT, FILE, TOTAL), (1000, 100 * 1024**2, 250 * 1024**2))
+        for extra, error in [([blob('web/link.png', b'', mode='120000')], 'linked'),
+                             ([blob(f'web/{i}.png', b'', size=FILE) for i in range(3)], 'total limit'),
+                             ([blob(f'web/{i}.png', b'') for i in range(COUNT)], 'too large')]:
+            f = Fixture()
+            f.extra = extra
+            source = f.source()
+            with self.assertRaisesRegex(ValueError, error):
+                source.stage({}, [dict(source='web/', path='web/')])
+            self.assertFalse(source.selection or any(host == RAW for host, _ in f.calls))
+
     def test_web_release(self):
         f = Fixture()
         path = '.website/game.zip'
@@ -175,7 +257,7 @@ class SourceTests(unittest.TestCase):
             with self.subTest(extra=list(extra)), self.assertRaises(ValueError):
                 job.call('stage_web_release', {'path': path})
             self.assertFalse(job.overlay.files or job.source.selection)
-        f.files[path] = package({})
+        f.files[path] = package({f'art/item{i}.png': PNG for i in range(120)})
         job = ImportBuild(parse_link(LINK), Disposable(), make_source=f.source)
         self.assertEqual(job.call('list_source_files', {})['files'][0]['path'], path)
         job.call('stage_web_release', {'path': path})
@@ -251,7 +333,7 @@ class SourceTests(unittest.TestCase):
             source.stage({}, BATCH + [dict(source='web/plant.png', path='Art/SEED.png')])
         s = Fixture().source()
         with self.assertRaisesRegex(ValueError, 'too large'):
-            s.stage({f'{i}.js': b'' for i in range(95)}, BATCH)
+            s.stage({f'{i}.js': b'' for i in range(COUNT - 1)}, BATCH)
 
     def test_stop_budget_throttling_and_no_redirect(self):
         started, finish = Event(), Event()

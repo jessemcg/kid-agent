@@ -95,13 +95,17 @@ It is not a sandbox against another program running as the same Linux user.
   Every returned address must be public. TLS uses the checked address with
   hostname verification; no cookies, authorization, proxies, redirects, or
   automatic retries. GitHub throttling does not affect Wikimedia. The network
-  budget is 10 seconds per request and 90 seconds total, not model time.
+  budget is 10 seconds per request (up to 120 seconds for files over 10 MiB)
+  and 600 seconds total, not model time.
   The first source call resolves the public default branch once. Trees over
   2,000 entries or marked truncated are refused; selected raw bytes must match
   both size and Git blob hash in the pinned tree. Links, submodules, LFS pointers,
   nested archives, protected game paths, dependency installs, CDN assets and servers are
-  not supported. The game has the ordinary 96-file / 2 MiB per file / 12 MiB
-  limits. An import may instead stage one pinned web ZIP (at most 2 MiB compressed),
+  not supported. Media folder selections expand to individual pinned image, sound
+  and font files, with the same checks as explicit selections. Game paths allow
+  12 components and 400 characters. The game has the ordinary 1,000-file /
+  100 MiB per file / 250 MiB total limits. An import may instead stage one
+  pinned web ZIP (at most 100 MiB compressed),
   including one under `.website/`. Stored and deflated members are read only in
   memory, with bounded counts and uncompressed sizes, validated game paths and
   a required root index.html. Credits identify the ZIP and each member. No ZIP
