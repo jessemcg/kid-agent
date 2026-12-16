@@ -352,6 +352,37 @@ class PiDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(pi.PiError, 'unrecognized model list'):
             pi.parse_models('Something unexpected\n')
 
+    def test_cached_catalog_is_fresh_and_private_for_discovery_and_execution(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / 'models-store.json'
+            entries = {'fireworks': {'models': [{'id': 'family/new'}], 'lastModified': 123},
+                       'openai': {'models': [{'id': 'new'}], 'etag': 'first'}}
+            store.write_bytes(encode(entries))
+            discovery, _ = pi.prepare(root / 'list', source=root)
+            snapshot = discovery / store.name
+            self.assertEqual(json.loads(snapshot.read_bytes()), entries)
+            self.assertFalse(snapshot.samefile(store))
+
+            entries['fireworks']['lastModified'] = 456
+            store.write_bytes(encode(entries))
+            session, _ = pi.prepare(root / 'run', 'fireworks/family/new', root)
+            cache = session / store.name
+            self.assertEqual(json.loads(cache.read_bytes()), {'fireworks': entries['fireworks']})
+            cache.write_bytes(b'{}')
+            self.assertEqual(json.loads(store.read_bytes()), entries)
+            self.assertEqual(json.loads(snapshot.read_bytes())['fireworks']['lastModified'], 123)
+
+    def test_invalid_optional_store_does_not_block_custom_models(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'models-store.json').write_bytes(b'{')
+            config = {'providers': {'local': {'apiKey': 'LOCAL_KEY'}}}
+            (root / 'models.json').write_bytes(encode(config))
+            profile, _ = pi.prepare(root / 'run', 'local/sample', root)
+            self.assertFalse((profile / 'models-store.json').exists())
+            self.assertEqual(json.loads((profile / 'models.json').read_bytes()), config)
+
     def test_private_profile_reuses_only_installed_pi_helpers(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

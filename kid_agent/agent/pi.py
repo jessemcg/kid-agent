@@ -50,6 +50,29 @@ def agent_env(directory, program):
     return env
 
 
+def snapshot_model_store(source, directory, provider):
+    # Pi restores cached catalogs even in offline mode. Keep its locks and writes private.
+    store = source / 'models-store.json'
+    limit = 32 * 1024 * 1024
+    try:
+        if not store.is_file():
+            return
+        with store.open('rb') as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            return
+        entries = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return  # A missing or partially refreshed cache must not block bundled models.
+    if not isinstance(entries, dict):
+        return
+    if provider:
+        if provider not in entries:
+            return
+        entries = {provider: entries[provider]}
+    atomic(directory / store.name, encode(entries))
+
+
 def prepare(root, model=None, source=None):
     directory = private_dir(root / 'pi')
     neutral = private_dir(root / 'neutral')
@@ -64,6 +87,8 @@ def prepare(root, model=None, source=None):
     if auth.is_file():
         # Reference Pi's trusted credentials. Never copy them or give their path to a model.
         (directory / 'auth.json').symlink_to(auth.resolve())
+    provider = model.partition('/')[0] if model else None
+    snapshot_model_store(source, directory, provider)
     catalogue = source / 'models.json'
     if catalogue.is_file():
         with catalogue.open('rb') as stream:
@@ -72,8 +97,7 @@ def prepare(root, model=None, source=None):
             raise ValueError('The Pi model catalog is too large.')
         cfg = json.loads(raw)
         providers = cfg.get('providers', {})
-        if model:
-            provider = model.split('/')[0]
+        if provider:
             providers = {provider: providers[provider]} if provider in providers else {}
 
         def command_free(value):

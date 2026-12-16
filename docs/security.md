@@ -7,7 +7,10 @@ It is not a sandbox against another program running as the same Linux user.
 
 - Every model role has a fixed system prompt and role-checked tools. Both the game planner and the game builder explicitly load the trusted Pi profile's installed `@agent-sh/computer-use-linux` extension when available. Its native tools activate through the extension loader and execute in Pi, not in the file broker. Desktop access for the planner and ordinary builder is unrestricted; the import variant is restricted as described below. The planner can use the whole desktop toolset and launch disposable HTML experiments with `open_prototype`; the player snapshot never becomes a project, approval, or manual Try. Prompt guidance to preserve unrelated user data is not a technical boundary. Desktop observations (including screenshots) can reach the model; protect unrelated private material before sending a planning or building request. The controller checks the Pi model, role and tool names before prompting.
   Pi starts in a private temporary cwd (the game working copy for saved-game planning and ordinary builds; neutral otherwise) with fresh settings, no persisted transcript,
-  startup catalog activity, global resources, built-in tools or template expansion.
+  network catalog refresh, global resources, built-in tools or template expansion.
+  Model discovery snapshots the parent Pi profile’s cached `models-store.json` for all
+  providers. Each new agent session takes a fresh copy for its selected provider only.
+  Pi manages catalog updates outside Kid Agent.
   The private authenticated bridge binds commands and settled output to the run,
   turn and request. No automatic retry of an uncertain delivery. Tool I/O and
   Markdown parsing never use the GTK thread. Displaying the session is not another
