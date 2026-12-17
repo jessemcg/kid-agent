@@ -159,10 +159,10 @@ class BuilderDesktopTests(unittest.TestCase):
     @staticmethod
     @contextmanager
     def run_worker(role, tool, reply, **options):
-        package = trusted_agent() / 'npm/node_modules/@agent-sh/computer-use-linux'
+        package = trusted_agent() / 'npm/node_modules/@avifen/computer-use-linux'
         assert (package / 'pi/extension/index.ts').is_file()
         with provider(reply) as (source, requests):
-            target = source / 'npm/node_modules/@agent-sh/computer-use-linux'
+            target = source / 'npm/node_modules/@avifen/computer-use-linux'
             target.parent.mkdir(parents=True)
             target.symlink_to(package.resolve(), target_is_directory=True)
             events = Queue()

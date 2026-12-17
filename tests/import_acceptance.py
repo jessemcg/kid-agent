@@ -16,7 +16,7 @@ from kid_agent.settings import Preferences
 from kid_agent.ui import create as ui
 from gi.repository import Gtk
 
-PACKAGE = trusted_agent() / 'npm/node_modules/@agent-sh/computer-use-linux'
+PACKAGE = trusted_agent() / 'npm/node_modules/@avifen/computer-use-linux'
 
 
 def success(_body, seq):
@@ -45,7 +45,7 @@ class ImportAcceptance(TestCase):
         requests = self.fixture(reply, reasoning=True)
         self.window.set_preferences(Preferences(builder=MODEL, builder_thinking='medium'))
         if desktop:
-            target = Path(os.environ['PI_CODING_AGENT_DIR']) / 'npm/node_modules/@agent-sh/computer-use-linux'
+            target = Path(os.environ['PI_CODING_AGENT_DIR']) / 'npm/node_modules/@avifen/computer-use-linux'
             target.parent.mkdir(parents=True)
             (PACKAGE / 'pi/extension/index.ts').stat()
             target.symlink_to(PACKAGE.resolve(), target_is_directory=True)

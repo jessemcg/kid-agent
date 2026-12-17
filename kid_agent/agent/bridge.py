@@ -41,7 +41,7 @@ class Bridge:
             if docs.is_file():
                 context7 = docs.resolve()
                 self.docs_tools = ('resolve-library-id', 'query-docs')
-            entry = packages / '@agent-sh/computer-use-linux/pi/extension/index.ts'
+            entry = packages / '@avifen/computer-use-linux/pi/extension/index.ts'
             if entry.is_file():
                 self.desktop = entry.resolve()
             else:

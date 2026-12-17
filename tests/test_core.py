@@ -309,7 +309,7 @@ class PiDiscoveryTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {PERSIST_DESKTOP: 'inherited'}), \
                 patch('kid_agent.agent.bridge.executable', return_value='/fixture/pi'), patch('kid_agent.agent.bridge.Thread'):
             fixture = Path(tmp)
-            extension = fixture / 'npm/node_modules/@agent-sh/computer-use-linux/pi/extension/index.ts'
+            extension = fixture / 'npm/node_modules/@avifen/computer-use-linux/pi/extension/index.ts'
             self.assertNotIn(PERSIST_DESKTOP, agent_env(fixture, '/fixture/pi'))  # Also used by model discovery.
             self.assertNotIn(PERSIST_DESKTOP, player_environment())
             for installed in (False, True):
@@ -324,6 +324,7 @@ class PiDiscoveryTests(unittest.TestCase):
                                             remember_desktop=remember)
                             try:
                                 expected = '1' if installed and remember and role.startswith('create-') else None
+                                self.assertEqual(bridge.desktop, extension.resolve() if installed and role.startswith('create-') else None)
                                 self.assertEqual(bridge.env.get(PERSIST_DESKTOP), expected)
                                 if variant:
                                     self.assertFalse({'list_windows', 'screenshot', 'setup_accessibility'} & bridge.tools.keys())

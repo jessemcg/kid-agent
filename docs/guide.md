@@ -168,7 +168,7 @@ gets an “agent tested” badge.
    if needed, leaves **Remember This Selection** checked, and clicks **Share**.
    Kid Agent never clicks or bypasses this dialog. The switch is off by default
    and is a preference, not a grant.
-2. The [installed binary's RemoteDesktop v2 support](https://github.com/agent-sh/computer-use-linux/blob/v0.7.64/README.md)
+2. The [installed binary's RemoteDesktop v2 support](https://github.com/agent-sh/computer-use-linux/blob/main/README.md)
    uses the portal's [restore-token mechanism](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).
    Later compatible processes can reuse the grant. Pointer, keyboard and
    keyboard-with-clipboard grants are separate; a different request can prompt
@@ -409,7 +409,7 @@ Web Audio, WebGL/WebGL2 and local WebAssembly depend on the system/player;
 test manually. WebGPU, proprietary codecs, CDN code, multiplayer services,
 and arbitrary Chromium games are not supported promises. No game is marked
 “agent tested.”
-When `@agent-sh/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building, first saves and manual Try for saved-game edits still work. For planning and ordinary builds this is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. GitHub imports use the restricted desktop path described above. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
+When `@avifen/computer-use-linux` is installed in the trusted Pi agent's `npm/node_modules`, both the Game planner and Game builder load it; Learn does not. The planner is prompted to proactively inspect and interact with the desktop and test small experiments. `open_prototype` opens or replaces a visible, disposable HTML prototype in the offline player even when no game exists. The window closes when planning finishes or stops. The builder can open a disposable staged game in the real player, inspect the UI, play, and revise before submitting. Without the extension, building, first saves and manual Try for saved-game edits still work. For planning and ordinary builds this is **full local desktop access**, not a player-only sandbox: the UI/gameplay scope is an instruction, and observed screen content may be sent to the selected model. GitHub imports use the restricted desktop path described above. Close sensitive windows before planning or building. Builder tests never count as the child's manual Try. General-purpose image generation/editing is not supported.
 
 ## Visual answers
 
